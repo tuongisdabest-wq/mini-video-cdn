@@ -3,28 +3,38 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Mini Video CDN</title>
+<title>Phim</title>
 <style>
-:root{color-scheme:light dark}
-body{font:15px system-ui,sans-serif;margin:0 auto;padding:12px;max-width:760px}
-video{width:100%;max-height:60vh;background:#000}
-button,input{font:inherit;padding:9px;margin:3px 0}
-input{width:100%;box-sizing:border-box}
-.row{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #8884;padding:6px 0;align-items:center}
-pre{white-space:pre-wrap;word-break:break-all;background:#8882;padding:8px;font-size:12px;max-height:260px;overflow:auto}
+:root{color-scheme:light dark;--bg:#f5f5f7;--fg:#1d1d1f;--mu:#6e6e73;--card:#fff;--line:#e3e3e8;--seg:#e8e8ed;--on:#fff;--ac:#0071e3}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#f5f5f7;--mu:#98989d;--card:#1c1c1e;--line:#38383a;--seg:#1c1c1e;--on:#48484a;--ac:#2997ff}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0 auto;max-width:760px;padding:16px;background:var(--bg);color:var(--fg);font:15px -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+h1{font-size:32px;letter-spacing:-.5px;margin:4px 0 12px}h2{font-size:18px;margin:22px 0 10px}
+video{display:block;width:100%;aspect-ratio:16/9;max-height:65vh;background:#000;border-radius:18px}
+button,input{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.mu{color:var(--mu);font-size:13px}.box{background:var(--card);border-radius:18px;padding:6px 14px;margin-top:12px}
+.seg{display:flex;background:var(--seg);border-radius:10px;padding:3px;margin-top:10px}.seg button{flex:1;padding:6px;border-radius:8px;font-size:13px}.seg .s{background:var(--on);box-shadow:0 1px 4px #0002}
+.row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:8px 0;border-bottom:1px solid var(--line)}.row:last-child,.kv:last-child{border:0}
+.th{width:88px;height:52px;flex:none;border-radius:10px;background:linear-gradient(150deg,hsl(var(--h) 55% 55%),hsl(var(--h) 55% 18%))}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.go{color:var(--ac)}
+summary{padding:8px 0;cursor:pointer;font-weight:600}.kv{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+#speed{font-size:40px;font-weight:700}input{width:100%;background:var(--bg);border-radius:10px;padding:10px;cursor:text}.act{color:var(--ac);padding:10px 12px 10px 0}
+pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:260px;overflow:auto}
 </style>
 </head>
 <body>
-<h2>Mini Video CDN</h2>
-<div id="list">Đang tải danh sách…</div>
-<button id="reload">Tải lại danh sách</button>
-<input id="url" placeholder="URL .m3u8">
-<button id="play">Phát</button> <button id="copy">Chép URL</button> <button id="probe">Kiểm tra header</button>
+<h1>Phim</h1>
 <video id="v" controls playsinline></video>
-<h3>Chỉ số</h3><pre id="stats">-</pre>
-<h3>Segment (mới nhất ở trên)</h3><pre id="segs"></pre>
-<h3>Nhật ký / lỗi</h3><pre id="log"></pre>
-<button id="export">Xuất log JSON</button>
+<h2 id="title">Chọn một phim</h2><div class="mu" id="now"></div>
+<div class="seg" id="quality" hidden></div>
+<h2>Thư viện</h2><div class="box" id="list">Đang tải danh sách…</div>
+<button class="act" id="reload">Tải lại danh sách</button>
+<details class="box"><summary>Nâng cao</summary>
+<div class="seg" id="tabs"><button class="s" data-t="t1">Chỉ số</button><button data-t="t2">Segment</button><button data-t="t3">Nhật ký</button></div>
+<div id="t1"><p class="mu">Tốc độ tải trung bình</p><span id="speed">-</span> Mbps<div class="mu" id="verdict">Phát một phim để đo</div><div class="kv"><span>Khung hình đầu</span><span class="mu" id="first">-</span></div><div class="kv"><span>Số lần khựng</span><span class="mu" id="stalls">-</span></div><div class="kv"><span>Segment đã tải</span><span class="mu" id="count">-</span></div><div class="kv"><span>Cache HIT</span><span class="mu" id="hit">-</span></div><div class="kv"><span>Lỗi</span><span class="mu" id="errors">-</span></div></div>
+<pre id="segs" hidden></pre><pre id="log" hidden></pre>
+<p><input id="url" placeholder="URL .m3u8" aria-label="URL .m3u8"></p>
+<button class="act" id="play">Phát URL</button><button class="act" id="copy">Chép URL</button><button class="act" id="probe">Kiểm tra header</button><button class="act" id="export">Xuất log</button>
+</details>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.6/dist/hls.min.js"></script>
 <script>
 const $ = id => document.getElementById(id), video = $('v');
@@ -36,18 +46,23 @@ function log(type, msg) {
 }
 function show() {
   if (!m) return;
-  $('stats').textContent =
-    `Khung hình đầu: ${m.firstFrame ?? '-'} ms\nKhựng (buffer): ${m.stalls}\nSegment: ${m.segs} | HIT: ${m.hit}\n` +
-    `Tốc độ TB: ${m.ms ? (m.bytes * 8 / m.ms / 1000).toFixed(2) : '-'} Mbps\nLỗi: ${m.errors}`;
+  const speed = m.ms ? m.bytes * 8 / m.ms / 1000 : 0;
+  $('speed').textContent = speed ? speed.toFixed(1) : '-';
+  $('verdict').textContent = !speed ? 'Phát một phim để đo' : speed >= 7 ? 'Đủ cho 1080p' : speed >= 5 ? 'Đủ cho 720p' : 'Mạng chậm, có thể khựng';
+  $('first').textContent = m.firstFrame === null ? '-' : m.firstFrame + ' ms';
+  $('stalls').textContent = m.stalls; $('count').textContent = m.segs;
+  $('hit').textContent = `${m.hit} / ${m.segs}`; $('errors').textContent = m.errors;
 }
 function play() {
   const url = $('url').value.trim();
   if (!url) return;
   if (hls) hls.destroy();
-  hls = null; m = reset(); $('segs').textContent = ''; log('play', url);
+  hls = null; m = reset(); $('segs').textContent = ''; log('play', url); show();
+  $('quality').hidden = true; $('quality').replaceChildren(); $('now').textContent = '';
   if (window.Hls && Hls.isSupported()) {
-    hls = new Hls();
-    hls.on(Hls.Events.MANIFEST_PARSED, (_, d) => { log('manifest', `${d.levels.length} mức, ${Math.round(performance.now() - m.start)} ms`); video.play().catch(() => {}); });
+    hls = new Hls({abrEwmaDefaultEstimate: 8e6});  // bắt đầu ở chất lượng cao
+    hls.on(Hls.Events.MANIFEST_PARSED, (_, d) => { log('manifest', `${d.levels.length} mức, ${Math.round(performance.now() - m.start)} ms`); hls.startLevel = d.levels.length - 1; qualities(d.levels); video.play().catch(() => {}); });
+    hls.on(Hls.Events.LEVEL_SWITCHED, (_, d) => { $('now').textContent = `Đang phát ${hls.levels[d.level].height}p`; });
     hls.on(Hls.Events.FRAG_LOADED, (_, d) => {
       const s = d.frag.stats, ttfb = s.loading.first - s.loading.start, total = s.loading.end - s.loading.start;
       let cache = '-';
@@ -87,22 +102,40 @@ async function probe() {
     await one(seg); await one(seg); await one(seg, 'bytes=0-1023');
   } catch (e) { log('probe lỗi', e.message); }
 }
+function seg(box, button) { for (const b of box.children) b.className = b === button ? 's' : ''; }
+function qualities(levels) {
+  const items = [['Tự động', -1], ...levels.map((l, i) => [l.height + 'p', i]).reverse()];
+  $('quality').replaceChildren(...items.map(([name, level]) => {
+    const b = document.createElement('button');
+    b.textContent = name; b.className = level === -1 ? 's' : '';
+    b.onclick = () => { hls.currentLevel = level; seg($('quality'), b); };
+    return b;
+  }));
+  $('quality').hidden = false;
+}
+const el = (tag, cls, text = '') => Object.assign(document.createElement(tag), {className: cls, textContent: text});
+const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 async function load() {
   try {
     const r = await fetch('catalog/index.json', {cache: 'no-store'});
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const items = Object.entries((await r.json()).videos);
     $('list').replaceChildren(...items.map(([id, v]) => {
-      const row = document.createElement('div'), label = document.createElement('span'), b = document.createElement('button');
-      row.className = 'row';
-      label.textContent = `${id} — ${v.status}` + (v.duration ? ` · ${Math.round(v.duration)}s · ${v.renditions.join(', ')}` : '');
-      b.textContent = 'Chọn'; b.disabled = !v.master;
-      b.onclick = () => { $('url').value = new URL(v.master, location.href).href; play(); };
-      row.append(label, b); return row;
+      const row = el('button', 'row'), thumb = el('span', 'th'), text = el('span', 'grow');
+      thumb.style.setProperty('--h', [...id].reduce((n, c) => n + c.charCodeAt(0) * 37, 0) % 360);
+      text.append(el('div', '', id), el('div', 'mu', v.duration ? `${clock(v.duration)}, ${v.renditions.join(' và ')}` : v.status));
+      row.append(thumb, text, el('span', 'go', '▶'));
+      row.disabled = !v.master;
+      row.onclick = () => { $('title').textContent = id; $('url').value = new URL(v.master, location.href).href; play(); scrollTo({top: 0, behavior: 'smooth'}); };
+      return row;
     }));
-    if (!items.length) $('list').textContent = 'Chưa có video.';
-  } catch (e) { $('list').textContent = 'Không đọc được catalog (vẫn dán URL để phát được): ' + e.message; }
+    if (!items.length) $('list').textContent = 'Chưa có phim. Chạy workflow với action=add để thêm.';
+  } catch (e) { $('list').textContent = 'Không đọc được danh sách. Vẫn phát được bằng URL trong mục Nâng cao. ' + e.message; }
 }
+for (const b of $('tabs').children) b.onclick = () => {
+  seg($('tabs'), b);
+  for (const id of ['t1', 'segs', 'log']) $(id).hidden = b.dataset.t !== {t1: 't1', segs: 't2', log: 't3'}[id];
+};
 $('play').onclick = play; $('probe').onclick = probe; $('reload').onclick = load;
 $('copy').onclick = () => navigator.clipboard.writeText($('url').value).then(() => log('info', 'Đã chép'));
 $('export').onclick = () => {
