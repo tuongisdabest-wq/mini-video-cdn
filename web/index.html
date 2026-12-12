@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mini Video CDN</title>
+<style>
+:root{color-scheme:light dark}
+body{font:15px system-ui,sans-serif;margin:0 auto;padding:12px;max-width:760px}
+video{width:100%;max-height:60vh;background:#000}
+button,input{font:inherit;padding:9px;margin:3px 0}
+input{width:100%;box-sizing:border-box}
+.row{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #8884;padding:6px 0;align-items:center}
+pre{white-space:pre-wrap;word-break:break-all;background:#8882;padding:8px;font-size:12px;max-height:260px;overflow:auto}
+</style>
+</head>
+<body>
+<h2>Mini Video CDN</h2>
+<div id="list">Đang tải danh sách…</div>
+<button id="reload">Tải lại danh sách</button>
+<input id="url" placeholder="URL .m3u8">
+<button id="play">Phát</button> <button id="copy">Chép URL</button> <button id="probe">Kiểm tra header</button>
+<video id="v" controls playsinline></video>
+<h3>Chỉ số</h3><pre id="stats">-</pre>
+<h3>Segment (mới nhất ở trên)</h3><pre id="segs"></pre>
+<h3>Nhật ký / lỗi</h3><pre id="log"></pre>
+<button id="export">Xuất log JSON</button>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.6/dist/hls.min.js"></script>
+<script>
+const $ = id => document.getElementById(id), video = $('v');
+let hls, m, events = [];
+const reset = () => ({start: performance.now(), firstFrame: null, stalls: 0, segs: 0, hit: 0, bytes: 0, ms: 0, errors: 0});
+function log(type, msg) {
+  events.push({t: new Date().toISOString(), type, msg});
+  $('log').textContent = `${new Date().toLocaleTimeString()} [${type}] ${msg}\n` + $('log').textContent;
+}
+function show() {
+  if (!m) return;
+  $('stats').textContent =
+    `Khung hình đầu: ${m.firstFrame ?? '-'} ms\nKhựng (buffer): ${m.stalls}\nSegment: ${m.segs} | HIT: ${m.hit}\n` +
+    `Tốc độ TB: ${m.ms ? (m.bytes * 8 / m.ms / 1000).toFixed(2) : '-'} Mbps\nLỗi: ${m.errors}`;
+}
+function play() {
+  const url = $('url').value.trim();
+  if (!url) return;
+  if (hls) hls.destroy();
+  hls = null; m = reset(); $('segs').textContent = ''; log('play', url);
+  if (window.Hls && Hls.isSupported()) {
+    hls = new Hls();
+    hls.on(Hls.Events.MANIFEST_PARSED, (_, d) => { log('manifest', `${d.levels.length} mức, ${Math.round(performance.now() - m.start)} ms`); video.play().catch(() => {}); });
+    hls.on(Hls.Events.FRAG_LOADED, (_, d) => {
+      const s = d.frag.stats, ttfb = s.loading.first - s.loading.start, total = s.loading.end - s.loading.start;
+      let cache = '-';
+      try { cache = d.networkDetails.getResponseHeader('cf-cache-status') || '-'; } catch {}
+      m.segs++; m.bytes += s.total; m.ms += total; if (cache === 'HIT') m.hit++;
+      $('segs').textContent = `#${d.frag.sn} L${d.frag.level} ttfb=${Math.round(ttfb)}ms total=${Math.round(total)}ms ${Math.round(s.total / 1024)}KB ${cache}\n` + $('segs').textContent;
+      show();
+    });
+    hls.on(Hls.Events.ERROR, (_, d) => {
+      m.errors++; log(d.fatal ? 'FATAL' : 'warn', `${d.type}/${d.details} ${d.response?.code ?? ''}`); show();
+      if (d.fatal && d.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+    });
+    hls.loadSource(url); hls.attachMedia(video);
+  } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    log('info', 'Dùng HLS gốc của trình duyệt (không đo được từng segment)');
+    video.src = url; video.play().catch(() => {});
+  } else log('FATAL', 'Trình duyệt không hỗ trợ HLS');
+}
+video.addEventListener('playing', () => { if (m && m.firstFrame === null) { m.firstFrame = Math.round(performance.now() - m.start); show(); } });
+video.addEventListener('waiting', () => { if (m && m.firstFrame !== null && !video.seeking) { m.stalls++; show(); } });
+video.addEventListener('error', () => log('video', video.error?.message || 'lỗi phát'));
+video.addEventListener('ended', () => log('info', 'Phát hết video'));
+
+async function probe() {
+  const master = new URL($('url').value.trim(), location.href).href;
+  const child = (text, base) => new URL(text.split('\n').filter(l => l && !l.startsWith('#')).pop().trim(), base).href;
+  async function one(url, range) {
+    const t = performance.now();
+    const r = await fetch(url, {cache: 'no-store', headers: range ? {Range: range} : {}});
+    const body = await r.arrayBuffer(), h = k => r.headers.get(k) || '-';
+    log('probe', `${url.split('/').slice(-2).join('/')} → ${r.status}, ${body.byteLength} B, ${Math.round(performance.now() - t)} ms\n  type=${h('content-type')}\n  cache-control=${h('cache-control')}\n  cf-cache=${h('cf-cache-status')} range=${h('content-range')}`);
+    return new TextDecoder().decode(body);
+  }
+  try {
+    const variant = child(await one(master), master);
+    const seg = child(await one(variant), variant);
+    await one(seg); await one(seg); await one(seg, 'bytes=0-1023');
+  } catch (e) { log('probe lỗi', e.message); }
+}
+async function load() {
+  try {
+    const r = await fetch('catalog/index.json', {cache: 'no-store'});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const items = Object.entries((await r.json()).videos);
+    $('list').replaceChildren(...items.map(([id, v]) => {
+      const row = document.createElement('div'), label = document.createElement('span'), b = document.createElement('button');
+      row.className = 'row';
+      label.textContent = `${id} — ${v.status}` + (v.duration ? ` · ${Math.round(v.duration)}s · ${v.renditions.join(', ')}` : '');
+      b.textContent = 'Chọn'; b.disabled = !v.master;
+      b.onclick = () => { $('url').value = new URL(v.master, location.href).href; play(); };
+      row.append(label, b); return row;
+    }));
+    if (!items.length) $('list').textContent = 'Chưa có video.';
+  } catch (e) { $('list').textContent = 'Không đọc được catalog (vẫn dán URL để phát được): ' + e.message; }
+}
+$('play').onclick = play; $('probe').onclick = probe; $('reload').onclick = load;
+$('copy').onclick = () => navigator.clipboard.writeText($('url').value).then(() => log('info', 'Đã chép'));
+$('export').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({metrics: m, events}, null, 2)], {type: 'application/json'}));
+  a.download = 'playback-log.json'; a.click();
+};
+load();
+</script>
+</body>
+</html>
