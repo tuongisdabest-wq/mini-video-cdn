@@ -26,7 +26,7 @@ def main():
         sys.exit(__doc__)
     master = sys.argv[1]
     count = int(sys.argv[2]) if len(sys.argv) > 2 else 5
-    variant = urljoin(master, lines(get(master)[2])[-1])  # mức cao nhất
+    variant = urljoin(master, lines(get(master)[2])[0])  # mức cao nhất
     segs = [urljoin(variant, s) for s in lines(get(variant)[2])][:count]
     rows = []
     for rnd in (1, 2):

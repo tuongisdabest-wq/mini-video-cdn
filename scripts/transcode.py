@@ -5,7 +5,7 @@ from pathlib import Path
 
 SEG = 6  # giây
 # (tên, cạnh ngắn, CRF, maxrate kbps, audio kbps)
-LADDER = [("360p", 360, 23, 900, 96), ("720p", 720, 22, 3000, 128), ("1080p", 1080, 22, 5500, 128)]
+LADDER = [("720p", 720, 21, 4000, 160), ("1080p", 1080, 21, 6500, 160)]
 
 def run(cmd):
     print("+", " ".join(map(str, cmd)), flush=True)
@@ -17,16 +17,16 @@ def probe(path):
 
 def pick(short_side, max_height):
     chosen = [r for r in LADDER if r[1] <= min(short_side, max_height)]
-    if not chosen:  # video nhỏ hơn 360p: giữ cỡ gốc, không upscale
+    if not chosen:  # video nhỏ hơn 720p: giữ cỡ gốc, không upscale
         s = short_side - short_side % 2
-        chosen = [(f"{s}p", s, 23, 900, 96)]
+        chosen = [(f"{s}p", s, 21, 3000, 160)]
     return chosen
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("input")
     ap.add_argument("outdir")
-    ap.add_argument("--max-height", type=int, default=720)
+    ap.add_argument("--max-height", type=int, default=1080)
     a = ap.parse_args()
 
     info = probe(a.input)
@@ -40,6 +40,7 @@ def main():
         sys.exit("Thư mục output phải trống")
 
     master = ["#EXTM3U", "#EXT-X-VERSION:6", "#EXT-X-INDEPENDENT-SEGMENTS"]
+    variants = []
     renditions = []
     for name, side, crf, maxrate, abr in pick(min(video["width"], video["height"]), a.max_height):
         d = out / name
@@ -49,7 +50,7 @@ def main():
               "setsar=1,format=yuv420p")
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-i", a.input,
                "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-vf", vf,
-               "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main",
+               "-c:v", "libx264", "-preset", "fast", "-profile:v", "high",
                "-crf", str(crf), "-maxrate", f"{maxrate}k", "-bufsize", f"{maxrate*2}k",
                # keyframe cùng mốc ở mọi mức để đổi chất lượng mượt
                "-force_key_frames", f"expr:gte(t,n_forced*{SEG})", "-sc_threshold", "0",
@@ -70,13 +71,16 @@ def main():
                 total_bytes += size
                 total_dur += dur
         v = next(s for s in probe(d / "seg_00000.ts")["streams"] if s["codec_type"] == "video")
-        codecs = f"avc1.4d40{v['level']:02x}" + (",mp4a.40.2" if has_audio else "")
-        master.append(f"#EXT-X-STREAM-INF:BANDWIDTH={math.ceil(peak)},"
+        codecs = f"avc1.6400{v['level']:02x}" + (",mp4a.40.2" if has_audio else "")
+        variants.append([f"#EXT-X-STREAM-INF:BANDWIDTH={math.ceil(peak)},"
                       f"AVERAGE-BANDWIDTH={math.ceil(total_bytes*8/total_dur)},"
-                      f"RESOLUTION={v['width']}x{v['height']},CODECS=\"{codecs}\"")
-        master.append(f"{name}/index.m3u8")
+                      f"RESOLUTION={v['width']}x{v['height']},CODECS=\"{codecs}\"",
+                         f"{name}/index.m3u8"])
         renditions.append(name)
 
+    # mức cao nhất đứng đầu: trình phát HLS gốc (Safari/iOS) thường bắt đầu từ mức đầu tiên
+    for pair in reversed(variants):
+        master.extend(pair)
     (out / "master.m3u8").write_text("\n".join(master) + "\n")
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
     meta = {"duration": round(duration, 2), "renditions": renditions, "bytes": size}
