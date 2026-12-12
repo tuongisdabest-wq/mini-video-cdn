@@ -1,0 +1,119 @@
+name: Video pipeline
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [add, delete, redeploy]
+        default: add
+      source_file:
+        description: "add: tên file trong release 'source'"
+      video_id:
+        description: "add/delete: a-z, 0-9, -"
+      max_height:
+        type: choice
+        options: ["360", "720", "1080"]
+        default: "720"
+
+permissions:
+  contents: write      # đọc/ghi release assets
+
+concurrency:
+  group: vcdn-deploy
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  PROJECT: ${{ vars.PAGES_PROJECT }}
+  MAX_SITE_MB: ${{ vars.MAX_SITE_MB }}
+  ACTION: ${{ inputs.action }}
+  SOURCE_FILE: ${{ inputs.source_file }}
+  VIDEO_ID: ${{ inputs.video_id }}
+  MAX_HEIGHT: ${{ inputs.max_height }}
+
+jobs:
+  cloudflare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Kiểm tra đầu vào
+        run: |
+          [[ "$PROJECT" =~ ^[a-z0-9-]+$ ]] || { echo "Thiếu biến PAGES_PROJECT"; exit 1; }
+          if [ "$ACTION" != redeploy ]; then
+            [[ "$VIDEO_ID" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { echo "video_id không hợp lệ"; exit 1; }
+          fi
+          if [ "$ACTION" = add ]; then
+            [[ "$SOURCE_FILE" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Tên file chỉ gồm chữ, số, . _ -"; exit 1; }
+          fi
+          gh release view hls-store >/dev/null 2>&1 || gh release create hls-store --prerelease --notes "Goi HLS de dung lai site"
+
+      - name: Cài FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Tải các gói đã có
+        run: |
+          mkdir -p work/store
+          if [ "$(gh release view hls-store --json assets -q '.assets|length')" != 0 ]; then
+            gh release download hls-store -D work/store -p '*.tar'
+          fi
+
+      - name: Chuyển mã video mới
+        if: inputs.action == 'add'
+        run: |
+          gh release download source -p "$SOURCE_FILE" -O work/input.mp4
+          python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT"
+          python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
+
+      - name: Bỏ video khỏi site
+        if: inputs.action == 'delete'
+        run: rm "work/store/$VIDEO_ID.tar"
+
+      - name: Dựng site và kiểm tra giới hạn
+        run: python3 scripts/site.py build
+
+      - name: Deploy Cloudflare Pages
+        run: |
+          npx --yes wrangler@4 pages project create "$PROJECT" --production-branch=main || echo "Dự án đã tồn tại"
+          npx --yes wrangler@4 pages deploy site --project-name="$PROJECT" --branch=main
+
+      # Chỉ lưu/xoá gói sau khi deploy thành công
+      - name: Cập nhật kho gói
+        run: |
+          if [ "$ACTION" = add ]; then gh release upload hls-store "work/store/$VIDEO_ID.tar" --clobber; fi
+          if [ "$ACTION" = delete ]; then gh release delete-asset hls-store "$VIDEO_ID.tar" -y; fi
+
+      - name: Chứng minh phát được từ URL công khai
+        run: |
+          SUB=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT" | jq -r .result.subdomain)
+          ID=""; if [ "$ACTION" = add ]; then ID="$VIDEO_ID"; fi
+          python3 scripts/verify.py "https://$SUB" "$ID"
+
+      # Artifact chỉ để chuyển site sang job GitHub Pages, giữ 1 ngày
+      - if: vars.ENABLE_GITHUB_PAGES == 'true'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+          retention-days: 1
+
+  github-pages:   # tuỳ chọn: cần repo public; dùng để test Range 206
+    needs: cloudflare
+    if: vars.ENABLE_GITHUB_PAGES == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4
