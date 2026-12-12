@@ -12,8 +12,8 @@ on:
         description: "add/delete: a-z, 0-9, -"
       max_height:
         type: choice
-        options: ["360", "720", "1080"]
-        default: "720"
+        options: ["720", "1080"]
+        default: "1080"
 
 permissions:
   contents: write      # đọc/ghi release assets
@@ -37,7 +37,7 @@ env:
 jobs:
   cloudflare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -58,23 +58,14 @@ jobs:
       - name: Cài FFmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
-      - name: Tải các gói đã có
-        run: |
-          mkdir -p work/store
-          if [ "$(gh release view hls-store --json assets -q '.assets|length')" != 0 ]; then
-            gh release download hls-store -D work/store -p '*.tar'
-          fi
+      - name: Kiểm tra quá tải và tải kho gói
+        run: python3 scripts/site.py fetch
 
       - name: Chuyển mã video mới
         if: inputs.action == 'add'
         run: |
-          gh release download source -p "$SOURCE_FILE" -O work/input.mp4
           python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT"
           python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
-
-      - name: Bỏ video khỏi site
-        if: inputs.action == 'delete'
-        run: rm "work/store/$VIDEO_ID.tar"
 
       - name: Dựng site và kiểm tra giới hạn
         run: python3 scripts/site.py build
@@ -86,9 +77,7 @@ jobs:
 
       # Chỉ lưu/xoá gói sau khi deploy thành công
       - name: Cập nhật kho gói
-        run: |
-          if [ "$ACTION" = add ]; then gh release upload hls-store "work/store/$VIDEO_ID.tar" --clobber; fi
-          if [ "$ACTION" = delete ]; then gh release delete-asset hls-store "$VIDEO_ID.tar" -y; fi
+        run: python3 scripts/site.py publish
 
       - name: Chứng minh phát được từ URL công khai
         run: |
