@@ -76,7 +76,7 @@ jobs:
         run: |
           pip install --quiet gdown
           mkdir -p work/dl
-          gdown --fuzzy "$SOURCE_URL" -O work/dl/
+          gdown "$SOURCE_URL" -O work/dl/
           FILE=$(find work/dl -type f | head -n 1)
           [ -n "$FILE" ] || { echo "::error::Không tải được file từ link. Kiểm tra link đã chia sẻ 'Bất kỳ ai có liên kết' chưa."; exit 1; }
           NAME=$(basename "$FILE")
