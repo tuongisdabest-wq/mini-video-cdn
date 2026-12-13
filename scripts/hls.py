@@ -216,7 +216,8 @@ def check(info, max_height):
         raise Unsuitable(f"hình là {codec}, chỉ copy được H.264 hoặc H.265")
     prof = v.get("profile")
     if codec == "h264":
-        if pix != "yuv420p":
+        # yuvj420p = yuv420p dải full-range (cờ trong SPS giữ nguyên khi copy), trình phát đọc cờ này
+        if pix not in ("yuv420p", "yuvj420p"):
             raise Unsuitable(f"định dạng điểm ảnh {pix} (H.264 cần yuv420p 8-bit)")
         if prof not in PROFILES:
             raise Unsuitable(f"profile H.264 '{prof}' trình phát không phát được")

@@ -101,6 +101,62 @@ def select(n, all_):
     print(f"Dùng site {n}: {project}")
     return all_.get(n, {})
 
+def source():
+    """Đưa file gốc về work/input.mp4 (đã tải từ Drive, hoặc lấy ở release 'source') và kiểm tra đĩa."""
+    if os.environ.get("SOURCE_URL"):   # file đã được tải sẵn từ Google Drive
+        if not Path("work/input.mp4").exists():
+            fail("Chưa có work/input.mp4 (bước tải từ link bị lỗi?)")
+        if RESERVE > free():
+            fail(f"Quá tải đĩa: sau khi tải file gốc chỉ còn {gb(free())}. Hãy nén hoặc cắt video.")
+    else:
+        name = os.environ["SOURCE_FILE"]
+        src = assets("source").get(name)
+        if src is None:
+            fail(f"Không thấy '{name}' trong release 'source'")
+        if src + RESERVE > free():
+            fail(f"Quá tải đĩa: file gốc {gb(src)}, đĩa trống {gb(free())}. Hãy nén hoặc cắt video.")
+        gh("download", "source", "-p", name, "-O", "work/input.mp4")
+
+def estimate_new():
+    """Ước tính dung lượng và số file của video mới từ work/input.mp4. Trả về (new, new_files, fast)."""
+    new = new_files = 0
+    fast = False   # cắt nhanh: file gốc bị xoá sau khi cắt, chỉ cần thêm 1 lần dung lượng
+    try:
+        info = probe("work/input.mp4")
+        dur = duration_of(info)
+    except BadInput as e:
+        fail(f"File nguồn hỏng hoặc không đọc được: {e}")
+    v = main_video(info)
+    if not v:
+        fail("File không có luồng video")
+    ladder = pick(min(v["width"], v["height"]), int(os.environ.get("MAX_HEIGHT") or 1080))
+    t_audio, t_subs, _ = tracks(info)   # mỗi tiếng ≈ 192 kbps, mỗi phụ đề chỉ vài chục KB
+    n_audio, n_sub = max(1, len(t_audio)), len(t_subs)
+    if os.environ.get("MODE") == "multi":
+        kbps = sum(r[3] for r in ladder) + AUDIO_KBPS * n_audio
+        new = int(dur * kbps * 1000 / 8 * 1.05)
+    else:  # auto: cắt nhanh (dung lượng ≈ file gốc) hoặc mã hóa 1 mức cao nhất
+        top = ladder[-1]
+        try:   # cắt nhanh được: dung lượng ≈ file gốc (cộng phần tiếng có thể mã hóa lại)
+            check(info, int(os.environ.get("MAX_HEIGHT") or 1080))
+            new = int(Path("work/input.mp4").stat().st_size * 1.06 + dur * 24000 * n_audio)
+            fast = True
+        except Unsuitable:   # sẽ mã hóa lại: lấy mức tối đa
+            new = int(dur * (top[3] + AUDIO_KBPS * n_audio) * 1000 / 8 * 1.05)
+        except BadInput as e:
+            fail(f"File nguồn hỏng hoặc không đọc được: {e}")
+    seg_len, n_video = 6, 1   # auto chỉ tạo 1 mức hình
+    if os.environ.get("MODE") == "multi":
+        n_video = len(ladder)
+    elif fast:   # cùng cách chọn độ dài mảnh như fastcut.py
+        avg = Path("work/input.mp4").stat().st_size / max(dur, 1)
+        seg_len = next((x for x in SEG_TRY if avg * x * 1.5 <= LIMIT), SEG_TRY[-1])
+    streams = n_video + n_audio
+    # phụ đề chỉ có 1 file .vtt + 1 playlist, không chia mảnh
+    new_files = (int(dur / seg_len) + 4) * streams + 2 * n_sub + 10
+    print(f"Ước tính số file của video mới: {new_files} (mảnh {seg_len} giây)")
+    return new, new_files, fast
+
 def fetch():
     action, vid = os.environ["ACTION"], os.environ.get("VIDEO_ID", "")
     d = shutil.disk_usage(".")
@@ -111,54 +167,16 @@ def fetch():
     all_ = stores()
     new = new_files = 0
     fast = False   # cắt nhanh: file gốc bị xoá sau khi cắt, chỉ cần thêm 1 lần dung lượng
+    staged = False   # gói đã được job mã hóa làm sẵn (work/store + work/estimate.json), máy này không có file gốc
     if action == "add":
-        if os.environ.get("SOURCE_URL"):   # file đã được tải sẵn từ Google Drive
-            if not Path("work/input.mp4").exists():
-                fail("Chưa có work/input.mp4 (bước tải từ link bị lỗi?)")
-            if RESERVE > free():
-                fail(f"Quá tải đĩa: sau khi tải file gốc chỉ còn {gb(free())}. Hãy nén hoặc cắt video.")
-        else:
-            name = os.environ["SOURCE_FILE"]
-            src = assets("source").get(name)
-            if src is None:
-                fail(f"Không thấy '{name}' trong release 'source'")
-            if src + RESERVE > free():
-                fail(f"Quá tải đĩa: file gốc {gb(src)}, đĩa trống {gb(free())}. Hãy nén hoặc cắt video.")
-            gh("download", "source", "-p", name, "-O", "work/input.mp4")
-        try:
-            info = probe("work/input.mp4")
-            dur = duration_of(info)
-        except BadInput as e:
-            fail(f"File nguồn hỏng hoặc không đọc được: {e}")
-        v = main_video(info)
-        if not v:
-            fail("File không có luồng video")
-        ladder = pick(min(v["width"], v["height"]), int(os.environ.get("MAX_HEIGHT") or 1080))
-        t_audio, t_subs, _ = tracks(info)   # mỗi tiếng ≈ 192 kbps, mỗi phụ đề chỉ vài chục KB
-        n_audio, n_sub = max(1, len(t_audio)), len(t_subs)
-        if os.environ.get("MODE") == "multi":
-            kbps = sum(r[3] for r in ladder) + AUDIO_KBPS * n_audio
-            new = int(dur * kbps * 1000 / 8 * 1.05)
-        else:  # auto: cắt nhanh (dung lượng ≈ file gốc) hoặc mã hóa 1 mức cao nhất
-            top = ladder[-1]
-            try:   # cắt nhanh được: dung lượng ≈ file gốc (cộng phần tiếng có thể mã hóa lại)
-                check(info, int(os.environ.get("MAX_HEIGHT") or 1080))
-                new = int(Path("work/input.mp4").stat().st_size * 1.06 + dur * 24000 * n_audio)
-                fast = True
-            except Unsuitable:   # sẽ mã hóa lại: lấy mức tối đa
-                new = int(dur * (top[3] + AUDIO_KBPS * n_audio) * 1000 / 8 * 1.05)
-            except BadInput as e:
-                fail(f"File nguồn hỏng hoặc không đọc được: {e}")
-        seg_len, n_video = 6, 1   # auto chỉ tạo 1 mức hình
-        if os.environ.get("MODE") == "multi":
-            n_video = len(ladder)
-        elif fast:   # cùng cách chọn độ dài mảnh như fastcut.py
-            avg = Path("work/input.mp4").stat().st_size / max(dur, 1)
-            seg_len = next((x for x in SEG_TRY if avg * x * 1.5 <= LIMIT), SEG_TRY[-1])
-        streams = n_video + n_audio
-        # phụ đề chỉ có 1 file .vtt + 1 playlist, không chia mảnh
-        new_files = (int(dur / seg_len) + 4) * streams + 2 * n_sub + 10
-        print(f"Ước tính số file của video mới: {new_files} (mảnh {seg_len} giây)")
+        est = Path("work/estimate.json")
+        if est.exists():
+            d = json.loads(est.read_text())
+            new, new_files, fast, staged = int(d["new"]), int(d["new_files"]), bool(d["fast"]), True
+            print(f"Dùng ước tính của job mã hóa: {gb(new)}, {new_files} file")
+        else:   # chạy cả quy trình trên một máy (cách cũ)
+            source()
+            new, new_files, fast = estimate_new()
     cap = int(float(os.environ.get("MAX_SITE_MB") or 5000) * 1e6)   # trần MỖI site
     if action == "add":
         n = choose(all_, vid, new, new_files, cap)
@@ -174,7 +192,7 @@ def fetch():
     sizes = [sum(have[p] for p in parts) for parts in keep.values()]
     old, overlap = sum(sizes), min(max(sizes, default=0), PART)
     avail = free()
-    need = old + (1 if fast else 2) * new + overlap + RESERVE
+    need = old + (1 if fast or staged else 2) * new + overlap + RESERVE   # staged: gói mới đã nằm trên đĩa, đã trừ khỏi chỗ trống
     limit = max(cap, int(new * 1.02)) if not old else cap
     print(f"Site cũ {gb(old)}, video mới (ước tính tối đa) {gb(new)}, đĩa trống {gb(avail)}, trần mỗi site {gb(limit)}")
     hint = "Hãy xoá bớt video, chọn max_height=720 hoặc dùng video ngắn hơn."
@@ -380,19 +398,92 @@ def label():
     if action == "add" and Path("work/thumb.jpg").exists():
         meta.upload_thumb(vid, "work/thumb.jpg")
 
+
+# ----------------------------------------------------------------------------- kho tạm giữa job mã hóa và job deploy
+STAGE = "hls-stage"   # không khớp STORE (hls-store*) và meta* nên không lẫn với kho thật
+
+def stage_files(vid, ver):
+    """Gói + thumbnail + ước tính của MỘT lần chạy, đặt tên <id>.<run>-<lần>.<đuôi> để lần chạy khác không đụng."""
+    return Path("work/store").glob(f"{vid}.{ver}.*of*.tar"), Path(f"work/stage/{vid}.{ver}.thumb.jpg"), Path(f"work/stage/{vid}.{ver}.estimate.json")
+
+def stage_up(vid, ver):
+    parts, thumb_out, est_out = stage_files(vid, ver)
+    parts = sorted(parts)
+    if not parts:
+        fail(f"Không thấy gói {vid}.{ver} trong work/store để đẩy lên kho tạm")
+    try:
+        gh("view", STAGE, "--json", "tagName")
+    except subprocess.CalledProcessError:
+        try:
+            gh("create", STAGE, "--prerelease", "--notes", "Kho tam: goi vua ma hoa, cho job deploy")
+        except subprocess.CalledProcessError:   # job khác vừa tạo xong trong lúc ta tạo
+            gh("view", STAGE, "--json", "tagName")
+    est_out.parent.mkdir(parents=True, exist_ok=True)
+    cur = json.loads(Path("work/estimate.json").read_text())
+    est_out.write_text(json.dumps(cur))
+    for p in parts:
+        gh("upload", STAGE, str(p), "--clobber")
+    if Path("work/thumb.jpg").exists():
+        shutil.copy("work/thumb.jpg", thumb_out)
+        gh("upload", STAGE, str(thumb_out), "--clobber")
+    gh("upload", STAGE, str(est_out), "--clobber")   # đẩy sau cùng: có file này nghĩa là gói đã đủ
+    print(f"Đã đẩy {len(parts)} phần ({gb(sum(p.stat().st_size for p in parts))}) lên kho tạm")
+
+def stage_down(vid, ver):
+    have = assets(STAGE) if any(r["tagName"] == STAGE for r in json.loads(gh("list", "--limit", "1000", "--json", "tagName"))) else {}
+    mine = {n: sz for n, sz in have.items() if n.startswith(f"{vid}.{ver}.")}
+    est, thumb = f"{vid}.{ver}.estimate.json", f"{vid}.{ver}.thumb.jpg"
+    if est not in mine:
+        fail(f"Kho tạm không có gói {vid}.{ver} (đã dọn hoặc job mã hóa chưa xong). "
+             "Nếu chạy lại riêng job deploy thì hãy chạy lại cả workflow.")
+    names = [n for n in mine if NAME.match(n)]
+    if vid not in groups(names):
+        fail(f"Kho tạm thiếu phần của gói {vid}.{ver}")
+    Path("work/store").mkdir(parents=True, exist_ok=True)
+    Path("work/stage").mkdir(parents=True, exist_ok=True)
+    for n in names:
+        gh("download", STAGE, "-p", n, "-D", "work/store", "--clobber")
+    gh("download", STAGE, "-p", est, "-D", "work/stage", "--clobber")
+    shutil.copy(f"work/stage/{est}", "work/estimate.json")
+    if thumb in mine:
+        gh("download", STAGE, "-p", thumb, "-D", "work/stage", "--clobber")
+        shutil.copy(f"work/stage/{thumb}", "work/thumb.jpg")
+    print(f"Đã tải {len(names)} phần ({gb(sum(mine[n] for n in names))}) từ kho tạm")
+
+def stage_clean(vid, ver):
+    """Dọn kho tạm; không bao giờ làm hỏng job."""
+    try:
+        for n in [n for n in assets(STAGE) if n.startswith(f"{vid}.{ver}.")]:
+            gh("delete-asset", STAGE, n, "-y")
+    except Exception as e:   # noqa: BLE001
+        print(f"::warning::Không dọn được kho tạm: {e}")
+
+def estimate_cmd():
+    source()
+    new, new_files, fast = estimate_new()
+    Path("work/estimate.json").write_text(json.dumps({"new": new, "new_files": new_files, "fast": fast}))
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pack")
     for n in ("video_id", "version", "work", "out"):
         p.add_argument(n)
-    for n in ("build", "fetch", "publish", "hub", "thumb", "label", "backfill"):
+    for n in ("build", "fetch", "publish", "hub", "thumb", "label", "backfill", "estimate"):
         sub.add_parser(n)
+    for n in ("stage-up", "stage-down", "stage-clean"):
+        q = sub.add_parser(n)
+        q.add_argument("video_id")
+        q.add_argument("version")
     a = ap.parse_args()
     if a.cmd == "pack":
         pack(a.video_id, a.version, a.work, a.out)
     elif a.cmd == "fetch":
         fetch()
+    elif a.cmd == "estimate":
+        estimate_cmd()
+    elif a.cmd in ("stage-up", "stage-down", "stage-clean"):
+        {"stage-up": stage_up, "stage-down": stage_down, "stage-clean": stage_clean}[a.cmd](a.video_id, a.version)
     elif a.cmd in ("hub", "thumb", "label", "backfill"):
         {"hub": hub, "thumb": thumb, "label": label, "backfill": backfill}[a.cmd]()
     elif a.cmd == "publish":
