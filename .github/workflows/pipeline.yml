@@ -23,6 +23,8 @@ on:
         type: choice
         options: [auto, long, normal, sensitive]
         default: auto
+      album:
+        description: 'add, relabel: phim bộ/album, dạng JSON, vd {"type":"series","name":"Ten phim","season":1}'
       max_height:
         description: "auto: long = 1080, còn lại = 720"
         type: choice
@@ -58,6 +60,7 @@ env:
   MAX_HEIGHT_INPUT: ${{ inputs.max_height }}
   TITLE: ${{ inputs.title }}
   CATEGORY: ${{ inputs.category }}
+  ALBUM: ${{ inputs.album }}
   SITE_JOB: ${{ inputs.action != 'relabel' && inputs.action != 'backfill' }}
   MODE: ${{ inputs.mode }}
 
@@ -96,6 +99,7 @@ jobs:
             fi
           fi
           echo "VIDEO_ID=$VIDEO_ID_INPUT" >> "$GITHUB_ENV"
+          echo "SRC_NAME=$SOURCE_FILE" >> "$GITHUB_ENV"
           H="$MAX_HEIGHT_INPUT"
           if [ "$H" = auto ]; then H=720; if [ "$CATEGORY" = long ]; then H=1080; fi; fi
           echo "MAX_HEIGHT=$H" >> "$GITHUB_ENV"
@@ -110,6 +114,7 @@ jobs:
           [ -n "$FILE" ] || { echo "::error::Không tải được file từ link. Kiểm tra link đã chia sẻ 'Bất kỳ ai có liên kết' chưa."; exit 1; }
           NAME=$(basename "$FILE")
           mv "$FILE" work/input.mp4
+          echo "SRC_NAME=$(printf '%s' "$NAME" | tr -d '\r\n')" >> "$GITHUB_ENV"
           echo "Đã tải: $NAME ($(du -h work/input.mp4 | cut -f1))"
           if [ -z "$VIDEO_ID_INPUT" ]; then
             ID=$(NAME="$NAME" python3 - <<'PY'
