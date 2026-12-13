@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Kiểm tra HLS (fMP4 hoặc MPEG-TS cũ), gồm tiếng và phụ đề.
 
-  verify.py https://ten.pages.dev [video_id]   kiểm tra URL công khai sau khi deploy (như cũ)
-  verify.py --dir thu_muc_hls                  kiểm tra offline một thư mục có master.m3u8
+  verify.py https://ten.pages.dev [video_id]   sau khi deploy: chỉ kiểm tra HTTP (không chạy ffmpeg)
+  verify.py --dir thu_muc_hls                  trước khi deploy: cấu trúc + ffmpeg trên đĩa
 
-Kiểm tra: master có EXT-X-MEDIA/STREAM-INF hợp lệ, mỗi rendition có playlist + init + mảnh,
-nhóm tiếng có đúng một DEFAULT, phụ đề là WebVTT, rồi giải mã bằng ffmpeg (đủ hình + MỌI tiếng).
-Video dài hơn 30 phút chỉ giải mã 3 đoạn 60 giây (đầu/giữa/cuối) cho nhanh; đặt VERIFY_FULL=1 để giải mã hết."""
+Sau deploy: playlist, init, mảnh đầu mỗi luồng, rồi HEAD song song MỌI mảnh.
+Trên đĩa: đọc lướt cả video (-c copy) và giải mã 3 đoạn 10 giây; đặt VERIFY_FULL=1 để giải mã hết."""
 import json, os, re, subprocess, sys, time, urllib.error, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -20,6 +20,38 @@ def get(url, rng=None):
         h["Range"] = rng
     with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=30) as r:
         return r.status or 200, r.headers, r.read()
+
+
+def head(url):
+    """HEAD một mảnh. Trả về None nếu ổn, ngược lại là lý do lỗi."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "vcdn-verify/1"}, method="HEAD")
+        with urllib.request.urlopen(req, timeout=30) as r:
+            if "text/html" in (r.headers.get("content-type") or "").lower():
+                return "trả về HTML"
+            return None if r.status == 200 else f"HTTP {r.status}"
+    except Exception as e:
+        return str(e)
+
+
+def head_all(urls, rounds=4, workers=20):
+    """HEAD song song; mảnh lỗi được thử lại (Pages có thể chưa lan truyền xong)."""
+    bad = {u: None for u in urls}
+    with ThreadPoolExecutor(workers) as pool:
+        for i in range(rounds):
+            if i:
+                time.sleep(5 * i)
+            todo = list(bad)
+            bad = {u: why for u, why in zip(todo, pool.map(head, todo)) if why}
+            if not bad:
+                break
+    return bad
+
+
+def peek(url, n=16):
+    """Đọc vài byte đầu rồi đóng (Pages bỏ qua Range và trả cả file)."""
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "vcdn-verify/1"}), timeout=30) as r:
+        return r.status or 200, r.read(n)
 
 
 def wait(url, tries=30):
@@ -51,7 +83,7 @@ def parse_master(text):
     return media, variants
 
 
-def check_media(url, is_http, full, errs, warns, label):
+def check_media(url, is_http, errs, warns, label, pending):
     """Kiểm tra một media playlist cùng init và mảnh. Trả về tổng thời lượng."""
     try:
         _, h, body = get(url)
@@ -77,7 +109,9 @@ def check_media(url, is_http, full, errs, warns, label):
     if not segs:
         errs.append(f"{label}: không có mảnh nào")
         return 0
-    todo = segs if (full or not is_http) else sorted({segs[0], segs[len(segs) // 2], segs[-1]})
+    if is_http:   # tồn tại: HEAD tất cả sau; định dạng: chỉ xem mảnh đầu
+        pending.extend(urljoin(url, s) for s in segs)
+    todo = segs[:1] if is_http else segs
     kinds = {Path(urlparse(s).path).suffix for s in segs}
     if m:
         try:
@@ -92,7 +126,10 @@ def check_media(url, is_http, full, errs, warns, label):
         errs.append(f"{label}: có .m4s nhưng thiếu EXT-X-MAP (init)")
     for s in todo:
         try:
-            st, sh, sb = get(urljoin(url, s))
+            if is_http:
+                st, sb = peek(urljoin(url, s))
+            else:
+                st, _, sb = get(urljoin(url, s))
         except Exception as e:
             errs.append(f"{label}: không tải được {s} ({e})")
             continue
@@ -106,13 +143,13 @@ def check_media(url, is_http, full, errs, warns, label):
     return total
 
 
-def audit(master, is_http, full=False):
-    """Trả về (lỗi, cảnh báo, dòng tóm tắt, tổng thời lượng)."""
-    errs, warns, info = [], [], []
+def audit(master, is_http):
+    """Trả về (lỗi, cảnh báo, dòng tóm tắt, tổng thời lượng, URL mảnh cần HEAD)."""
+    errs, warns, info, pending = [], [], [], []
     st, mh, body = (wait(master) if is_http else get(master))
     text = body.decode(errors="replace")
     if not text.startswith("#EXTM3U"):
-        return ["master.m3u8 không phải playlist HLS"], warns, info, 0
+        return ["master.m3u8 không phải playlist HLS"], warns, info, 0, []
     if is_http and "mpegurl" not in (mh.get("content-type") or "").lower():
         warns.append(f"master: Content-Type là {mh.get('content-type')}")
     media, variants = parse_master(text)
@@ -146,10 +183,10 @@ def audit(master, is_http, full=False):
         for need in ("BANDWIDTH", "RESOLUTION", "CODECS"):
             if need not in v:
                 warns.append(f"STREAM-INF thiếu {need}")
-        dur = max(dur, check_media(urljoin(master, v["URI"]), is_http, full, errs, warns, f"hình {v['URI']}"))
+        dur = max(dur, check_media(urljoin(master, v["URI"]), is_http, errs, warns, f"hình {v['URI']}", pending))
     for (t, g), items in groups.items():
         for i in items:
-            d = check_media(urljoin(master, i["URI"]), is_http, full, errs, warns, f"{t.lower()} {i['NAME']}")
+            d = check_media(urljoin(master, i["URI"]), is_http, errs, warns, f"{t.lower()} {i['NAME']}", pending)
             if t == "AUDIO" and dur and abs(d - dur) > max(2.0, dur * 0.02):
                 warns.append(f"tiếng {i['NAME']} dài {d:.1f}s, lệch so với hình {dur:.1f}s")
     info.append(f"- Hình: {len(variants)} mức ({', '.join(v.get('RESOLUTION', '?') for v in variants)})")
@@ -157,17 +194,20 @@ def audit(master, is_http, full=False):
         items = [i for (tt, _), its in groups.items() if tt == t for i in its]
         info.append(f"- {label}: " + (", ".join(f"{i['NAME']}[{i.get('LANGUAGE', '?')}]"
                                               + ("*" if i.get("DEFAULT") == "YES" else "") for i in items) or "không có"))
-    return errs, warns, info, dur
+    return errs, warns, info, dur, list(dict.fromkeys(pending))
 
 
 def decode(master, dur, full):
     base = ["ffmpeg", "-v", "error", "-xerror", "-nostdin"]
-    tail = ["-i", master, "-map", "0:v?", "-map", "0:a?", "-f", "null", "-"]
-    if full or dur <= 1800:
-        return subprocess.run(base + tail).returncode == 0
+    tail = ["-i", master, "-map", "0:v?", "-map", "0:a?"]
+    null = ["-f", "null", "-"]
+    if full or dur <= 60:
+        return subprocess.run(base + tail + null).returncode == 0
+    if subprocess.run(base + tail + ["-c", "copy"] + null).returncode != 0:   # đọc lướt cả video
+        return False
     ok = True
-    for start in (0, max(dur / 2 - 30, 0), max(dur - 60, 0)):   # đầu, giữa, cuối
-        ok &= subprocess.run(base + ["-ss", f"{start:.0f}", "-t", "60"] + tail).returncode == 0
+    for start in (0, max(dur / 2 - 5, 0), max(dur - 10, 0)):   # đầu, giữa, cuối
+        ok &= subprocess.run(base + ["-ss", f"{start:.0f}", "-t", "10"] + tail + null).returncode == 0
     return ok
 
 
@@ -186,23 +226,35 @@ def main():
             return
         master = urljoin(base, videos[vid]["master"])
         is_http, name, ff_in = True, master, master
-    errs, warns, info, dur = audit(master, is_http, full)
-    ok_decode = False if errs else decode(ff_in, dur, full)
+    t0 = time.time()
+    errs, warns, info, dur, pending = audit(master, is_http)
+    ok_decode = True
+    if not is_http:
+        ok_decode = False if errs else decode(ff_in, dur, full)
+    elif not errs:
+        bad = head_all(pending)
+        info.append(f"- Mảnh: {len(pending) - len(bad)}/{len(pending)} tải được (HEAD)")
+        errs += [f"{u.split('/videos/')[-1]}: {why}" for u, why in list(bad.items())[:10]]
+        if len(bad) > 10:
+            errs.append(f"... và {len(bad) - 10} mảnh lỗi khác")
     extra = []
     if is_http and not errs:
         _, mh, mb = get(master)
         v = next(v for v in parse_master(mb.decode())[1] if v["URI"])
         vurl = urljoin(master, v["URI"])
         seg = urljoin(vurl, [l for l in get(vurl)[2].decode().splitlines() if l and not l.startswith("#")][0])
-        rst, sh, _ = get(seg, "bytes=0-1023")
+        req = urllib.request.Request(seg, headers={"User-Agent": "vcdn-verify/1"}, method="HEAD")
+        with urllib.request.urlopen(req, timeout=30) as r:
+            sh = r.headers
         extra = [f"- Content-Type segment: `{sh.get('content-type')}`",
-                 f"- Cache-Control segment: `{sh.get('cache-control')}`",
-                 f"- Range: HTTP {rst} ({'hỗ trợ' if rst == 206 else 'không hỗ trợ'})"]
+                 f"- Cache-Control segment: `{sh.get('cache-control')}`"]
     ok = not errs and ok_decode
     lines = [f"## Kiểm tra {'công khai' if is_http else 'offline'}: {'ĐẠT' if ok else 'LỖI'}", ""]
     if is_http:
         lines += [f"- Trình phát: {base}"]
-    lines += [f"- HLS: {name}", *info, *extra, f"- Giải mã bằng ffmpeg: {'ĐẠT' if ok_decode else 'LỖI/BỎ QUA do lỗi cấu trúc'}"]
+    lines += [f"- HLS: {name}", *info, *extra, f"- Thời gian kiểm tra: {time.time() - t0:.0f}s"]
+    if not is_http:
+        lines.append(f"- Giải mã bằng ffmpeg: {'ĐẠT' if ok_decode else 'LỖI/BỎ QUA do lỗi cấu trúc'}")
     lines += [f"- CẢNH BÁO: {w}" for w in warns] + [f"- LỖI: {e}" for e in errs]
     print("\n".join(lines))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
