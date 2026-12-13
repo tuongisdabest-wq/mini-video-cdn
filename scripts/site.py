@@ -57,20 +57,31 @@ def fetch():
     old, overlap = sum(sizes), min(max(sizes, default=0), PART)
     new = 0
     if action == "add":
-        name = os.environ["SOURCE_FILE"]
-        src = assets("source").get(name)
-        if src is None:
-            fail(f"Không thấy '{name}' trong release 'source'")
-        if src + RESERVE > free():
-            fail(f"Quá tải đĩa: file gốc {gb(src)}, đĩa trống {gb(free())}. Hãy nén hoặc cắt video.")
-        gh("download", "source", "-p", name, "-O", "work/input.mp4")
+        if os.environ.get("SOURCE_URL"):   # file đã được tải sẵn từ Google Drive
+            if not Path("work/input.mp4").exists():
+                fail("Chưa có work/input.mp4 (bước tải từ link bị lỗi?)")
+            if RESERVE > free():
+                fail(f"Quá tải đĩa: sau khi tải file gốc chỉ còn {gb(free())}. Hãy nén hoặc cắt video.")
+        else:
+            name = os.environ["SOURCE_FILE"]
+            src = assets("source").get(name)
+            if src is None:
+                fail(f"Không thấy '{name}' trong release 'source'")
+            if src + RESERVE > free():
+                fail(f"Quá tải đĩa: file gốc {gb(src)}, đĩa trống {gb(free())}. Hãy nén hoặc cắt video.")
+            gh("download", "source", "-p", name, "-O", "work/input.mp4")
         info = probe("work/input.mp4")
         v = next((s for s in info["streams"] if s["codec_type"] == "video"), None)
         if not v:
             fail("File không có luồng video")
         ladder = pick(min(v["width"], v["height"]), int(os.environ.get("MAX_HEIGHT") or 1080))
-        kbps = sum(r[3] + r[4] for r in ladder)
-        new = int(float(info["format"]["duration"]) * kbps * 1000 / 8 * 1.05)
+        dur = float(info["format"]["duration"])
+        if os.environ.get("MODE") == "multi":
+            kbps = sum(r[3] + r[4] for r in ladder)
+            new = int(dur * kbps * 1000 / 8 * 1.05)
+        else:  # auto: cắt nhanh (dung lượng ≈ file gốc) hoặc mã hóa 1 mức cao nhất
+            top = ladder[-1]
+            new = int(max(dur * (top[3] + top[4]) * 1000 / 8 * 1.05, Path("work/input.mp4").stat().st_size * 1.06))
     avail = free()
     need = old + 2 * new + overlap + RESERVE
     auto = max(avail - new - overlap - RESERVE, 0)

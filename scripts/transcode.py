@@ -27,6 +27,8 @@ def main():
     ap.add_argument("input")
     ap.add_argument("outdir")
     ap.add_argument("--max-height", type=int, default=1080)
+    ap.add_argument("--single", action="store_true", help="chỉ làm mức cao nhất")
+    ap.add_argument("--preset", default="fast", help="preset x264 (veryfast = nhanh hơn, file nặng hơn chút)")
     a = ap.parse_args()
 
     info = probe(a.input)
@@ -42,7 +44,10 @@ def main():
     master = ["#EXTM3U", "#EXT-X-VERSION:6", "#EXT-X-INDEPENDENT-SEGMENTS"]
     variants = []
     renditions = []
-    for name, side, crf, maxrate, abr in pick(min(video["width"], video["height"]), a.max_height):
+    ladder = pick(min(video["width"], video["height"]), a.max_height)
+    if a.single:
+        ladder = ladder[-1:]
+    for name, side, crf, maxrate, abr in ladder:
         d = out / name
         d.mkdir(parents=True)
         # Scale theo cạnh ngắn nên video quay dọc vẫn đúng
@@ -50,7 +55,7 @@ def main():
               "setsar=1,format=yuv420p")
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-i", a.input,
                "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-vf", vf,
-               "-c:v", "libx264", "-preset", "fast", "-profile:v", "high",
+               "-c:v", "libx264", "-preset", a.preset, "-profile:v", "high",
                "-crf", str(crf), "-maxrate", f"{maxrate}k", "-bufsize", f"{maxrate*2}k",
                # keyframe cùng mốc ở mọi mức để đổi chất lượng mượt
                "-force_key_frames", f"expr:gte(t,n_forced*{SEG})", "-sc_threshold", "0",
