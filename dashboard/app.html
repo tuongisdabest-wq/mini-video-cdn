@@ -84,6 +84,9 @@ aside small{padding:18px 14px 4px}
 .log{white-space:pre-wrap}#toast{bottom:150px}.head .btn.add{display:inline-flex}
 }
 @media(prefers-reduced-motion:no-preference){.bulk{animation:up .15s ease-out}@keyframes up{from{opacity:0}}}
+textarea.in{min-height:130px;resize:vertical;font:inherit;padding-top:12px;white-space:pre;overflow-wrap:normal}
+.grps{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-bottom:14px}.grp{background:none;border:0;color:inherit;font:inherit;text-align:left;padding:0;cursor:pointer;display:flex;flex-direction:column;gap:4px;min-width:0}
+.grp img,.grp span.ph{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:28px;font-weight:700}.grp b{overflow-wrap:anywhere;line-height:1.3}
 </style></head><body>
 <div id="login" hidden><form id="lf" class="card"><div class="brand"><span class="logo" id="lg"></span>CDN Mini</div><input class="in" id="pw" type="password" autocomplete="current-password" placeholder="Mật khẩu" aria-label="Mật khẩu" required><button class="btn pri">Đăng nhập</button></form></div>
 <div class="shell" id="shell" hidden>
@@ -104,7 +107,7 @@ const ic=n=>`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColo
 const esc=s=>String(s??"").replace(/[&<>"']/g,m=>"&#"+m.charCodeAt(0)+";");
 const TOTAL=2000e9,CATS={long:"Phim dài",normal:"Thường",sensitive:"Nhạy cảm"},PAL=["#c0328c","#1f9d73","#8b5cd6","#d9722b","#5c7aa3","#3b78e0"];
 const HINT={long:"Phim dài mặc định xử lý ở 1080p",normal:"Phim thường mặc định xử lý ở 720p",sensitive:"Phim nhạy cảm mặc định xử lý ở 720p"};
-const K={add:"Thêm phim",delete:"Xóa phim",redeploy:"Dựng lại site",relabel:"Đổi loại",backfill:"Chụp ảnh"};
+const K={add:"Thêm phim",delete:"Xóa phim",redeploy:"Dựng lại site",relabel:"Sửa nhãn",backfill:"Chụp ảnh"};
 const NUM=(n,d=1)=>n.toLocaleString("vi-VN",{minimumFractionDigits:d,maximumFractionDigits:d});
 const gb=n=>NUM(n/1e9)+" GB";
 const dur=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;return h?`${h} giờ ${String(m).padStart(2,"0")} phút`:m?`${m} phút${r?" "+r+" giây":""}`:r+" giây"};
@@ -112,7 +115,12 @@ const mins=s=>{const m=Math.round(s/60);return m>=60?`${Math.floor(m/60)} giờ 
 const ago=t=>{const s=(Date.now()-new Date(t))/1e3;return s<60?"vừa xong":s<3600?Math.floor(s/60)+" phút trước":s<86400?Math.floor(s/3600)+" giờ trước":Math.floor(s/86400)+" ngày trước"};
 const hm=t=>new Date(t).toLocaleTimeString("vi",{hour:"numeric",minute:"2-digit",hour12:false});
 const slug=s=>s.toLowerCase().replace(/đ/g,"d").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,55).replace(/-$/,"");
-const S={films:[],jobs:[],sites:[],tab:"",sel:new Set(),flt:"all",q:"",sort:"new",view:"list",cat:"normal",jf:"all",sheet:null,ok:true,menu:false,runD:null,gh:""};
+const S={films:[],jobs:[],sites:[],tab:"",sel:new Set(),flt:"all",q:"",sort:"new",view:"list",cat:"normal",jf:"all",sheet:null,ok:true,menu:false,runD:null,gh:"",group:"",kind:"single",pre:null};
+const KIND={single:"Phim lẻ",series:"Phim bộ",album:"Album video"};
+const epSort=(a,b)=>(a.season||0)-(b.season||0)||(a.episode||0)-(b.episode||0)||a.title.localeCompare(b.title,"vi",{numeric:true});
+function groups(){const m=new Map();for(const f of S.films){if(!f.group)continue;const g=m.get(f.group.id)||{...f.group,items:[]};g.items.push(f);m.set(g.id,g)}
+ for(const g of m.values()){g.items.sort(epSort);g.cover=g.items.find(f=>f.cover)||g.items[0]}return [...m.values()].sort((a,b)=>a.name.localeCompare(b.name,"vi"))}
+const epName=f=>f.group?.type=="series"?`S${f.season} · Tập ${f.episode}`:"";
 const say=t=>{const e=$("#toast");e.textContent=t;e.hidden=!t;clearTimeout(say.t);if(t)say.t=setTimeout(()=>e.hidden=true,4500)};
 const gate=on=>{$("#login").hidden=on;$("#shell").hidden=!on;$("#tabbar").hidden=!on};
 async function call(p,m="GET",b){
@@ -127,7 +135,7 @@ const since=j=>`<span data-since="${esc(j.started||j.at)}">${dur((Date.now()-new
 const total=j=>st(j)=="run"?since(j):j.started&&j.ended&&st(j)!="wait"?dur((new Date(j.ended)-new Date(j.started))/1e3):"-";
 const av=(t,id)=>`<span class="av" style="background:${PAL[[...id].reduce((a,c)=>a+c.charCodeAt(0),0)%PAL.length]}">${esc((t[0]||"?").toUpperCase())}</span>`;
 const thumb=f=>f.thumb?`<img class="av" src="${esc(f.thumb)}" alt="" loading="lazy">`:av(f.title,f.id);
-const film=j=>S.films.find(f=>f.title==ttl(j));
+const film=j=>S.films.find(f=>f.id==ttl(j)||f.title==ttl(j));
 const pending=()=>S.jobs.filter(j=>j.status!="completed").length;
 
 /* ---------- tổng quan ---------- */
@@ -167,7 +175,12 @@ function pQueue(){
 /* ---------- thư viện ---------- */
 function view(){const q=S.q.trim().toLowerCase(),A=x=>String(x.added_at||"");
  const k={new:(a,b)=>A(b).localeCompare(A(a)),old:(a,b)=>A(a).localeCompare(A(b)),name:(a,b)=>a.title.localeCompare(b.title,"vi"),size:(a,b)=>(b.bytes||0)-(a.bytes||0)};
- return S.films.filter(f=>(S.flt=="all"||f.category==S.flt)&&(f.title+" "+f.id).toLowerCase().includes(q)).sort(k[S.sort])}
+ return S.films.filter(f=>(S.group?f.group?.id==S.group:q||!f.group)&&(S.flt=="all"||f.category==S.flt)&&(f.title+" "+f.id+" "+(f.group?.name||"")).toLowerCase().includes(q)).sort(S.group?epSort:k[S.sort])}
+function groupCards(){const q=S.q.trim().toLowerCase();
+ const l=groups().filter(g=>g.name.toLowerCase().includes(q)&&(S.flt=="all"||g.items.some(f=>f.category==S.flt)));
+ return l.length?`<div class="grps">${l.map(g=>`<button class="grp" data-a="group" data-id="${esc(g.id)}">${g.cover.thumb?`<img src="${esc(g.cover.thumb)}" alt="" loading="lazy">`:`<span class="ph" style="background:${PAL[g.id.length%PAL.length]}">${esc(g.name[0].toUpperCase())}</span>`}<b>${esc(g.name)}</b><small>${KIND[g.type]} · ${g.items.length} ${g.type=="series"?"tập":"video"}</small></button>`).join("")}</div>`:""}
+function groupHead(){const g=groups().find(x=>x.id==S.group);if(!g)return"";
+ return `<div class="tools" style="margin-bottom:12px"><button class="btn" data-a="group" data-id="">← Thư viện</button><b style="flex-basis:100%;font-size:21px">${esc(g.name)}</b><button class="btn pri" data-a="more">${ic("plus")}Thêm ${g.type=="series"?"tập":"video"}</button><button class="btn" data-a="selg">Chọn tất cả</button></div>`}
 function pLib(first){
  if(first)$("#page").innerHTML=`<div class="head"><div><h1>Thư viện</h1><p id="libSub"></p></div><div class="tools"><button class="btn sq" data-a="view" data-id="list" aria-label="Dạng danh sách">${ic("rows")}</button><button class="btn sq" data-a="view" data-id="grid" aria-label="Dạng lưới">${ic("grid")}</button><a class="btn pri add" href="#them-phim" aria-label="Thêm phim">${ic("plus")}</a></div></div>
  <div class="tools"><div class="srch"><span>${ic("search")}</span><input class="in" id="lq" placeholder="Tìm theo tên hoặc mã" aria-label="Tìm phim" value="${esc(S.q)}"></div>
@@ -176,34 +189,54 @@ function pLib(first){
  if(first)$("#ls").value=S.sort;drawLib()}
 function drawLib(){const b=$("#libBody");if(!b)return;
  S.sel.forEach(id=>{if(!S.films.some(f=>f.id==id))S.sel.delete(id)});
+ if(S.group&&!S.films.some(f=>f.group?.id==S.group))S.group="";
  const r=view();$("#libSub").textContent=`${S.films.length} phim, ${gb(S.films.reduce((a,f)=>a+(f.bytes||0),0))}`;
  $$("#lfl button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.id==S.flt));
  const all=r.length&&r.every(f=>S.sel.has(f.id));
- b.innerHTML=!r.length?'<p class="mut">Không có phim nào.</p>':S.view=="grid"?`<div class="cards">${r.map(f=>`<div class="card"><input type="checkbox" data-sel="${esc(f.id)}" ${S.sel.has(f.id)?"checked":""} aria-label="Chọn ${esc(f.title)}">${f.thumb?`<img src="${esc(f.thumb)}" alt="" loading="lazy">`:`<div class="ph" style="background:${PAL[f.id.length%PAL.length]}">${esc((f.title[0]||"?").toUpperCase())}</div>`}<b>${esc(f.title)}</b><small>${mins(f.duration||0)} · ${esc((f.renditions||[])[0]||"-")} · ${f.bytes?gb(f.bytes):"-"}</small><div style="display:flex;justify-content:space-between;align-items:center"><span class="chip">${CATS[f.category]}</span><span class="acts"><button class="btn pri sq" data-a="play" data-id="${esc(f.id)}" aria-label="Phát">${ic("play")}</button><button class="btn sq" data-a="copy" data-id="${esc(f.id)}" aria-label="Sao chép link">${ic("copy")}</button></span></div></div>`).join("")}</div>`
- :`<div class="tbl lib"><div class="tr h"><input type="checkbox" data-all ${all?"checked":""} aria-label="Chọn tất cả"><span>Phim</span><span>Loại</span><span>Thời lượng</span><span>Chất lượng</span><span>Dung lượng</span><span></span></div>${r.map(f=>{const q=(f.renditions||[])[0]||"-",sz=f.bytes?gb(f.bytes):"-";return `<div class="tr"><input type="checkbox" data-sel="${esc(f.id)}" ${S.sel.has(f.id)?"checked":""} aria-label="Chọn ${esc(f.title)}"><div class="nm">${thumb(f)}<div><b>${esc(f.title)}</b><small class="m">${mins(f.duration||0)}<br>${esc(q)}, ${sz}</small></div></div><span class="chip">${CATS[f.category]}</span><span class="d">${mins(f.duration||0)}</span><span class="d">${esc(q)}</span><span class="d">${sz}</span><span class="d acts"><button class="btn pri sq" data-a="play" data-id="${esc(f.id)}" aria-label="Phát">${ic("play")}</button><button class="btn sq" data-a="copy" data-id="${esc(f.id)}" aria-label="Sao chép link">${ic("copy")}</button></span></div>`}).join("")}</div>`;
+ const cards=S.group?groupHead():groupCards();
+ b.innerHTML=cards+(!r.length?(cards?"":'<p class="mut">Không có phim nào.</p>'):S.view=="grid"?`<div class="cards">${r.map(f=>`<div class="card"><input type="checkbox" data-sel="${esc(f.id)}" ${S.sel.has(f.id)?"checked":""} aria-label="Chọn ${esc(f.title)}">${f.thumb?`<img src="${esc(f.thumb)}" alt="" loading="lazy">`:`<div class="ph" style="background:${PAL[f.id.length%PAL.length]}">${esc((f.title[0]||"?").toUpperCase())}</div>`}<b>${esc(f.title)}</b><small>${epName(f)?epName(f)+" · ":""}${mins(f.duration||0)} · ${esc((f.renditions||[])[0]||"-")} · ${f.bytes?gb(f.bytes):"-"}</small><div style="display:flex;justify-content:space-between;align-items:center"><span class="chip">${CATS[f.category]}</span><span class="acts"><button class="btn pri sq" data-a="play" data-id="${esc(f.id)}" aria-label="Phát">${ic("play")}</button><button class="btn sq" data-a="copy" data-id="${esc(f.id)}" aria-label="Sao chép link">${ic("copy")}</button></span></div></div>`).join("")}</div>`
+ :`<div class="tbl lib"><div class="tr h"><input type="checkbox" data-all ${all?"checked":""} aria-label="Chọn tất cả"><span>Phim</span><span>Loại</span><span>Thời lượng</span><span>Chất lượng</span><span>Dung lượng</span><span></span></div>${r.map(f=>{const q=(f.renditions||[])[0]||"-",sz=f.bytes?gb(f.bytes):"-";return `<div class="tr"><input type="checkbox" data-sel="${esc(f.id)}" ${S.sel.has(f.id)?"checked":""} aria-label="Chọn ${esc(f.title)}"><div class="nm">${thumb(f)}<div><b>${esc(f.title)}</b><small class="m">${epName(f)?epName(f)+" · ":""}${mins(f.duration||0)}<br>${esc(q)}, ${sz}</small></div></div><span class="chip">${CATS[f.category]}</span><span class="d">${mins(f.duration||0)}</span><span class="d">${esc(q)}</span><span class="d">${sz}</span><span class="d acts"><button class="btn pri sq" data-a="play" data-id="${esc(f.id)}" aria-label="Phát">${ic("play")}</button><button class="btn sq" data-a="copy" data-id="${esc(f.id)}" aria-label="Sao chép link">${ic("copy")}</button></span></div>`}).join("")}</div>`);
  bulk()}
 function bulk(){const e=$("#bulk"),n=S.sel.size;e.hidden=S.tab!="thu-vien"||!n;if(e.hidden){S.menu=false;return}
- e.innerHTML=`<b>Đã chọn ${n} phim</b>${S.menu?`<div class="pop">${Object.entries(CATS).map(([k,v])=>`<button data-a="bset" data-id="${k}">${v}</button>`).join("")}</div>`:""}
- <button data-a="bcat">${ic("tag")}Đổi loại</button><button data-a="bcopy">${ic("copy")}Sao chép link</button><button class="mb" data-a="bplay">${ic("play")}Phát</button><button class="del" data-a="bdel">${ic("trash")}Xóa</button>`}
+ const one=n==1?S.films.find(f=>f.id==[...S.sel][0]):null;
+ const pop=S.menu=="cat"?Object.entries(CATS).map(([k,v])=>`<button data-a="bset" data-id="${k}">${v}</button>`).join("")
+ :S.menu=="grp"?`<button data-a="gset" data-id="series">Gắn vào phim bộ</button><button data-a="gset" data-id="album">Gắn vào album</button>${[...S.sel].some(i=>S.films.find(f=>f.id==i)?.group)?'<button data-a="gset" data-id="none">Gỡ khỏi nhóm</button>':""}${one?.group?.type=="series"?'<button data-a="gep">Sửa số tập</button>':""}${one?.group?'<button data-a="gcover">Đặt làm ảnh bìa</button>':""}`:"";
+ e.innerHTML=`<b>Đã chọn ${n} video</b>${pop?`<div class="pop">${pop}</div>`:""}
+ <button data-a="bgrp">${ic("grid")}Nhóm</button><button data-a="bcat">${ic("tag")}Đổi loại</button><button data-a="bcopy">${ic("copy")}Chép link</button><button class="mb" data-a="bplay">${ic("play")}Phát</button><button class="del" data-a="bdel">${ic("trash")}Xóa</button>`}
+function sendGroup(extra,msg){const ids=S.films.filter(f=>S.sel.has(f.id)).sort((a,b)=>a.title.localeCompare(b.title,"vi",{numeric:true})).map(f=>f.id);
+ if(!ids.length)return;S.menu=false;S.sel.clear();drawLib();act(()=>call("/api/group","POST",{ids,...extra}),msg+" Vài phút nữa sẽ cập nhật.").then(later)}
 
 /* ---------- thêm phim ---------- */
+const links=()=>($("#u")?.value||"").split(/\s+/).filter(Boolean);
+const draft=()=>({kind:S.kind,name:$("#gn").value,season:$("#gsn").value,title:$("#t").value,url:$("#u").value,cat:S.cat,h:$("#h").value,mode:$("#md").value});
 const defH=()=>S.cat=="long"?"1080":"720",okUrl=u=>{try{const x=new URL(u);return x.protocol=="https:"&&["drive.google.com","docs.google.com"].includes(x.hostname)}catch{return false}};
 function pAdd(first){
  if(first){let d={};try{d=JSON.parse(localStorage.getItem("cdnmini.draft")||"{}")}catch{}
-  S.cat=d.cat||"normal";
-  $("#page").innerHTML=`<div class="head"><div><h1>Thêm phim</h1><p>Dán link Drive, đặt tên, chọn loại rồi bắt đầu xử lý</p></div></div>
-  <form class="form" id="f"><div class="card"><div class="fld"><label for="t">Tên phim</label><input class="in" id="t" required maxlength="150"></div>
-  <div class="fld"><label for="vid">Mã video</label><input class="in" id="vid" disabled></div>
-  <div class="fld"><label for="u">Link Google Drive</label><div class="lnk"><span>${ic("link")}</span><input class="in" id="u" type="url" required placeholder="https://drive.google.com/file/d/…"></div><small id="um"></small></div>
+  if(S.pre){d=S.pre;S.pre=null}
+  S.cat=d.cat||"normal";S.kind=d.kind||"single";
+  $("#page").innerHTML=`<div class="head"><div><h1>Thêm phim</h1><p>Dán một hoặc nhiều link Drive rồi bắt đầu xử lý</p></div></div>
+  <form class="form" id="f"><div class="card"><div class="fld"><label>Kiểu</label><div class="seg" id="ks">${Object.entries(KIND).map(([k,v])=>`<button type="button" data-a="kind" data-id="${k}">${v}</button>`).join("")}</div></div>
+  <div class="fld" id="fn"><label for="gn" id="gnl"></label><input class="in" id="gn" maxlength="100" list="gl" autocomplete="off"><datalist id="gl"></datalist><small id="gnh"></small></div>
+  <div class="fld" id="fs"><label for="gsn">Season</label><input class="in" id="gsn" type="number" inputmode="numeric" min="1" max="99" placeholder="Để trống: đọc từ tên file, không có thì là 1"></div>
+  <div class="fld" id="ft"><label for="t">Tên phim</label><input class="in" id="t" maxlength="150" placeholder="Để trống: lấy tên file"></div>
+  <div class="fld"><label for="u">Link Google Drive, mỗi dòng một link</label><textarea class="in" id="u" required placeholder="https://drive.google.com/file/d/…"></textarea><small id="um"></small></div>
   <div class="fld" style="margin:0"><label>Loại phim</label><div class="seg" id="cs">${Object.entries(CATS).map(([k,v])=>`<button type="button" data-a="cat" data-id="${k}">${v}</button>`).join("")}</div><small id="ch"></small></div></div>
   <div class="card sum"><h2>Tóm tắt</h2><div class="r"><span>Cách xử lý</span><select id="md" aria-label="Cách xử lý"><option value="auto">Cắt nhanh</option><option value="multi">Mã hóa 720p + 1080p</option></select></div>
   <div class="r"><span>Chất lượng tối đa</span><select id="h" aria-label="Chất lượng tối đa"><option value="720">720p</option><option value="1080">1080p</option></select></div>
   <div class="r"><span>Hàng đợi</span><b id="qq"></b></div><button class="btn pri" style="min-height:48px">Bắt đầu xử lý</button><button class="btn" type="button" data-a="draft" style="min-height:48px">Lưu nháp</button></div></form>`;
-  $("#t").value=d.title||"";$("#u").value=d.url||"";$("#h").value=d.h||defH();$("#md").value=d.mode||"auto"}
- const t=$("#t");if(!t)return;
- $("#vid").value=(slug(t.value)||"ma-video")+"-xxxx";$$("#cs button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.id==S.cat));$("#ch").textContent=HINT[S.cat];
- const u=$("#u").value.trim();$("#um").textContent=!u?"":okUrl(u)?"Link Drive hợp lệ. Nhớ chia sẻ ở chế độ Bất kỳ ai có đường liên kết":"Cần link Google Drive (https://drive.google.com/…)";$("#um").className=!u?"":okUrl(u)?"ok":"bad";
- const n=pending();$("#qq").textContent=n?"xếp sau "+n+" phim":"chạy ngay"}
+  $("#gn").value=d.name||"";$("#gsn").value=d.season||"";$("#t").value=d.title||"";$("#u").value=d.url||"";$("#h").value=d.h||defH();$("#md").value=d.mode||"auto"}
+ if(!$("#t"))return;
+ const l=links(),k=S.kind;
+ $$("#cs button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.id==S.cat));$("#ch").textContent=HINT[S.cat];
+ $$("#ks button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.id==k));
+ $("#fn").hidden=k=="single";$("#fs").hidden=k!="series";$("#ft").hidden=l.length>1;
+ $("#gnl").textContent=k=="series"?"Tên bộ phim":"Tên album";
+ const have=groups().filter(g=>g.type==k),hit=have.find(g=>slug(g.name)==slug($("#gn").value));
+ const opts=have.map(g=>`<option value="${esc(g.name)}">`).join("");if($("#gl").innerHTML!=opts)$("#gl").innerHTML=opts;
+ $("#gnh").textContent=hit?`Thêm vào ${k=="series"?"bộ":"album"} đã có (${hit.items.length} video)`:"";
+ const bad=l.filter(x=>!okUrl(x)).length;
+ $("#um").textContent=!l.length?"":bad?`${bad} link không phải link Google Drive`:l.length>30?"Tối đa 30 link một lần":`${l.length} link. Nhớ chia sẻ ở chế độ Bất kỳ ai có đường liên kết`;$("#um").className=!l.length?"":bad||l.length>30?"bad":"ok";
+ const n=pending();$("#qq").textContent=n?"xếp sau "+n+" job":"chạy ngay"}
 
 /* ---------- cài đặt ---------- */
 const SX={active:"Còn chỗ",near_limit:"Gần đầy",full:"Đầy",disabled:"Đã tắt"};
@@ -271,7 +304,19 @@ document.addEventListener("click",async e=>{const t=e.target.closest("[data-a]")
  else if(a=="closepl")stopPl();
  else if(a=="play")play(id);
  else if(a=="copy"){const f=S.films.find(x=>x.id==id);if(f)copy(f.master,"Đã chép link")}
- else if(a=="bcat"){S.menu=!S.menu;bulk()}
+ else if(a=="group"){S.group=id;S.sel.clear();S.q="";$("#lq").value="";drawLib();scrollTo(0,0)}
+ else if(a=="selg"){view().forEach(f=>S.sel.add(f.id));drawLib()}
+ else if(a=="more"){const g=groups().find(x=>x.id==S.group);if(g){const f=g.items.at(-1);S.pre={kind:g.type,name:g.name,season:g.type=="series"?f.season:"",cat:f.category};location.hash="#them-phim"}}
+ else if(a=="bgrp"){S.menu=S.menu=="grp"?false:"grp";bulk()}
+ else if(a=="gset"){if(id=="none"){if(confirm("Gỡ video đã chọn khỏi nhóm?"))sendGroup({type:"none"},"Đã gửi lệnh gỡ nhóm.");return}
+  const have=groups().filter(g=>g.type==id).map(g=>g.name),name=(prompt(`Tên ${id=="series"?"bộ phim":"album"}${have.length?"\nĐã có: "+have.join(", "):""}`)||"").trim();if(!name)return;
+  let season="";if(id=="series"){season=prompt("Season (để trống: tự nhận, không có thì là 1)","");if(season===null)return}
+  sendGroup({type:id,name,season},"Đã gửi lệnh gắn nhóm.")}
+ else if(a=="gep"){const f=S.films.find(x=>x.id==[...S.sel][0]);const v=prompt("Season, tập (ví dụ 1,5)",`${f.season},${f.episode}`);if(!v)return;const [season,episode]=v.split(/[^0-9]+/).filter(Boolean).map(Number);
+  if(!season||!episode)return say("Nhập dạng 1,5");sendGroup({season,episode},"Đã gửi lệnh sửa số tập.")}
+ else if(a=="gcover")sendGroup({cover:true},"Đã gửi lệnh đổi ảnh bìa.");
+ else if(a=="kind"){S.kind=id;pAdd()}
+ else if(a=="bcat"){S.menu=S.menu=="cat"?false:"cat";bulk()}
  else if(a=="bset"){const ids=[...S.sel];S.menu=false;S.sel.clear();drawLib();act(async()=>{for(const i of ids)await call("/api/relabel","POST",{id:i,category:id})},`Đã gửi ${ids.length} lệnh đổi loại. Vài phút nữa phim sẽ cập nhật.`).then(later)}
  else if(a=="bcopy"){const u=[...S.sel].map(i=>S.films.find(f=>f.id==i)?.master).filter(Boolean);copy(u.join("\n"),`Đã chép ${u.length} link`)}
  else if(a=="bplay")play([...S.sel][0]);
@@ -279,7 +324,7 @@ document.addEventListener("click",async e=>{const t=e.target.closest("[data-a]")
  else if(a=="retry"){t.disabled=true;await act(()=>call("/api/jobs/"+id+"/retry","POST",{}),"Đã gửi chạy lại.");later()}
  else if(a=="cancel"){if(confirm("Hủy job này?")){t.disabled=true;await act(()=>call("/api/jobs/"+id+"/cancel","POST",{}),"Đã gửi lệnh hủy.");later()}}
  else if(a=="cat"){S.cat=id;$("#h").value=defH();pAdd()}
- else if(a=="draft"){try{localStorage.setItem("cdnmini.draft",JSON.stringify({title:$("#t").value,url:$("#u").value,cat:S.cat,h:$("#h").value,mode:$("#md").value}));say("Đã lưu nháp trên máy này")}catch{say("Không lưu được nháp")}}
+ else if(a=="draft"){try{localStorage.setItem("cdnmini.draft",JSON.stringify(draft()));say("Đã lưu nháp trên máy này")}catch{say("Không lưu được nháp")}}
  else if(a=="theme"){localStorage.setItem("cdnmini.theme",id);document.documentElement.dataset.theme=id=="auto"?(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):id;pSet()}
  else if(a=="backfill")act(()=>call("/api/backfill","POST",{}),"Đã gửi lệnh chụp ảnh.")});
 document.addEventListener("change",e=>{const t=e.target;
@@ -291,8 +336,12 @@ document.addEventListener("input",e=>{const t=e.target;
 $("#gs").addEventListener("keydown",e=>{if(e.key=="Enter"){S.q=e.target.value;if(location.hash=="#thu-vien"){$("#lq").value=S.q;drawLib()}else location.hash="#thu-vien"}});
 document.addEventListener("submit",async e=>{e.preventDefault();
  if(e.target.id=="lf"){try{await call("/api/login","POST",{password:$("#pw").value});$("#pw").value="";say("");start()}catch(x){say(x.message)}return}
- if(e.target.id=="f"){if(!okUrl($("#u").value.trim()))return say("Cần link Google Drive");const b=e.submitter;b.disabled=true;
-  await act(async()=>{await call("/api/movies","POST",{title:$("#t").value.trim(),drive_url:$("#u").value.trim(),category:S.cat,max_height:$("#h").value,mode:$("#md").value});try{localStorage.removeItem("cdnmini.draft")}catch{}location.hash="#hang-doi";later()},"Đã gửi. Job hiện trong Hàng đợi sau vài giây.");b.disabled=false}});
+ if(e.target.id=="f"){const d=draft(),l=links();
+  if(!l.length||l.some(x=>!okUrl(x)))return say("Cần link Google Drive, mỗi dòng một link");
+  if(l.length>30)return say("Tối đa 30 link một lần");
+  if(d.kind!="single"&&!d.name.trim())return say(d.kind=="series"?"Cần tên bộ phim":"Cần tên album");
+  const b=e.submitter;b.disabled=true;
+  await act(async()=>{await call("/api/movies","POST",{type:d.kind,name:d.name.trim(),season:d.season,title:l.length==1?d.title.trim():"",links:l,category:d.cat,max_height:d.h,mode:d.mode});try{localStorage.removeItem("cdnmini.draft")}catch{}location.hash="#hang-doi";later()},`Đã gửi ${l.length} link. Job hiện trong Hàng đợi sau vài giây.`);b.disabled=false}});
 addEventListener("hashchange",()=>{if(!$("#shell").hidden)route()});
 document.addEventListener("keydown",e=>{if(e.key=="Escape"){if(!$("#pl").hidden)stopPl();else if(S.sheet){S.sheet=null;drawSheet()}}});
 matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>{if((localStorage.getItem("cdnmini.theme")||"auto")=="auto")document.documentElement.dataset.theme=matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"});

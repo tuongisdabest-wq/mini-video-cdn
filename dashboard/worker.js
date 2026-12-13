@@ -4,6 +4,8 @@ import PAGE from "./app.html";
 const CATS = ["long", "normal", "sensitive"];
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const enc = new TextEncoder();
+const MAX_LINKS = 30;
+const num = (v) => (Number.isInteger(+v) && +v > 0 && +v < 10000 ? +v : 0);
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 
@@ -87,18 +89,54 @@ async function api(req, env, path) {
     return json({ ok: true });
   }
   if (path === "/api/movies" && method === "POST") {
+    const type = body.type || "single";
     const title = String(body.title || "").trim().slice(0, 150);
-    let url;
-    try { url = new URL(body.drive_url); } catch { return json({ error: "Link không hợp lệ" }, 400); }
-    if (!title) return json({ error: "Cần tên phim" }, 400);
-    if (url.protocol !== "https:" || !["drive.google.com", "docs.google.com"].includes(url.hostname))
-      return json({ error: "Cần link Google Drive" }, 400);
+    const name = String(body.name || "").trim().slice(0, 100);
+    const links = (Array.isArray(body.links) ? body.links : [body.drive_url]).map((s) => String(s || "").trim()).filter(Boolean);
+    if (!["single", "series", "album"].includes(type)) return json({ error: "Kiểu không hợp lệ" }, 400);
+    if (!links.length || links.length > MAX_LINKS) return json({ error: `Cần từ 1 đến ${MAX_LINKS} link` }, 400);
+    for (const link of links) {
+      let url;
+      try { url = new URL(link); } catch { return json({ error: `Link không hợp lệ: ${link.slice(0, 80)}` }, 400); }
+      if (url.protocol !== "https:" || !["drive.google.com", "docs.google.com"].includes(url.hostname))
+        return json({ error: `Cần link Google Drive: ${link.slice(0, 80)}` }, 400);
+      if (url.pathname.includes("/folders/")) return json({ error: "Dán link từng file, chưa hỗ trợ link thư mục" }, 400);
+    }
+    if (type !== "single" && !slug(name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
     if (!CATS.includes(body.category) || !["720", "1080"].includes(body.max_height) || !["auto", "multi"].includes(body.mode))
       return json({ error: "Thiếu loại, chất lượng hoặc chế độ" }, 400);
-    // đuôi ngẫu nhiên: trùng tên không được đè phim cũ
-    const video_id = `${slug(title) || "video"}-${crypto.randomUUID().slice(0, 4)}`;
-    await run(env, { action: "add", source_url: url.href, video_id, title, category: body.category, max_height: body.max_height, mode: body.mode });
-    return json({ video_id });
+    const season = num(body.season);
+    const album = type === "single" ? "" : JSON.stringify({ type, name, ...(type === "series" && season ? { season } : {}) });
+    const ids = [];
+    for (const link of links) {   // gửi lần lượt để hàng đợi giữ đúng thứ tự dán
+      // đuôi ngẫu nhiên: trùng tên không được đè phim cũ
+      const video_id = `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
+      try {
+        await run(env, { action: "add", source_url: link, video_id, title: links.length === 1 ? title : "", category: body.category, max_height: body.max_height, mode: body.mode, album });
+      } catch (e) {
+        return json({ error: `Mới gửi được ${ids.length}/${links.length} link. ${e.message}` }, 502);
+      }
+      ids.push(video_id);
+    }
+    return json({ ids });
+  }
+  if (path === "/api/group" && method === "POST") {
+    const ids = Array.isArray(body.ids) ? body.ids : [];
+    if (!ids.length || ids.length > 100 || !ids.every((i) => ID.test(i))) return json({ error: "Chọn từ 1 đến 100 video" }, 400);
+    const album = { ids };
+    if (body.type !== undefined) {
+      if (!["series", "album", "none"].includes(body.type)) return json({ error: "Kiểu không hợp lệ" }, 400);
+      album.type = body.type;
+      if (body.type !== "none") {
+        album.name = String(body.name || "").trim().slice(0, 100);
+        if (!slug(album.name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
+      }
+    }
+    if (num(body.season)) album.season = num(body.season);
+    if (num(body.episode)) album.episode = num(body.episode);
+    if (body.cover) album.cover = true;
+    await run(env, { action: "relabel", video_id: ids[0], album: JSON.stringify(album) });
+    return json({ ok: true });
   }
   if (path === "/api/relabel" && method === "POST") {
     if (!ID.test(body.id) || !CATS.includes(body.category)) return json({ error: "Dữ liệu không hợp lệ" }, 400);
