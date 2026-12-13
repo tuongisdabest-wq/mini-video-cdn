@@ -19,6 +19,8 @@ button,input{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 summary{padding:8px 0;cursor:pointer;font-weight:600}.kv{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
 #speed{font-size:40px;font-weight:700}input{width:100%;background:var(--bg);border-radius:10px;padding:10px;cursor:text}.act{color:var(--ac);padding:10px 12px 10px 0}
 pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:260px;overflow:auto}
+.sh{font-weight:600;padding:12px 0 2px}.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;padding:8px 0}.tiles .row{flex-direction:column;align-items:stretch;gap:6px;border:0;padding:0}.tiles .th{width:100%;height:auto;aspect-ratio:16/9}.tiles .go{display:none}
+.row.on .go,.row.on .grow>div:first-child{color:var(--ac);font-weight:600}
 </style>
 </head>
 <body>
@@ -26,7 +28,7 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:260px;ov
 <video id="v" controls playsinline></video>
 <h2 id="title">Chọn một phim</h2><div class="mu" id="now"></div>
 <div class="seg" id="quality" hidden></div>
-<h2>Thư viện</h2><input id="q" type="search" placeholder="Tìm phim" aria-label="Tìm phim"><div class="seg" id="cats"><button class="s" data-c="">Tất cả</button><button data-c="long">Phim dài</button><button data-c="normal">Thường</button><button data-c="sensitive">Nhạy cảm</button></div><div class="box" id="list">Đang tải danh sách…</div>
+<h2>Thư viện</h2><input id="q" type="search" placeholder="Tìm phim" aria-label="Tìm phim"><div class="seg" id="cats"><button class="s" data-c="">Tất cả</button><button data-c="long">Phim dài</button><button data-c="normal">Thường</button><button data-c="sensitive">Nhạy cảm</button></div><button class="act" id="back" hidden>← Tất cả phim</button><h2 id="gname" hidden></h2><div class="box" id="list">Đang tải danh sách…</div>
 <button class="act" id="reload">Tải lại danh sách</button>
 <details class="box"><summary>Nâng cao</summary>
 <div class="seg" id="tabs"><button class="s" data-t="t1">Chỉ số</button><button data-t="t2">Segment</button><button data-t="t3">Nhật ký</button></div>
@@ -84,7 +86,13 @@ function play() {
 video.addEventListener('playing', () => { if (m && m.firstFrame === null) { m.firstFrame = Math.round(performance.now() - m.start); show(); } });
 video.addEventListener('waiting', () => { if (m && m.firstFrame !== null && !video.seeking) { m.stalls++; show(); } });
 video.addEventListener('error', () => log('video', video.error?.message || 'lỗi phát'));
-video.addEventListener('ended', () => log('info', 'Phát hết video'));
+video.addEventListener('ended', () => {
+  log('info', 'Phát hết video');
+  const g = groupOf(current);
+  if (!g || g.type !== 'series') return;
+  const next = g.items[g.items.findIndex(v => v.id === current) + 1];
+  if (next) start(next);
+});
 
 async function probe() {
   const master = new URL($('url').value.trim(), location.href).href;
@@ -115,34 +123,79 @@ function qualities(levels) {
 }
 const el = (tag, cls, text = '') => Object.assign(document.createElement(tag), {className: cls, textContent: text});
 const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+let all = [], open = '', current = '', cat = '';
+const epSort = (a, b) => (a.season || 0) - (b.season || 0) || (a.episode || 0) - (b.episode || 0) || String(a.title).localeCompare(b.title, 'vi', {numeric: true});
+function groups() {
+  const map = new Map();
+  for (const v of all) if (v.group) {
+    const g = map.get(v.group.id) || {...v.group, items: []};
+    g.items.push(v); map.set(g.id, g);
+  }
+  for (const g of map.values()) { g.items.sort(epSort); g.cover = g.items.find(v => v.cover) || g.items[0]; }
+  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+}
+const groupOf = id => groups().find(g => g.items.some(v => v.id === id));
+function start(v) {
+  current = v.id; $('title').textContent = v.title || v.id; $('url').value = new URL(v.master, location.href).href;
+  play(); draw(); scrollTo({top: 0, behavior: 'smooth'});
+}
+function item(v, title, sub, onclick) {
+  const row = el('button', 'row'), thumb = el(v.thumb ? 'img' : 'span', 'th'), text = el('span', 'grow');
+  thumb.style.setProperty('--h', [...v.id].reduce((n, c) => n + c.charCodeAt(0) * 37, 0) % 360);
+  if (v.thumb) { thumb.src = v.thumb; thumb.alt = ''; thumb.loading = 'lazy'; }
+  text.append(el('div', '', title), el('div', 'mu', sub));
+  row.append(thumb, text, el('span', 'go', '▶'));
+  row.onclick = onclick;
+  return row;
+}
+const video1 = v => {
+  const row = item(v, v.title || v.id, v.duration ? `${clock(v.duration)}, ${v.renditions.join(' và ')}` : v.status, () => start(v));
+  row.disabled = !v.master;
+  if (v.id === current) row.classList.add('on');
+  return row;
+};
+function draw() {
+  const q = $('q').value.trim().toLowerCase(), list = groups();
+  const g = list.find(x => x.id === open);
+  if (!g) open = '';
+  const match = v => (!cat || (v.category || 'normal') === cat) && (!q || `${v.title || v.id} ${v.group?.name || ''}`.toLowerCase().includes(q));
+  $('back').hidden = $('gname').hidden = !g;
+  const out = [];
+  if (g) {
+    $('gname').textContent = g.name;
+    const items = g.items.filter(match);
+    if (g.type === 'album') {
+      const tiles = el('div', 'tiles'); tiles.append(...items.map(video1)); out.push(tiles);
+    } else {
+      let season = null;
+      for (const v of items) {
+        if (v.season !== season) { season = v.season; out.push(el('div', 'sh', `Season ${season}`)); }
+        out.push(video1(v));
+      }
+    }
+  } else {
+    for (const x of list) if (x.items.some(match))
+      out.push(item({...x.cover, id: x.id}, x.name, `${x.type === 'series' ? 'Phim bộ' : 'Album'}, ${x.items.length} ${x.type === 'series' ? 'tập' : 'video'}`, () => { open = x.id; draw(); }));
+    out.push(...all.filter(v => !v.group && match(v)).map(video1));
+  }
+  $('list').replaceChildren(...out);
+  if (!out.length) $('list').textContent = all.length ? 'Không có phim phù hợp.' : 'Chưa có phim. Chạy workflow với action=add để thêm.';
+}
 async function load() {
   try {
     const r = await fetch('catalog/index.json', {cache: 'no-store'});
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const items = Object.entries((await r.json()).videos);
-    $('list').replaceChildren(...items.map(([id, v]) => {
-      const row = el('button', 'row'), thumb = el(v.thumb ? 'img' : 'span', 'th'), text = el('span', 'grow');
-      thumb.style.setProperty('--h', [...id].reduce((n, c) => n + c.charCodeAt(0) * 37, 0) % 360);
-      if (v.thumb) { thumb.src = v.thumb; thumb.alt = ''; thumb.loading = 'lazy'; }
-      row.dataset.c = v.category || 'normal';
-      text.append(el('div', '', v.title || id), el('div', 'mu', v.duration ? `${clock(v.duration)}, ${v.renditions.join(' và ')}` : v.status));
-      row.append(thumb, text, el('span', 'go', '▶'));
-      row.disabled = !v.master;
-      row.onclick = () => { $('title').textContent = v.title || id; $('url').value = new URL(v.master, location.href).href; play(); scrollTo({top: 0, behavior: 'smooth'}); };
-      return row;
-    }));
-    if (!items.length) $('list').textContent = 'Chưa có phim. Chạy workflow với action=add để thêm.';
-    else filter();
+    all = Object.entries((await r.json()).videos).map(([id, v]) => ({...v, id}));
+    draw();
   } catch (e) { $('list').textContent = 'Không đọc được danh sách. Vẫn phát được bằng URL trong mục Nâng cao. ' + e.message; }
 }
 for (const b of $('tabs').children) b.onclick = () => {
   seg($('tabs'), b);
   for (const id of ['t1', 'segs', 'log']) $(id).hidden = b.dataset.t !== {t1: 't1', segs: 't2', log: 't3'}[id];
 };
-let cat = '';
-const filter = () => { for (const r of $('list').children) r.hidden = !r.textContent.toLowerCase().includes($('q').value.trim().toLowerCase()) || (cat && r.dataset.c !== cat); };
-$('q').oninput = filter;
-for (const b of $('cats').children) b.onclick = () => { cat = b.dataset.c; seg($('cats'), b); filter(); };
+$('q').oninput = draw;
+$('back').onclick = () => { open = ''; draw(); };
+for (const b of $('cats').children) b.onclick = () => { cat = b.dataset.c; seg($('cats'), b); draw(); };
 $('play').onclick = play; $('probe').onclick = probe; $('reload').onclick = load;
 $('copy').onclick = () => navigator.clipboard.writeText($('url').value).then(() => log('info', 'Đã chép'));
 $('export').onclick = () => {
