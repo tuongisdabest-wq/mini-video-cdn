@@ -5,7 +5,7 @@ import argparse, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.re
 from pathlib import Path
 import meta
 from fastcut import Unsuitable, check
-from hls import AUDIO_KBPS, BadInput, duration_of, main_video, tracks
+from hls import AUDIO_KBPS, LIMIT, SEG_TRY, BadInput, duration_of, main_video, tracks
 from transcode import pick, probe
 
 MAX_FILE = 25 * 1024 * 1024   # giới hạn Cloudflare Pages
@@ -149,8 +149,16 @@ def fetch():
                 new = int(dur * (top[3] + AUDIO_KBPS * n_audio) * 1000 / 8 * 1.05)
             except BadInput as e:
                 fail(f"File nguồn hỏng hoặc không đọc được: {e}")
-        seg_len = 6 if os.environ.get("MODE") == "multi" else 2
-        new_files = int(dur / seg_len) * (len(ladder) + n_audio + n_sub) + 4 * (len(ladder) + n_audio + n_sub) + 10
+        seg_len, n_video = 6, 1   # auto chỉ tạo 1 mức hình
+        if os.environ.get("MODE") == "multi":
+            n_video = len(ladder)
+        elif fast:   # cùng cách chọn độ dài mảnh như fastcut.py
+            avg = Path("work/input.mp4").stat().st_size / max(dur, 1)
+            seg_len = next((x for x in SEG_TRY if avg * x * 1.5 <= LIMIT), SEG_TRY[-1])
+        streams = n_video + n_audio
+        # phụ đề chỉ có 1 file .vtt + 1 playlist, không chia mảnh
+        new_files = (int(dur / seg_len) + 4) * streams + 2 * n_sub + 10
+        print(f"Ước tính số file của video mới: {new_files} (mảnh {seg_len} giây)")
     cap = int(float(os.environ.get("MAX_SITE_MB") or 5000) * 1e6)   # trần MỖI site
     if action == "add":
         n = choose(all_, vid, new, new_files, cap)
