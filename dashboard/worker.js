@@ -65,7 +65,7 @@ async function api(req, env, path) {
   if (path === "/api/jobs" && method === "GET") {
     const { workflow_runs: runs } = await gh(env, "workflows/pipeline.yml/runs?per_page=15");
     return json(await Promise.all(runs.map(async (r) => {
-      const job = { id: r.id, name: r.display_title, status: r.status, conclusion: r.conclusion, url: r.html_url, at: r.created_at };
+      const job = { id: r.id, name: r.display_title, status: r.status, conclusion: r.conclusion, url: r.html_url, at: r.created_at, started: r.run_started_at, ended: r.updated_at };
       if (r.status === "in_progress") {
         const steps = (await gh(env, `runs/${r.id}/jobs`)).jobs[0]?.steps || [];
         job.step = steps.find((s) => s.status === "in_progress")?.name;
@@ -74,6 +74,17 @@ async function api(req, env, path) {
       }
       return job;
     })));
+  }
+  const detail = /^\/api\/jobs\/(\d+)$/.exec(path);
+  if (detail && method === "GET") {
+    const [r, j] = await Promise.all([gh(env, `runs/${detail[1]}`), gh(env, `runs/${detail[1]}/jobs`)]);
+    const steps = (j.jobs[0]?.steps || []).map((s) => ({ name: s.name, status: s.status, conclusion: s.conclusion, started: s.started_at, completed: s.completed_at }));
+    return json({ id: r.id, name: r.display_title, run_number: r.run_number, status: r.status, conclusion: r.conclusion, url: r.html_url, at: r.created_at, started: r.run_started_at, ended: r.updated_at, steps });
+  }
+  const cancel = /^\/api\/jobs\/(\d+)\/cancel$/.exec(path);
+  if (cancel && method === "POST") {
+    await gh(env, `runs/${cancel[1]}/cancel`, {});
+    return json({ ok: true });
   }
   if (path === "/api/movies" && method === "POST") {
     const title = String(body.title || "").trim().slice(0, 150);
