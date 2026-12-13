@@ -1,5 +1,5 @@
 """Nhãn (tên, loại, ngày thêm) và thumbnail, lưu ở release 'meta' (không nằm trong gói .tar)."""
-import json, os, shutil, subprocess
+import json, os, re, shutil, subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -10,27 +10,43 @@ DIR = Path("work/meta")
 def gh(*args):
     return subprocess.check_output(["gh", "release", *args], text=True)
 
-def assets():
-    # hỏi danh sách trước: lỗi mạng phải làm job dừng, không được coi như "chưa có nhãn"
+LIMIT = 900   # GitHub cho tối đa 1.000 file mỗi release
+STORE = re.compile(r"^meta(?:-\d+)?$")
+
+def releases():
+    # lỗi mạng phải làm job dừng, không được coi như "chưa có nhãn"
     tags = [r["tagName"] for r in json.loads(gh("list", "--limit", "1000", "--json", "tagName"))]
-    if TAG not in tags:
-        return None
-    return {a["name"] for a in json.loads(gh("view", TAG, "--json", "assets"))["assets"]}
+    return {t: [a["name"] for a in json.loads(gh("view", t, "--json", "assets"))["assets"]]
+            for t in sorted(tags) if STORE.match(t)}
+
+def assets():
+    """{tên file: release chứa nó}; None nếu chưa có release meta nào."""
+    rel = releases()
+    return {n: t for t, names in rel.items() for n in names} if rel else None
 
 def load():
-    if "labels.json" not in (assets() or ()):
+    have = assets() or ()
+    name = next((n for n in ("labels.json", "labels.bak.json") if n in have), None)
+    if not name:
         return {}
     DIR.mkdir(parents=True, exist_ok=True)
-    gh("download", TAG, "-p", "labels.json", "-D", str(DIR), "--clobber")
-    return json.loads((DIR / "labels.json").read_text(encoding="utf-8"))
+    gh("download", have[name], "-p", name, "-D", str(DIR), "--clobber")
+    return json.loads((DIR / name).read_text(encoding="utf-8"))
 
 def upload(path):
-    if assets() is None:
-        gh("create", TAG, "--prerelease", "--notes", "Nhan va thumbnail")
-    gh("upload", TAG, str(path), "--clobber")
+    rel, name = releases(), Path(path).name
+    tag = (next((t for t, names in rel.items() if name in names), None)
+           or next((t for t, names in rel.items() if len(names) < LIMIT), None))
+    if not tag:
+        tag = f"{TAG}-{len(rel) + 1}" if TAG in rel else TAG
+        gh("create", tag, "--prerelease", "--notes", "Nhan va thumbnail")
+    gh("upload", tag, str(path), "--clobber")
 
 def save(labels):
     DIR.mkdir(parents=True, exist_ok=True)
+    if old := load():   # giữ bản trước khi ghi đè
+        (DIR / "labels.bak.json").write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+        upload(DIR / "labels.bak.json")
     (DIR / "labels.json").write_text(json.dumps(labels, ensure_ascii=False, indent=1), encoding="utf-8")
     upload(DIR / "labels.json")
 
@@ -56,8 +72,9 @@ def remove(vid):
     labels = load()
     if labels.pop(vid, None) is not None:
         save(labels)
-    if f"thumb-{vid}.jpg" in (assets() or ()):
-        gh("delete-asset", TAG, f"thumb-{vid}.jpg", "-y")
+    name = f"thumb-{vid}.jpg"
+    if tag := (assets() or {}).get(name):
+        gh("delete-asset", tag, name, "-y")
 
 def capture(src, duration, out):
     """Chụp 1 khung ở 10% thời lượng, rộng 480. Lỗi thì trả False, không làm hỏng job."""

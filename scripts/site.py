@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fetch: kiểm tra quá tải rồi tải kho gói. pack: đóng gói (tự chia phần). build: dựng site.
 publish: cập nhật kho gói sau khi deploy."""
-import argparse, json, os, re, shutil, subprocess, sys, tarfile, urllib.request
+import argparse, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.request
 from pathlib import Path
 import meta
 from fastcut import Unsuitable, check
@@ -47,6 +47,7 @@ def fail(msg):
 
 STORE = re.compile(r"^hls-store(?:-(\d+))?$")
 SITE_FILES = 19000   # chừa dự phòng dưới 20.000
+MAX_SITES = 99       # 100 dự án Pages, 1 dành cho hub
 
 def tag_of(n):
     return "hls-store" if n == 1 else f"hls-store-{n}"
@@ -58,6 +59,8 @@ def stores():
 
 def state(n, have):
     if "state.json" not in have:
+        if groups(have):   # có phim mà mất state.json: dừng, không được lặng lẽ bỏ cả site
+            fail(f"Site {n} có phim nhưng thiếu state.json. Chạy action=redeploy với site={n}.")
         return {}
     d = Path(f"work/state/{n}")
     d.mkdir(parents=True, exist_ok=True)
@@ -66,6 +69,7 @@ def state(n, have):
 
 def choose(all_, vid, new, new_files, cap):
     """Video trùng tên ở lại site cũ; không thì site đầu tiên còn chỗ; hết chỗ thì mở site mới."""
+    off = {int(x) for x in re.findall(r"\d+", os.environ.get("DISABLED_SITES") or "")}
     for n, have in sorted(all_.items()):
         best = groups(have)
         used = sum(have[p] for k, (_, ps) in best.items() if k != vid for p in ps)
@@ -76,11 +80,14 @@ def choose(all_, vid, new, new_files, cap):
             if not fits and used:
                 fail(f"'{vid}' đã có ở site {n} nhưng bản mới không vừa. Xoá bản cũ trước.")
             return n
-        if owner is None and (fits or not best):   # site trống nhận cả video lớn hơn trần
+        if owner is None and n not in off and (fits or not best):   # site trống nhận cả video lớn hơn trần
             return n
     if any(vid in groups(h) for h in all_.values()):
         return next(s for s, h in sorted(all_.items()) if vid in groups(h))
-    return max(all_, default=0) + 1
+    n = max(all_, default=0) + 1
+    if n > MAX_SITES:
+        fail(f"Đã hết {MAX_SITES} site. Xoá bớt phim hoặc tăng MAX_SITE_MB.")
+    return n
 
 def select(n, all_):
     tag, project = tag_of(n), f"{os.environ.get('PROJECT', 'vcdn')}-s{n}"
@@ -95,6 +102,9 @@ def select(n, all_):
 
 def fetch():
     action, vid = os.environ["ACTION"], os.environ.get("VIDEO_ID", "")
+    d = shutil.disk_usage(".")
+    print(f"Đĩa runner (shutil.disk_usage '.', {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}): "
+          f"tổng {gb(d.total)}, đã dùng {gb(d.used)}, trống {gb(d.free)}")
     store = Path("work/store")
     store.mkdir(parents=True, exist_ok=True)
     all_ = stores()
@@ -270,14 +280,23 @@ def subdomain(project):
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)["result"]["subdomain"]
 
-def catalog():
-    """Danh sách video của mọi site."""
+def catalog(sites=None):
+    """Danh sách video của mọi site; nếu đưa sites thì ghi thêm số liệu từng site."""
     videos = {}
     for n, have in sorted(stores().items()):
         items = state(n, have)
-        if not items:
-            continue
-        host = subdomain(f"{os.environ['PROJECT']}-s{n}")
+        project = f"{os.environ['PROJECT']}-s{n}"
+        host = subdomain(project) if items else None
+        if sites is not None:
+            cap = int(float(os.environ.get("MAX_SITE_MB") or 5000) * 1e6)
+            used = sum(v.get("bytes", 0) for v in items.values())
+            files = sum(v["files"] for v in items.values())
+            ratio = max(used / cap, files / SITE_FILES)
+            off = str(n) in re.findall(r"\d+", os.environ.get("DISABLED_SITES") or "")
+            status = "disabled" if off else "full" if ratio >= 1 else "near_limit" if ratio >= 0.85 else "active"
+            sites.append({"site": n, "project": project, "url": host and f"https://{host}", "status": status,
+                          "bytes": used, "cap": cap, "files": files, "movies": len(items),
+                          "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
         for vid, v in items.items():
             videos[vid] = {"status": "ready", "site": n, "duration": v["duration"], "renditions": v["renditions"],
                            "bytes": v.get("bytes"),
@@ -289,7 +308,8 @@ def hub():
     out = Path("hub")
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree("web", out)
-    videos = catalog()
+    sites = []
+    videos = catalog(sites)
     labels, have = meta.load(), meta.assets() or set()
     try:
         base = f"https://{subdomain(os.environ['PROJECT'])}/"
@@ -301,13 +321,18 @@ def hub():
         v.update(title=label.get("title", vid), category=label.get("category", "normal"),
                  added_at=label.get("added_at"))
         if f"thumb-{vid}.jpg" in have:
-            meta.gh("download", meta.TAG, "-p", f"thumb-{vid}.jpg", "-O",
-                    str(out / "thumbs" / f"{vid}.jpg"), "--clobber")
+            cached = Path("thumbcache") / f"{vid}.jpg"
+            if not cached.exists() or vid == os.environ.get("VIDEO_ID"):
+                cached.parent.mkdir(exist_ok=True)
+                meta.gh("download", have[f"thumb-{vid}.jpg"], "-p", f"thumb-{vid}.jpg", "-O",
+                        str(cached), "--clobber")
+            shutil.copy(cached, out / "thumbs" / f"{vid}.jpg")
             v["thumb"] = f"{base}thumbs/{vid}.jpg"
     (out / "catalog/cat").mkdir(parents=True, exist_ok=True)
     def write(path, items):
         (out / path).write_text(json.dumps({"videos": items}, ensure_ascii=False, indent=1), encoding="utf-8")
     write("catalog/index.json", videos)
+    (out / "catalog/sites.json").write_text(json.dumps({"sites": sites}))
     for cat in meta.CATS:
         write(f"catalog/cat/{cat}.json", {k: v for k, v in videos.items() if v["category"] == cat})
     print(f"Trang chính: {len(videos)} video")
