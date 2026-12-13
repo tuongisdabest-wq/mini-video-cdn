@@ -39,11 +39,6 @@ on:
 permissions:
   contents: write      # đọc/ghi release assets
 
-concurrency:
-  group: vcdn-deploy
-  cancel-in-progress: false
-  queue: max   # xếp hàng đủ, không hủy job đang chờ
-
 env:
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
@@ -65,17 +60,18 @@ env:
   MODE: ${{ inputs.mode }}
 
 jobs:
-  cloudflare:
+  # Job 1: tải + mã hóa + kiểm tra + đóng gói. Mỗi video một máy riêng, KHÔNG xếp hàng, chạy song song được.
+  encode:
+    if: inputs.action == 'add'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    outputs:
+      video_id: ${{ steps.ids.outputs.video_id }}
+      src_name: ${{ steps.ids.outputs.src_name }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
 
       - name: Dọn đĩa (gỡ công cụ không dùng)
-        if: env.SITE_JOB == 'true'
         run: |
           FREE=$(df --output=avail -BG . | tail -n 1 | tr -dc '0-9')
           if [ "$FREE" -lt 60 ]; then
@@ -130,20 +126,22 @@ jobs:
             echo "video_id tự đặt: $ID"
           fi
 
+      - name: Ghi mã video cho job deploy
+        id: ids
+        run: |
+          echo "video_id=$VIDEO_ID" >> "$GITHUB_OUTPUT"
+          printf 'src_name=%s\n' "$SRC_NAME" | tr -d '\r' >> "$GITHUB_OUTPUT"
+
       - name: Cài FFmpeg
-        if: inputs.action != 'relabel'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
-      - name: Kiểm tra quá tải và tải kho gói
-        if: env.SITE_JOB == 'true'
-        run: python3 scripts/site.py fetch
+      - name: Kiểm tra file gốc và ước tính dung lượng
+        run: python3 scripts/site.py estimate
 
       - name: Chụp thumbnail
-        if: inputs.action == 'add'
         run: python3 scripts/site.py thumb
 
       - name: Chuyển mã video mới
-        if: inputs.action == 'add'
         run: |
           if [ "$MODE" = multi ]; then
             python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT"
@@ -160,6 +158,75 @@ jobs:
           fi
           python3 scripts/verify.py --dir work/hls   # lỗi thì dừng trước khi deploy
           python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
+          python3 scripts/site.py stage-up "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+  # Job 2: dựng site, deploy, ghi kho gói. Dùng chung trạng thái nên PHẢI xếp hàng từng cái một.
+  deploy:
+    needs: encode
+    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped') }}
+    concurrency:
+      group: vcdn-deploy
+      cancel-in-progress: false
+      queue: max   # xếp hàng đủ, không hủy job đang chờ
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Dọn đĩa (gỡ công cụ không dùng)
+        if: env.SITE_JOB == 'true'
+        run: |
+          FREE=$(df --output=avail -BG . | tail -n 1 | tr -dc '0-9')
+          if [ "$FREE" -lt 60 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          fi
+          df -h .
+
+      - name: Kiểm tra đầu vào
+        run: |
+          [[ "$PROJECT" =~ ^[a-z0-9-]+$ ]] || { echo "Thiếu biến PAGES_PROJECT"; exit 1; }
+          if [ "$ACTION" = delete ] || [ "$ACTION" = relabel ]; then
+            [[ "$VIDEO_ID_INPUT" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { echo "video_id không hợp lệ"; exit 1; }
+          fi
+          if [ "$ACTION" = add ]; then
+            [ -n "$SOURCE_URL" ] || [ -n "$SOURCE_FILE" ] || { echo "Cần source_url (link Drive) hoặc source_file"; exit 1; }
+            if [ -z "$SOURCE_URL" ]; then
+              [[ "$SOURCE_FILE" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Tên file chỉ gồm chữ, số, . _ -"; exit 1; }
+            fi
+            if [ -n "$VIDEO_ID_INPUT" ]; then
+              [[ "$VIDEO_ID_INPUT" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { echo "video_id không hợp lệ"; exit 1; }
+            fi
+          fi
+          echo "VIDEO_ID=$VIDEO_ID_INPUT" >> "$GITHUB_ENV"
+          echo "SRC_NAME=$SOURCE_FILE" >> "$GITHUB_ENV"
+          H="$MAX_HEIGHT_INPUT"
+          if [ "$H" = auto ]; then H=720; if [ "$CATEGORY" = long ]; then H=1080; fi; fi
+          echo "MAX_HEIGHT=$H" >> "$GITHUB_ENV"
+
+      - name: Lấy mã video từ job mã hóa
+        if: inputs.action == 'add'
+        env:
+          ENC_VIDEO_ID: ${{ needs.encode.outputs.video_id }}
+          ENC_SRC_NAME: ${{ needs.encode.outputs.src_name }}
+        run: |
+          [ -n "$ENC_VIDEO_ID" ] || { echo "::error::Job mã hóa không trả về video_id"; exit 1; }
+          echo "VIDEO_ID=$ENC_VIDEO_ID" >> "$GITHUB_ENV"
+          echo "SRC_NAME=$ENC_SRC_NAME" >> "$GITHUB_ENV"
+
+      - name: Cài FFmpeg
+        if: inputs.action != 'relabel' && inputs.action != 'add'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Tải gói đã mã hóa từ kho tạm
+        if: inputs.action == 'add'
+        run: python3 scripts/site.py stage-down "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+      - name: Kiểm tra quá tải và tải kho gói
+        if: env.SITE_JOB == 'true'
+        run: python3 scripts/site.py fetch
 
       - name: Dựng site và kiểm tra giới hạn
         if: env.SITE_JOB == 'true'
@@ -207,3 +274,7 @@ jobs:
             echo "$OUT"; echo "$OUT" | grep -qiE "already exists|8000002" || exit 1
           fi
           npx --yes wrangler@4 pages deploy hub --project-name="$PROJECT" --branch=main
+
+      - name: Dọn kho tạm
+        if: ${{ always() && inputs.action == 'add' }}
+        run: python3 scripts/site.py stage-clean "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
