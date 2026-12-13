@@ -51,10 +51,21 @@ async function api(req, env, path) {
     if (!r.ok) throw new Error(`Không đọc được catalog: HTTP ${r.status}`);
     return json(await r.json());
   }
+  if (path === "/api/sites" && method === "GET") {
+    const r = await fetch(`${env.HUB_URL}/catalog/sites.json?t=${Date.now()}`);
+    if (r.status === 404) return json({ sites: [] });
+    if (!r.ok) throw new Error(`Không đọc được danh sách site: HTTP ${r.status}`);
+    return json(await r.json());
+  }
+  const retry = /^\/api\/jobs\/(\d+)\/retry$/.exec(path);
+  if (retry && method === "POST") {
+    await gh(env, `runs/${retry[1]}/rerun`, {});
+    return json({ ok: true });
+  }
   if (path === "/api/jobs" && method === "GET") {
     const { workflow_runs: runs } = await gh(env, "workflows/pipeline.yml/runs?per_page=15");
     return json(await Promise.all(runs.map(async (r) => {
-      const job = { name: r.display_title, status: r.status, conclusion: r.conclusion, url: r.html_url, at: r.created_at };
+      const job = { id: r.id, name: r.display_title, status: r.status, conclusion: r.conclusion, url: r.html_url, at: r.created_at };
       if (r.status === "in_progress") {
         const steps = (await gh(env, `runs/${r.id}/jobs`)).jobs[0]?.steps || [];
         job.step = steps.find((s) => s.status === "in_progress")?.name;

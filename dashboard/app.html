@@ -15,7 +15,7 @@ h1{font-size:22px;margin:0}small,.mut{color:var(--mut);font-size:13px}
 button,input,select{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 12px}
 button{cursor:pointer}[aria-pressed=true],.go{background:var(--acc);border-color:var(--acc);color:var(--on)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 section{display:flex;flex-direction:column;gap:10px}
 .item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;gap:10px}
 .th{width:72px;height:48px;flex:none;border-radius:6px;display:grid;place-items:center;font-weight:700;color:var(--card);background:var(--c)}
@@ -29,7 +29,7 @@ label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mut)
 <p id="msg" role="status" hidden></p>
 <form id="login" hidden><div class="row"><input id="pw" type="password" autocomplete="current-password" placeholder="Mật khẩu" aria-label="Mật khẩu" required><button class="go">Đăng nhập</button></div></form>
 <div id="app" hidden style="display:flex;flex-direction:column;gap:14px">
-<nav id="nav"><button data-t="lib" aria-pressed="true">Thư viện</button><button data-t="add">Thêm phim</button><button data-t="job">Hàng đợi</button></nav>
+<nav id="nav"><button data-t="lib" aria-pressed="true">Thư viện</button><button data-t="add">Thêm phim</button><button data-t="job">Hàng đợi</button><button data-t="site">Site</button></nav>
 <section id="lib"><input id="q" placeholder="Tìm theo tên hoặc mã" aria-label="Tìm phim"><div class="row" id="filter"></div><div class="row"><button id="reload">Tải lại</button><button id="backfill" hidden>Chụp ảnh còn thiếu</button></div><div id="list" style="display:flex;flex-direction:column;gap:8px"></div></section>
 <section id="add" hidden><form id="f" style="display:flex;flex-direction:column;gap:12px">
 <label>Tên phim<input id="title" required maxlength="150"></label>
@@ -39,6 +39,7 @@ label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mut)
 <label>Chế độ<select id="mode"><option value="auto">Tự động (nhanh)</option><option value="multi">720p và 1080p (chậm)</option></select></label>
 <button class="go">Xử lý</button></form></section>
 <section id="job" hidden></section>
+<section id="site" hidden></section>
 </div></main>
 <script>
 const C={long:["Phim dài","--long"],normal:["Thường","--normal"],sensitive:["Nhạy cảm","--sens"]},$=id=>document.getElementById(id);
@@ -66,15 +67,22 @@ async function load(){
 }
 const R={success:"Hoàn tất",failure:"Lỗi",cancelled:"Đã hủy",timed_out:"Quá giờ"};
 async function jobs(){
- try{const l=await call("/api/jobs");$("job").innerHTML=l.map(j=>`<div class="item"><div><b>${esc(j.name)}</b><small>${j.status=="completed"?esc(R[j.conclusion]||j.conclusion):j.status=="in_progress"?"Đang chạy: "+esc(j.step||"chuẩn bị"):"Đang chờ"} · ${new Date(j.at).toLocaleString("vi")}</small>${j.total?`<div class="bar"><i style="width:${100*j.done/j.total}%"></i></div>`:""}<a href="${esc(j.url)}" target="_blank" rel="noreferrer">Mở trên GitHub</a></div></div>`).join("")||'<p class="mut">Chưa có job nào.</p>'}
+ try{const l=await call("/api/jobs");$("job").innerHTML=l.map(j=>`<div class="item"><div><b>${esc(j.name)}</b><small>${j.status=="completed"?esc(R[j.conclusion]||j.conclusion):j.status=="in_progress"?"Đang chạy: "+esc(j.step||"chuẩn bị"):"Đang chờ"} · ${new Date(j.at).toLocaleString("vi")}</small>${j.total?`<div class="bar"><i style="width:${100*j.done/j.total}%"></i></div>`:""}<a href="${esc(j.url)}" target="_blank" rel="noreferrer">Mở trên GitHub</a>${["failure","cancelled","timed_out"].includes(j.conclusion)?`<button data-retry="${j.id}">Thử lại</button>`:""}</div></div>`).join("")||'<p class="mut">Chưa có job nào.</p>'}
  catch(e){say(e.message)}
 }
-function tab(t){for(const s of["lib","add","job"])$(s).hidden=s!=t;for(const b of $("nav").children)b.setAttribute("aria-pressed",b.dataset.t==t);if(t=="job")jobs();if(t=="lib")load()}
+const ST={active:"Còn chỗ",near_limit:"Gần đầy",full:"Đầy",disabled:"Đã tắt"};
+async function sites(){
+ try{const l=(await call("/api/sites")).sites,sum=k=>l.reduce((a,s)=>a+s[k],0),G=n=>(n/1e9).toFixed(2)+" GB";
+  $("site").innerHTML=l.length?`<b>${l.length}/99 site, ${sum("movies")} phim, ${G(sum("bytes"))}</b>`+l.map(s=>`<div class="item"><div><b>${esc(s.project)}: ${ST[s.status]}</b><div class="bar"><i style="width:${Math.min(100,100*s.bytes/s.cap)}%"></i></div><small>${G(s.bytes)} / ${G(s.cap)}, ${s.files} file HLS, ${s.movies} phim. Cập nhật ${new Date(s.checked_at).toLocaleString("vi")}</small>${s.url?`<a href="${esc(s.url)}" target="_blank" rel="noreferrer">Mở site</a>`:""}</div></div>`).join(""):'<p class="mut">Chưa có số liệu. Số liệu xuất hiện sau job đầu tiên.</p>'}
+ catch(e){say(e.message)}
+}
+function tab(t){for(const s of["lib","add","job","site"])$(s).hidden=s!=t;for(const b of $("nav").children)b.setAttribute("aria-pressed",b.dataset.t==t);if(t=="job")jobs();if(t=="lib")load();if(t=="site")sites()}
 const act=async(fn,ok)=>{say("Đang gửi…");try{await fn();say(ok)}catch(e){say(e.message)}};
 document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
  if(d.t){say("");tab(d.t)}if(d.f){flt=d.f;draw()}
  if(d.c){cat=d.c;$("h").value=cat=="long"?"1080":cat=="normal"?"720":"";draw()}
  if(d.copy){const u=films.find(f=>f.id==d.copy).master;navigator.clipboard.writeText(u).then(()=>say("Đã chép link"),()=>say(u))}
+ if(d.retry){b.disabled=true;act(()=>call("/api/jobs/"+d.retry+"/retry","POST",{}),"Đã gửi chạy lại.")}
  if(d.del){if(ask==d.del){ask=null;act(()=>call("/api/movies/"+d.del,"DELETE"),"Đã gửi lệnh xóa. Xem tab Hàng đợi.")}else ask=d.del;draw()}
  if(b.id=="reload"){say("");load()}
  if(b.id=="backfill")act(()=>call("/api/backfill","POST",{}),"Đã gửi lệnh chụp ảnh.")});
