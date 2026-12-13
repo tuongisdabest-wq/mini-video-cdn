@@ -12,6 +12,9 @@ on:
         description: "add (tuỳ chọn, thay cho link): tên file trong release 'source', dưới 2GB"
       video_id:
         description: "add: để trống = tự đặt theo tên file | delete: a-z, 0-9, -"
+      site:
+        description: "redeploy: số site cần dựng lại"
+        default: "1"
       max_height:
         type: choice
         options: ["720", "1080"]
@@ -37,6 +40,7 @@ env:
   PROJECT: ${{ vars.PAGES_PROJECT }}
   MAX_SITE_MB: ${{ vars.MAX_SITE_MB }}
   ACTION: ${{ inputs.action }}
+  SITE: ${{ inputs.site }}
   SOURCE_URL: ${{ inputs.source_url }}
   SOURCE_FILE: ${{ inputs.source_file }}
   VIDEO_ID_INPUT: ${{ inputs.video_id }}
@@ -52,6 +56,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+
+      - name: Dọn đĩa (gỡ công cụ không dùng)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h .
 
       - name: Kiểm tra đầu vào
         run: |
@@ -69,7 +78,6 @@ jobs:
             fi
           fi
           echo "VIDEO_ID=$VIDEO_ID_INPUT" >> "$GITHUB_ENV"
-          gh release view hls-store >/dev/null 2>&1 || gh release create hls-store --prerelease --notes "Goi HLS de dung lai site"
 
       - name: Tải video từ link Google Drive
         if: inputs.action == 'add' && inputs.source_url != ''
@@ -125,8 +133,8 @@ jobs:
 
       - name: Deploy Cloudflare Pages
         run: |
-          npx --yes wrangler@4 pages project create "$PROJECT" --production-branch=main || echo "Dự án đã tồn tại"
-          npx --yes wrangler@4 pages deploy site --project-name="$PROJECT" --branch=main
+          npx --yes wrangler@4 pages project create "$SITE_PROJECT" --production-branch=main || echo "Dự án đã tồn tại"
+          npx --yes wrangler@4 pages deploy site --project-name="$SITE_PROJECT" --branch=main
 
       # Chỉ lưu/xoá gói sau khi deploy thành công
       - name: Cập nhật kho gói
@@ -135,27 +143,12 @@ jobs:
       - name: Chứng minh phát được từ URL công khai
         run: |
           SUB=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT" | jq -r .result.subdomain)
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$SITE_PROJECT" | jq -r .result.subdomain)
           ID=""; if [ "$ACTION" = add ]; then ID="$VIDEO_ID"; fi
           python3 scripts/verify.py "https://$SUB" "$ID"
 
-      # Artifact chỉ để chuyển site sang job GitHub Pages, giữ 1 ngày
-      - if: vars.ENABLE_GITHUB_PAGES == 'true'
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: site
-          retention-days: 1
-
-  github-pages:   # tuỳ chọn: cần repo public; dùng để test Range 206
-    needs: cloudflare
-    if: vars.ENABLE_GITHUB_PAGES == 'true'
-    runs-on: ubuntu-24.04
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.d.outputs.page_url }}
-    steps:
-      - id: d
-        uses: actions/deploy-pages@v4
+      - name: Cập nhật trang chính (danh sách gộp mọi site)
+        run: |
+          python3 scripts/site.py hub
+          npx --yes wrangler@4 pages project create "$PROJECT" --production-branch=main || echo "Dự án đã tồn tại"
+          npx --yes wrangler@4 pages deploy hub --project-name="$PROJECT" --branch=main
