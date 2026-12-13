@@ -1,0 +1,28 @@
+name: Deploy dashboard
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PROJECT: ${{ vars.PAGES_PROJECT }}
+      DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+      DASH_GH_TOKEN: ${{ secrets.DASH_GH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Deploy Worker
+        run: |
+          [ "${#DASH_PASSWORD}" -ge 12 ] || { echo "::error::DASH_PASSWORD cần ít nhất 12 ký tự"; exit 1; }
+          [ -n "$DASH_GH_TOKEN" ] || { echo "::error::Thiếu secret DASH_GH_TOKEN"; exit 1; }
+          SUB=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT" | jq -r .result.subdomain)
+          cd dashboard
+          npx --yes wrangler@4 deploy --var "GH_REPO:${{ github.repository }}" --var "GH_REF:${{ github.ref_name }}" --var "HUB_URL:https://$SUB"
+          printf '%s' "$DASH_PASSWORD" | npx --yes wrangler@4 secret put ADMIN_PASSWORD
+          printf '%s' "$DASH_GH_TOKEN" | npx --yes wrangler@4 secret put GH_TOKEN
