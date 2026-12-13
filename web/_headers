@@ -1,3 +1,6 @@
+/*
+  Access-Control-Allow-Origin: *
+
 /videos/*
   Cache-Control: public, max-age=31536000, immutable
 

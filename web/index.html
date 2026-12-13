@@ -26,7 +26,7 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:260px;ov
 <video id="v" controls playsinline></video>
 <h2 id="title">Chọn một phim</h2><div class="mu" id="now"></div>
 <div class="seg" id="quality" hidden></div>
-<h2>Thư viện</h2><div class="box" id="list">Đang tải danh sách…</div>
+<h2>Thư viện</h2><input id="q" type="search" placeholder="Tìm phim" aria-label="Tìm phim"><div class="box" id="list">Đang tải danh sách…</div>
 <button class="act" id="reload">Tải lại danh sách</button>
 <details class="box"><summary>Nâng cao</summary>
 <div class="seg" id="tabs"><button class="s" data-t="t1">Chỉ số</button><button data-t="t2">Segment</button><button data-t="t3">Nhật ký</button></div>
@@ -136,6 +136,7 @@ for (const b of $('tabs').children) b.onclick = () => {
   seg($('tabs'), b);
   for (const id of ['t1', 'segs', 'log']) $(id).hidden = b.dataset.t !== {t1: 't1', segs: 't2', log: 't3'}[id];
 };
+$('q').oninput = () => { for (const r of $('list').children) r.hidden = !r.textContent.toLowerCase().includes($('q').value.trim().toLowerCase()); };
 $('play').onclick = play; $('probe').onclick = probe; $('reload').onclick = load;
 $('copy').onclick = () => navigator.clipboard.writeText($('url').value).then(() => log('info', 'Đã chép'));
 $('export').onclick = () => {
