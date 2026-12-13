@@ -21,3 +21,6 @@
 
 /*.vtt
   Content-Type: text/vtt; charset=utf-8
+
+/thumbs/*
+  Cache-Control: no-cache
