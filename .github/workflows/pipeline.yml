@@ -6,14 +6,21 @@ on:
         type: choice
         options: [add, delete, redeploy]
         default: add
+      source_url:
+        description: "add: link chia sẻ Google Drive (Bất kỳ ai có liên kết). Không giới hạn 2GB"
       source_file:
-        description: "add: tên file trong release 'source'"
+        description: "add (tuỳ chọn, thay cho link): tên file trong release 'source', dưới 2GB"
       video_id:
-        description: "add/delete: a-z, 0-9, -"
+        description: "add: để trống = tự đặt theo tên file | delete: a-z, 0-9, -"
       max_height:
         type: choice
         options: ["720", "1080"]
         default: "1080"
+      mode:
+        description: "auto: cắt nhanh không mã hóa lại nếu video hợp (rất nhanh), không thì mã hóa 1 mức cao nhất | multi: luôn mã hóa 720p+1080p"
+        type: choice
+        options: [auto, multi]
+        default: auto
 
 permissions:
   contents: write      # đọc/ghi release assets
@@ -30,14 +37,16 @@ env:
   PROJECT: ${{ vars.PAGES_PROJECT }}
   MAX_SITE_MB: ${{ vars.MAX_SITE_MB }}
   ACTION: ${{ inputs.action }}
+  SOURCE_URL: ${{ inputs.source_url }}
   SOURCE_FILE: ${{ inputs.source_file }}
-  VIDEO_ID: ${{ inputs.video_id }}
+  VIDEO_ID_INPUT: ${{ inputs.video_id }}
   MAX_HEIGHT: ${{ inputs.max_height }}
+  MODE: ${{ inputs.mode }}
 
 jobs:
   cloudflare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -47,13 +56,45 @@ jobs:
       - name: Kiểm tra đầu vào
         run: |
           [[ "$PROJECT" =~ ^[a-z0-9-]+$ ]] || { echo "Thiếu biến PAGES_PROJECT"; exit 1; }
-          if [ "$ACTION" != redeploy ]; then
-            [[ "$VIDEO_ID" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { echo "video_id không hợp lệ"; exit 1; }
+          if [ "$ACTION" = delete ]; then
+            [[ "$VIDEO_ID_INPUT" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { echo "video_id không hợp lệ"; exit 1; }
           fi
           if [ "$ACTION" = add ]; then
-            [[ "$SOURCE_FILE" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Tên file chỉ gồm chữ, số, . _ -"; exit 1; }
+            [ -n "$SOURCE_URL" ] || [ -n "$SOURCE_FILE" ] || { echo "Cần source_url (link Drive) hoặc source_file"; exit 1; }
+            if [ -z "$SOURCE_URL" ]; then
+              [[ "$SOURCE_FILE" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Tên file chỉ gồm chữ, số, . _ -"; exit 1; }
+            fi
+            if [ -n "$VIDEO_ID_INPUT" ]; then
+              [[ "$VIDEO_ID_INPUT" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { echo "video_id không hợp lệ"; exit 1; }
+            fi
           fi
+          echo "VIDEO_ID=$VIDEO_ID_INPUT" >> "$GITHUB_ENV"
           gh release view hls-store >/dev/null 2>&1 || gh release create hls-store --prerelease --notes "Goi HLS de dung lai site"
+
+      - name: Tải video từ link Google Drive
+        if: inputs.action == 'add' && inputs.source_url != ''
+        run: |
+          pip install --quiet gdown
+          mkdir -p work/dl
+          gdown --fuzzy "$SOURCE_URL" -O work/dl/
+          FILE=$(find work/dl -type f | head -n 1)
+          [ -n "$FILE" ] || { echo "::error::Không tải được file từ link. Kiểm tra link đã chia sẻ 'Bất kỳ ai có liên kết' chưa."; exit 1; }
+          NAME=$(basename "$FILE")
+          mv "$FILE" work/input.mp4
+          echo "Đã tải: $NAME ($(du -h work/input.mp4 | cut -f1))"
+          if [ -z "$VIDEO_ID_INPUT" ]; then
+            ID=$(NAME="$NAME" python3 - <<'PY'
+          import os, re, unicodedata
+          n = os.path.splitext(os.environ["NAME"])[0].replace("đ", "d").replace("Đ", "D")
+          n = unicodedata.normalize("NFKD", n).encode("ascii", "ignore").decode().lower()
+          n = re.sub(r"[^a-z0-9]+", "-", n).strip("-")[:64].strip("-")
+          print(n)
+          PY
+            )
+            [ -n "$ID" ] || ID="video-${GITHUB_RUN_ID}"
+            echo "VIDEO_ID=$ID" >> "$GITHUB_ENV"
+            echo "video_id tự đặt: $ID"
+          fi
 
       - name: Cài FFmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
@@ -64,7 +105,19 @@ jobs:
       - name: Chuyển mã video mới
         if: inputs.action == 'add'
         run: |
-          python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT"
+          if [ "$MODE" = multi ]; then
+            python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT"
+          else
+            RC=0
+            python3 scripts/fastcut.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT" || RC=$?
+            if [ "$RC" -eq 0 ]; then
+              rm -f work/input.mp4   # đã cắt xong, giải phóng đĩa
+            elif [ "$RC" -eq 2 ]; then
+              python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT" --single --preset veryfast
+            else
+              exit "$RC"
+            fi
+          fi
           python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
 
       - name: Dựng site và kiểm tra giới hạn
