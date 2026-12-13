@@ -337,6 +337,7 @@ def hub():
         label = labels.get(vid, {})
         v.update(title=label.get("title", vid), category=label.get("category", "normal"),
                  added_at=label.get("added_at"))
+        v.update({k: label[k] for k in ("group", "season", "episode", "cover") if k in label})
         if f"thumb-{vid}.jpg" in have:
             cached = Path("thumbcache") / f"{vid}.jpg"
             if not cached.exists() or vid == os.environ.get("VIDEO_ID"):
@@ -371,8 +372,10 @@ def label():
     if action == "delete":
         meta.remove(vid)
         return
-    if action == "relabel" and not any(vid in groups(h) for h in stores().values()):
-        fail(f"Không có video '{vid}' trong kho")
+    if action == "relabel":
+        known = {i for h in stores().values() for i in groups(h)}
+        if missing := [i for i in meta.targets(vid) if i not in known]:
+            fail(f"Không có video trong kho: {', '.join(missing[:5])}")
     meta.set_label(vid)
     if action == "add" and Path("work/thumb.jpg").exists():
         meta.upload_thumb(vid, "work/thumb.jpg")

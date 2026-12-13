@@ -1,5 +1,5 @@
 """Nhãn (tên, loại, ngày thêm) và thumbnail, lưu ở release 'meta' (không nằm trong gói .tar)."""
-import json, os, re, shutil, subprocess
+import json, os, re, shutil, subprocess, unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -50,16 +50,91 @@ def save(labels):
     (DIR / "labels.json").write_text(json.dumps(labels, ensure_ascii=False, indent=1), encoding="utf-8")
     upload(DIR / "labels.json")
 
-def set_label(vid):
-    labels = load()
+GROUPS = ("series", "album")
+
+def slug(s):
+    s = unicodedata.normalize("NFKD", s.replace("đ", "d").replace("Đ", "D")).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:64].strip("-")
+
+def stem(name):
+    return unicodedata.normalize("NFC", os.path.splitext(name)[0]).strip()
+
+def parse_episode(name):
+    """(season, tập) đọc từ tên file hoặc tên phim; phần nào không nhận ra là None."""
+    s = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", unicodedata.normalize("NFC", name)).strip()
+    if m := re.search(r"(?<![a-z])s(\d{1,2})[ ._-]*e(\d{1,4})(?!\d)", s, re.I):
+        return int(m[1]), int(m[2])
+    season = None
+    if m := re.search(r"(?<![a-z])(?:season|mùa|phần)[ ._-]*(\d{1,2})(?!\d)", s, re.I):
+        season, s = int(m[1]), (s[:m.start()] + " " + s[m.end():]).strip()
+    m = (re.search(r"(?<![a-zà-ỹ])(?:tập|tap|episode|ep)[ ._#-]*(\d{1,4})(?!\d)", s, re.I)
+         or re.search(r"(?:^|[ ._#-])(\d{1,3})$", s))
+    return season, int(m[1]) if m else None
+
+def apply(labels, vid, opts, title="", category="", src_name=""):
+    """Cập nhật nhãn của một video trong labels (chưa lưu).
+    opts: type = series | album | none (không có = giữ nguyên), name, season, episode, cover."""
     old = labels.get(vid, {})
-    title = os.environ.get("TITLE", "").strip()[:150]
-    cat = os.environ.get("CATEGORY", "")
-    labels[vid] = {
-        "title": title or old.get("title") or vid,
-        "category": cat if cat in CATS else old.get("category", "normal"),
-        "added_at": old.get("added_at") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
+    new = dict(old)
+    kind = opts.get("type")
+    if kind in ("none", "single"):
+        for k in ("group", "season", "episode", "cover"):
+            new.pop(k, None)
+    elif kind in GROUPS:
+        name = " ".join(str(opts.get("name") or "").split())[:100]
+        if slug(name):
+            gid = f"{kind}-{slug(name)}"
+            if old.get("group", {}).get("id") != gid:
+                for k in ("season", "episode", "cover"):
+                    new.pop(k, None)
+            same = next((v["group"]["name"] for v in labels.values() if v.get("group", {}).get("id") == gid), name)
+            new["group"] = {"type": kind, "id": gid, "name": same}
+    group = new.get("group")
+    title = " ".join(title.split())[:150]
+    if group and group["type"] == "series":
+        found_season, found_ep = parse_episode(stem(src_name) if src_name else title or old.get("title", ""))
+        season = opts.get("season") or new.get("season") or found_season or 1
+        episode = opts.get("episode") or new.get("episode") or found_ep
+        if not episode:   # không đọc được số: xếp sau tập lớn nhất của season
+            episode = 1 + max((v.get("episode", 0) for k, v in labels.items()
+                               if k != vid and v.get("group", {}).get("id") == group["id"]
+                               and v.get("season") == season), default=0)
+        new["season"], new["episode"] = int(season), int(episode)
+    else:
+        new.pop("season", None)
+        new.pop("episode", None)
+    if opts.get("cover") and group:
+        for v in labels.values():
+            if v.get("group", {}).get("id") == group["id"]:
+                v.pop("cover", None)
+        new["cover"] = True
+    if not title and not old.get("title"):
+        if group and group["type"] == "series":
+            mid = f"S{new['season']} " if new["season"] > 1 else ""
+            title = f"{group['name']} - {mid}Tập {new['episode']}"
+        else:
+            title = stem(src_name)[:150]
+    new["title"] = title or old.get("title") or vid
+    new["category"] = category if category in CATS else old.get("category", "normal")
+    new["added_at"] = old.get("added_at") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    labels[vid] = new
+
+def options():
+    try:
+        o = json.loads(os.environ.get("ALBUM") or "{}")
+    except ValueError:
+        return {}
+    return o if isinstance(o, dict) else {}
+
+def targets(vid):
+    """Danh sách video cần gắn nhãn: nhiều mã trong ALBUM.ids, không thì chính vid."""
+    return [str(i) for i in options().get("ids") or []] or [vid]
+
+def set_label(vid):
+    labels, opts = load(), options()
+    title, cat = os.environ.get("TITLE", ""), os.environ.get("CATEGORY", "")
+    for i in targets(vid):
+        apply(labels, i, opts, title, cat, os.environ.get("SRC_NAME", ""))
     save(labels)
 
 def upload_thumb(vid, jpg):
