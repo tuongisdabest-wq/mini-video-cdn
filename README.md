@@ -25,8 +25,9 @@ không dùng artifact để lưu lâu dài.
 | GitHub Actions | repo private gói Free: 2.000 phút/tháng; repo public: miễn phí với runner chuẩn |
 | GitHub Pages | site 1 GB, băng thông mềm 100 GB/tháng; repo private cần gói trả phí |
 
-Dự án tự đặt ngưỡng `MAX_SITE_MB` = 900. Cả 2 rendition 360p+720p tốn tối đa khoảng 1,8 GB mỗi giờ
-video, tức khoảng 30 phút video trong 900 MB. Có thể tăng ngưỡng cho Cloudflare Pages.
+Trần dung lượng site lấy từ biến `MAX_SITE_MB` (GitHub → Settings → Variables); không đặt thì tự tính theo ổ đĩa còn trống.
+Hai mức 720p+1080p (chế độ `multi`) tốn tối đa khoảng 4,9 GB mỗi giờ video; chỉ 1 mức 1080p khoảng 2,9 GB mỗi giờ;
+cắt nhanh thì dung lượng xấp xỉ file gốc. Mỗi file Pages tối đa 25 MiB, mỗi site tối đa 20.000 file.
 
 ## 3. Yêu cầu KHÔNG đáp ứng được hoặc chưa chắc
 
@@ -108,3 +109,25 @@ Ghi `cdn_result.csv` gồm TTFB, tốc độ, header và kết quả Range. Trê
 H.264 main + AAC, 360p/720p (tuỳ chọn 1080p, không upscale), segment 6 giây, keyframe thẳng hàng;
 chi tiết trong `scripts/transcode.py`. Cần Python 3, FFmpeg, Node 22 + wrangler 4 (workflow tự lo),
 HLS.js 1.6 từ jsDelivr.
+
+## 6. Video trên 2 GB: tải từ link Google Drive
+
+Release chỉ nhận file dưới 2 GiB. Với file lớn hơn: upload lên Google Drive, chia sẻ "Bất kỳ ai có đường liên kết",
+rồi chạy workflow với `source_url` (không cần release `source`). `video_id` để trống thì tự đặt theo tên file.
+
+    gh workflow run pipeline.yml -f action=add -f source_url="https://drive.google.com/file/d/XXXX/view"
+
+Lưu ý: file gốc phải vừa ổ đĩa runner (khoảng 14 GB trống); link bị Google giới hạn lượt tải thì thử lại sau;
+trùng tên với video đã có sẽ thay video cũ.
+
+### Chế độ xử lý (input `mode`)
+
+- **auto (mặc định):** nếu video gốc là H.264 (8-bit, yuv420p) và không lớn hơn `max_height`, workflow **cắt thẳng thành HLS
+  không mã hóa lại** (`scripts/fastcut.py`): phim 2 tiếng chỉ mất vài phút, giữ nguyên chất lượng gốc, chỉ 1 mức chất lượng.
+  Tiếng không phải AAC stereo thì chỉ đổi riêng tiếng sang AAC.
+  Độ dài mảnh tự chọn 6 → 4 → 3 → 2 giây sao cho mọi mảnh dưới 24 MB. Nếu video không hợp (H.265, hình bị xoay,
+  bitrate quá cao, lớn hơn `max_height`...) thì tự chuyển sang mã hóa lại **một mức cao nhất** (preset veryfast).
+- **multi:** luôn mã hóa lại 720p + 1080p như bản cũ (chậm, phim dài có thể mất vài tiếng).
+
+Cắt nhanh chỉ cắt được ở keyframe của video gốc, nên mảnh có thể dài hơn số giây đã chọn nếu keyframe thưa.
+Giới hạn thời gian của workflow là 360 phút (mức tối đa của GitHub).
