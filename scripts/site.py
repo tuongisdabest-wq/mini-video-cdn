@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """fetch: kiểm tra quá tải rồi tải kho gói. pack: đóng gói (tự chia phần). build: dựng site.
 publish: cập nhật kho gói sau khi deploy."""
-import argparse, json, os, re, shutil, subprocess, sys, tarfile
+import argparse, json, os, re, shutil, subprocess, sys, tarfile, urllib.request
 from pathlib import Path
+from fastcut import Unsuitable, check
 from transcode import pick, probe
 
 MAX_FILE = 25 * 1024 * 1024   # giới hạn Cloudflare Pages
@@ -43,19 +44,61 @@ def fail(msg):
     print(f"::error::{msg}")
     sys.exit(1)
 
+STORE = re.compile(r"^hls-store(?:-(\d+))?$")
+SITE_FILES = 19000   # chừa dự phòng dưới 20.000
+
+def tag_of(n):
+    return "hls-store" if n == 1 else f"hls-store-{n}"
+
+def stores():
+    """{số site: {tên asset: dung lượng}} của mọi kho gói."""
+    tags = [r["tagName"] for r in json.loads(gh("list", "--limit", "1000", "--json", "tagName"))]
+    return {int(m[1] or 1): assets(t) for t in tags if (m := STORE.match(t))}
+
+def state(n, have):
+    if "state.json" not in have:
+        return {}
+    d = Path(f"work/state/{n}")
+    d.mkdir(parents=True, exist_ok=True)
+    gh("download", tag_of(n), "-p", "state.json", "-D", str(d), "--clobber")
+    return json.loads((d / "state.json").read_text())
+
+def choose(all_, vid, new, new_files, cap):
+    """Video trùng tên ở lại site cũ; không thì site đầu tiên còn chỗ; hết chỗ thì mở site mới."""
+    for n, have in sorted(all_.items()):
+        best = groups(have)
+        used = sum(have[p] for k, (_, ps) in best.items() if k != vid for p in ps)
+        files = sum(v["files"] for k, v in state(n, have).items() if k != vid)
+        fits = used + new <= cap and files + new_files <= SITE_FILES
+        owner = next((s for s, h in all_.items() if vid in groups(h)), None)
+        if owner == n:
+            if not fits and used:
+                fail(f"'{vid}' đã có ở site {n} nhưng bản mới không vừa. Xoá bản cũ trước.")
+            return n
+        if owner is None and (fits or not best):   # site trống nhận cả video lớn hơn trần
+            return n
+    if any(vid in groups(h) for h in all_.values()):
+        return next(s for s, h in sorted(all_.items()) if vid in groups(h))
+    return max(all_, default=0) + 1
+
+def select(n, all_):
+    tag, project = tag_of(n), f"{os.environ.get('PROJECT', 'vcdn')}-s{n}"
+    if n not in all_:
+        gh("create", tag, "--prerelease", "--notes", f"Kho goi HLS cua site {n}")
+    os.environ.update(STORE_TAG=tag)
+    if env := os.environ.get("GITHUB_ENV"):
+        with open(env, "a") as f:
+            f.write(f"STORE_TAG={tag}\nSITE_PROJECT={project}\n")
+    print(f"Dùng site {n}: {project}")
+    return all_.get(n, {})
+
 def fetch():
     action, vid = os.environ["ACTION"], os.environ.get("VIDEO_ID", "")
     store = Path("work/store")
     store.mkdir(parents=True, exist_ok=True)
-    have = assets("hls-store")
-    best = groups(have)
-    if action == "delete" and not any(NAME.match(n) and NAME.match(n)[1] == vid for n in have):
-        fail(f"Không có video '{vid}' trong kho")
-    # không tải gói sắp xoá / sắp thay
-    keep = {k: v[1] for k, v in best.items() if not (action != "redeploy" and k == vid)}
-    sizes = [sum(have[n] for n in parts) for parts in keep.values()]
-    old, overlap = sum(sizes), min(max(sizes, default=0), PART)
-    new = 0
+    all_ = stores()
+    new = new_files = 0
+    fast = False   # cắt nhanh: file gốc bị xoá sau khi cắt, chỉ cần thêm 1 lần dung lượng
     if action == "add":
         if os.environ.get("SOURCE_URL"):   # file đã được tải sẵn từ Google Drive
             if not Path("work/input.mp4").exists():
@@ -81,13 +124,31 @@ def fetch():
             new = int(dur * kbps * 1000 / 8 * 1.05)
         else:  # auto: cắt nhanh (dung lượng ≈ file gốc) hoặc mã hóa 1 mức cao nhất
             top = ladder[-1]
-            new = int(max(dur * (top[3] + top[4]) * 1000 / 8 * 1.05, Path("work/input.mp4").stat().st_size * 1.06))
+            try:   # cắt nhanh được: dung lượng ≈ file gốc (cộng phần tiếng có thể mã hóa lại)
+                check(info, int(os.environ.get("MAX_HEIGHT") or 1080))
+                new = int(Path("work/input.mp4").stat().st_size * 1.06 + dur * 24000)
+                fast = True
+            except Unsuitable:   # sẽ mã hóa lại: lấy mức tối đa
+                new = int(dur * (top[3] + top[4]) * 1000 / 8 * 1.05)
+        new_files = int(dur / (6 if os.environ.get("MODE") == "multi" else 2)) * len(ladder) + 10
+    cap = int(float(os.environ.get("MAX_SITE_MB") or 5000) * 1e6)   # trần MỖI site
+    if action == "add":
+        n = choose(all_, vid, new, new_files, cap)
+    elif action == "delete":
+        n = next((s for s, h in all_.items() if vid in groups(h)), None)
+        if n is None:
+            fail(f"Không có video '{vid}' trong kho")
+    else:
+        n = int(os.environ.get("SITE") or 1)
+    have = select(n, all_)
+    # không tải gói sắp xoá / sắp thay
+    keep = {k: v[1] for k, v in groups(have).items() if not (action != "redeploy" and k == vid)}
+    sizes = [sum(have[p] for p in parts) for parts in keep.values()]
+    old, overlap = sum(sizes), min(max(sizes, default=0), PART)
     avail = free()
-    need = old + 2 * new + overlap + RESERVE
-    auto = max(avail - new - overlap - RESERVE, 0)
-    user = os.environ.get("MAX_SITE_MB")
-    limit = int(float(user) * 1e6) if user else auto
-    print(f"Kho cũ {gb(old)}, video mới (ước tính tối đa) {gb(new)}, đĩa trống {gb(avail)}, trần site {gb(limit)}")
+    need = old + (1 if fast else 2) * new + overlap + RESERVE
+    limit = max(cap, int(new * 1.02)) if not old else cap
+    print(f"Site cũ {gb(old)}, video mới (ước tính tối đa) {gb(new)}, đĩa trống {gb(avail)}, trần mỗi site {gb(limit)}")
     hint = "Hãy xoá bớt video, chọn max_height=720 hoặc dùng video ngắn hơn."
     if need > avail:
         fail(f"Quá tải đĩa: cần {gb(need)}, chỉ còn {gb(avail)}. {hint}")
@@ -96,7 +157,7 @@ def fetch():
     Path("work/limit").write_text(str(limit))
     names = [n for parts in keep.values() for n in parts]
     if names:
-        gh("download", "hls-store", "-D", str(store), *[x for n in names for x in ("-p", n)])
+        gh("download", tag_of(n), "-D", str(store), *[x for n in names for x in ("-p", n)])
 
 def split(path, prefix):
     """Cắt từ cuối file rồi truncate, chỉ tốn thêm tối đa 1 phần trên đĩa."""
@@ -132,17 +193,17 @@ class Parts:
 
 def publish():
     action, vid = os.environ["ACTION"], os.environ.get("VIDEO_ID", "")
-    if action == "redeploy":
-        return
-    old = [n for n in assets("hls-store") if NAME.match(n) and NAME.match(n)[1] == vid]
+    tag = os.environ["STORE_TAG"]
+    old = [n for n in assets(tag) if NAME.match(n) and NAME.match(n)[1] == vid]
     new = []
     if action == "add":  # tải bản mới lên đủ rồi mới xoá bản cũ
         new = sorted(p for p in Path("work/store").glob("*.tar") if NAME.match(p.name)[1] == vid)
         for p in new:
-            gh("upload", "hls-store", str(p), "--clobber")
+            gh("upload", tag, str(p), "--clobber")
     for n in old:
         if n not in {p.name for p in new}:
-            gh("delete-asset", "hls-store", n, "-y")
+            gh("delete-asset", tag, n, "-y")
+    gh("upload", tag, "work/state.json", "--clobber")
 
 
 def pack(video_id, version, work, out):
@@ -165,7 +226,7 @@ def build(store, web, site, max_bytes):
     site = Path(site)
     shutil.rmtree(site, ignore_errors=True)
     shutil.copytree(web, site)
-    videos = {}
+    videos, stats = {}, {}
     names = [p.name for p in Path(store).glob("*.tar")]
     for vid, (_, parts) in sorted(groups(names).items()):
         tmp = site.parent / "unpack"
@@ -179,6 +240,9 @@ def build(store, web, site, max_bytes):
         rel = f"videos/{meta['id']}/{meta['version']}"
         (site / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.move(tmp / "hls", site / rel)
+        own = [p for p in (site / rel).rglob("*") if p.is_file()]
+        stats[meta["id"]] = {"files": len(own), "bytes": sum(p.stat().st_size for p in own),
+                             "version": meta["version"], "duration": meta["duration"], "renditions": meta["renditions"]}
         shutil.rmtree(tmp)
         videos[meta["id"]] = {"status": "ready", "master": f"{rel}/master.m3u8",
                               "duration": meta["duration"], "renditions": meta["renditions"]}
@@ -194,7 +258,34 @@ def build(store, web, site, max_bytes):
         sys.exit(f"{len(files)} file, vượt {MAX_FILES}")
     if max_bytes is not None and total > max_bytes and os.environ.get("ACTION") != "delete":
         fail(f"Quá tải site: {total/1e6:.0f} MB, trần {max_bytes/1e6:.0f} MB")
+    (site.parent / "work").mkdir(exist_ok=True)
+    (site.parent / "work/state.json").write_text(json.dumps(stats))
     print(f"Site: {len(videos)} video, {len(files)} file, {total/1e6:.1f} MB")
+
+def subdomain(project):
+    url = (f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}"
+           f"/pages/projects/{project}")
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['CLOUDFLARE_API_TOKEN']}"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)["result"]["subdomain"]
+
+def hub():
+    """Trang chính: một danh sách gộp video của mọi site."""
+    out = Path("hub")
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.copytree("web", out)
+    videos = {}
+    for n, have in sorted(stores().items()):
+        items = state(n, have)
+        if not items:
+            continue
+        host = subdomain(f"{os.environ['PROJECT']}-s{n}")
+        for vid, v in items.items():
+            videos[vid] = {"status": "ready", "site": n, "duration": v["duration"], "renditions": v["renditions"],
+                           "master": f"https://{host}/videos/{vid}/{v['version']}/master.m3u8"}
+    (out / "catalog").mkdir(exist_ok=True)
+    (out / "catalog/index.json").write_text(json.dumps({"videos": videos}, indent=1))
+    print(f"Trang chính: {len(videos)} video")
 
 def main():
     ap = argparse.ArgumentParser()
@@ -202,13 +293,15 @@ def main():
     p = sub.add_parser("pack")
     for n in ("video_id", "version", "work", "out"):
         p.add_argument(n)
-    for n in ("build", "fetch", "publish"):
+    for n in ("build", "fetch", "publish", "hub"):
         sub.add_parser(n)
     a = ap.parse_args()
     if a.cmd == "pack":
         pack(a.video_id, a.version, a.work, a.out)
     elif a.cmd == "fetch":
         fetch()
+    elif a.cmd == "hub":
+        hub()
     elif a.cmd == "publish":
         publish()
     else:
