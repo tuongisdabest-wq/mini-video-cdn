@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""MP4 -> HLS đa bitrate (H.264 + AAC, segment MPEG-TS)."""
-import argparse, json, math, subprocess, sys
+"""Mã hóa lại sang H.264 (libx264) + AAC, HLS fMP4. Chỉ dùng khi fastcut.py không copy được hình.
+
+Giữ nguyên: trần 1080p (theo cạnh ngắn), không upscale, giữ tỉ lệ khung hình, preset mặc định như cũ.
+Mới: giữ MỌI luồng tiếng (AAC), phụ đề chữ -> WebVTT, ghi rõ LÝ DO phải mã hóa lại."""
+import argparse, json, subprocess, sys
 from pathlib import Path
+from hls import (AUDIO_KBPS, BadInput, Unsuitable, check, describe, finalize, hls_run, main_video, probe,  # noqa: F401
+                 tracks, duration_of, fps_of, SEG_TRY)
 
 SEG = 6  # giây
-# (tên, cạnh ngắn, CRF, maxrate kbps, audio kbps)
+# (tên, cạnh ngắn, CRF, maxrate kbps, audio kbps - chỉ để tương thích tên cũ)
 LADDER = [("720p", 720, 21, 4000, 160), ("1080p", 1080, 21, 6500, 160)]
 
-def run(cmd):
-    print("+", " ".join(map(str, cmd)), flush=True)
-    subprocess.run(cmd, check=True)
-
-def probe(path):
-    out = subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)])
-    return json.loads(out)
 
 def pick(short_side, max_height):
     chosen = [r for r in LADDER if r[1] <= min(short_side, max_height)]
@@ -22,6 +20,20 @@ def pick(short_side, max_height):
         chosen = [(f"{s}p", s, 21, 3000, 160)]
     return chosen
 
+
+def why(info, max_height, forced):
+    """Lý do phải mã hóa lại hình, để ghi vào log."""
+    if forced:
+        return forced
+    try:
+        check(info, max_height)
+    except Unsuitable as e:
+        return str(e)
+    except BadInput as e:
+        return str(e)
+    return "fastcut đã thử nhưng ffmpeg lỗi khi copy (xem log bước trước), nên mã hóa lại để chắc chắn phát được"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("input")
@@ -29,68 +41,68 @@ def main():
     ap.add_argument("--max-height", type=int, default=1080)
     ap.add_argument("--single", action="store_true", help="chỉ làm mức cao nhất")
     ap.add_argument("--preset", default="fast", help="preset x264 (veryfast = nhanh hơn, file nặng hơn chút)")
+    ap.add_argument("--reason", default="", help="lý do mã hóa lại (mặc định tự suy ra)")
     a = ap.parse_args()
 
-    info = probe(a.input)
-    video = next((s for s in info["streams"] if s["codec_type"] == "video"), None)
+    try:
+        info = probe(a.input)
+        duration = duration_of(info)
+    except BadInput as e:
+        print(f"::error title=File nguồn hỏng::{e}")
+        sys.exit(f"File nguồn hỏng: {e}")
+    video = main_video(info)
     if not video:
         sys.exit("File không có luồng video")
-    has_audio = any(s["codec_type"] == "audio" for s in info["streams"])
-    duration = float(info["format"]["duration"])
     out = Path(a.outdir)
     if out.exists() and any(out.iterdir()):
         sys.exit("Thư mục output phải trống")
+    out.mkdir(parents=True, exist_ok=True)
 
-    master = ["#EXTM3U", "#EXT-X-VERSION:6", "#EXT-X-INDEPENDENT-SEGMENTS"]
-    variants = []
-    renditions = []
+    note = Path(a.outdir).parent / "fastcut_reason.txt"
+    from_fastcut = note.read_text().strip() if note.exists() else ""
+    note.unlink(missing_ok=True)
+    forced = a.reason or ("" if a.single else "chế độ multi: luôn tạo nhiều mức chất lượng")
+    if from_fastcut and a.single:
+        forced = forced or f"fastcut không copy được: {from_fastcut}"
+    reason = why(info, a.max_height, forced)
+    audio, subs, skipped = tracks(info)
     ladder = pick(min(video["width"], video["height"]), a.max_height)
     if a.single:
         ladder = ladder[-1:]
-    for name, side, crf, maxrate, abr in ladder:
-        d = out / name
-        d.mkdir(parents=True)
-        # Scale theo cạnh ngắn nên video quay dọc vẫn đúng
-        vf = (f"scale=w='if(gt(iw,ih),-2,{side})':h='if(gt(iw,ih),{side},-2)',"
-              "setsar=1,format=yuv420p")
-        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-i", a.input,
-               "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-vf", vf,
-               "-c:v", "libx264", "-preset", a.preset, "-profile:v", "high",
-               "-crf", str(crf), "-maxrate", f"{maxrate}k", "-bufsize", f"{maxrate*2}k",
-               # keyframe cùng mốc ở mọi mức để đổi chất lượng mượt
-               "-force_key_frames", f"expr:gte(t,n_forced*{SEG})", "-sc_threshold", "0",
-               "-c:a", "aac", "-b:a", f"{abr}k", "-ac", "2", "-ar", "48000",
-               "-f", "hls", "-hls_time", str(SEG), "-hls_playlist_type", "vod",
-               "-hls_flags", "independent_segments",
-               "-hls_segment_filename", str(d / "seg_%05d.ts"), str(d / "index.m3u8")]
-        run(cmd)
+    fps = fps_of(video) or 24.0
+    print("== Quyết định xử lý (transcode) ==")
+    print(f"  Hình: {video.get('codec_name')} {video.get('profile')} {video['width']}x{video['height']} "
+          f"{video.get('pix_fmt')} -> MÃ HÓA LẠI sang H.264 (libx264, preset {a.preset}), "
+          f"{', '.join(r[0] for r in ladder)}")
+    print(f"  Lý do mã hóa lại: {reason}")
+    print(f"::notice title=Mã hóa lại H.264::{reason}")
+    describe(audio, subs, skipped)
 
-        # BANDWIDTH lấy từ kích thước segment thật
-        peak, total_bytes, total_dur, dur = 0, 0, 0.0, None
-        for line in (d / "index.m3u8").read_text().splitlines():
-            if line.startswith("#EXTINF:"):
-                dur = float(line[8:].split(",")[0])
-            elif line and not line.startswith("#"):
-                size = (d / line).stat().st_size
-                peak = max(peak, size * 8 / max(dur, 0.5))
-                total_bytes += size
-                total_dur += dur
-        v = next(s for s in probe(d / "seg_00000.ts")["streams"] if s["codec_type"] == "video")
-        codecs = f"avc1.6400{v['level']:02x}" + (",mp4a.40.2" if has_audio else "")
-        variants.append([f"#EXT-X-STREAM-INF:BANDWIDTH={math.ceil(peak)},"
-                      f"AVERAGE-BANDWIDTH={math.ceil(total_bytes*8/total_dur)},"
-                      f"RESOLUTION={v['width']}x{v['height']},CODECS=\"{codecs}\"",
-                         f"{name}/index.m3u8"])
-        renditions.append(name)
-
-    # mức cao nhất đứng đầu: trình phát HLS gốc (Safari/iOS) thường bắt đầu từ mức đầu tiên
-    for pair in reversed(variants):
-        master.extend(pair)
-    (out / "master.m3u8").write_text("\n".join(master) + "\n")
-    size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
-    meta = {"duration": round(duration, 2), "renditions": renditions, "bytes": size}
+    multi = len(ladder) > 1
+    # Scale theo cạnh ngắn nên video quay dọc vẫn đúng; một lần giải mã cho mọi mức
+    branches, chains, videos = [], [], []
+    for i, (name, side, crf, maxrate, _abr) in enumerate(ladder):
+        chains.append(f"[b{i}]scale=w='if(gt(iw,ih),-2,{side})':h='if(gt(iw,ih),{side},-2)',"
+                      f"setsar=1,format=yuv420p[v{i}]")
+        branches.append(f"[b{i}]")
+        videos.append({"dir": f"video/{name}" if multi else "video", "map": f"[v{i}]",
+                       "opts": [("c", "libx264"), ("crf", crf), ("maxrate", f"{maxrate}k"),
+                                ("bufsize", f"{maxrate * 2}k")]})
+    head = f"[0:{video['index']}]split={len(ladder)}{''.join(branches)}" if multi \
+        else f"[0:{video['index']}]null[b0]"
+    fc = ";".join([head] + chains)
+    hls_run(a.input, out, SEG, videos, audio, filter_complex=fc,
+            extra=["-preset", a.preset, "-profile:v", "high",
+                   # keyframe cùng mốc ở mọi mức để đổi chất lượng mượt
+                   "-force_key_frames", f"expr:gte(t,n_forced*{SEG})", "-sc_threshold", "0"])
+    vdirs = [v["dir"] for v in reversed(videos)]   # mức cao nhất đứng đầu
+    meta, _ = finalize(a.input, out, info, video, fps, vdirs, audio, subs, skipped, duration,
+                       {"mode": "transcode", "segment": SEG,
+                        "video": {"codec": "h264", "action": "encode", "reason": reason}})
+    meta["renditions"] = [r[0] for r in ladder]
     (out.parent / "meta.json").write_text(json.dumps(meta))
-    print(json.dumps(meta))
+    print(json.dumps(meta, ensure_ascii=False))
+
 
 if __name__ == "__main__":
     main()

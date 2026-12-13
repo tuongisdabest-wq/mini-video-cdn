@@ -1,18 +1,29 @@
 #!/usr/bin/env python3
-"""Kiểm tra URL công khai sau khi deploy:  verify.py https://ten.pages.dev [video_id]"""
-import json, os, subprocess, sys, time, urllib.error, urllib.request
+"""Kiểm tra HLS (fMP4 hoặc MPEG-TS cũ), gồm tiếng và phụ đề.
+
+  verify.py https://ten.pages.dev [video_id]   kiểm tra URL công khai sau khi deploy (như cũ)
+  verify.py --dir thu_muc_hls                  kiểm tra offline một thư mục có master.m3u8
+
+Kiểm tra: master có EXT-X-MEDIA/STREAM-INF hợp lệ, mỗi rendition có playlist + init + mảnh,
+nhóm tiếng có đúng một DEFAULT, phụ đề là WebVTT, rồi giải mã bằng ffmpeg (đủ hình + MỌI tiếng).
+Video dài hơn 30 phút chỉ giải mã 3 đoạn 60 giây (đầu/giữa/cuối) cho nhanh; đặt VERIFY_FULL=1 để giải mã hết."""
+import json, os, re, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
+
+ATTR = re.compile(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)')
+
 
 def get(url, rng=None):
     h = {"User-Agent": "vcdn-verify/1"}
     if rng:
         h["Range"] = rng
     with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=30) as r:
-        return r.status, r.headers, r.read()
+        return r.status or 200, r.headers, r.read()
+
 
 def wait(url, tries=30):
-    for i in range(tries):
+    for _ in range(tries):
         try:
             st, h, body = get(url)
             if body.startswith(b"#EXTM3U"):
@@ -22,40 +33,183 @@ def wait(url, tries=30):
         time.sleep(5)
     sys.exit(f"Không tải được playlist: {url}")
 
-def first_uri(body):
-    return [l for l in body.decode().splitlines() if l and not l.startswith("#")][-1]
+
+def attrs(line):
+    return {k: v.strip('"') for k, v in ATTR.findall(line.split(":", 1)[1])}
+
+
+def parse_master(text):
+    media, variants, lines = [], [], text.splitlines()
+    for i, l in enumerate(lines):
+        if l.startswith("#EXT-X-MEDIA:"):
+            media.append(attrs(l))
+        elif l.startswith("#EXT-X-STREAM-INF:"):
+            a = attrs(l)
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            a["URI"] = nxt if nxt and not nxt.startswith("#") else None
+            variants.append(a)
+    return media, variants
+
+
+def check_media(url, is_http, full, errs, warns, label):
+    """Kiểm tra một media playlist cùng init và mảnh. Trả về tổng thời lượng."""
+    try:
+        _, h, body = get(url)
+    except Exception as e:
+        errs.append(f"{label}: không tải được playlist ({e})")
+        return 0
+    text = body.decode(errors="replace")
+    if not text.startswith("#EXTM3U"):
+        errs.append(f"{label}: không phải playlist HLS")
+        return 0
+    if is_http and "mpegurl" not in (h.get("content-type") or "").lower():
+        warns.append(f"{label}: Content-Type playlist là {h.get('content-type')}")
+    if "#EXT-X-ENDLIST" not in text:
+        errs.append(f"{label}: thiếu EXT-X-ENDLIST (không phải VOD)")
+    segs, total, dur = [], 0.0, 0.0
+    m = re.search(r'#EXT-X-MAP:URI="([^"]+)"', text)
+    for l in text.splitlines():
+        if l.startswith("#EXTINF:"):
+            dur = float(l[8:].split(",")[0])
+            total += dur
+        elif l and not l.startswith("#"):
+            segs.append(l)
+    if not segs:
+        errs.append(f"{label}: không có mảnh nào")
+        return 0
+    todo = segs if (full or not is_http) else sorted({segs[0], segs[len(segs) // 2], segs[-1]})
+    kinds = {Path(urlparse(s).path).suffix for s in segs}
+    if m:
+        try:
+            _, ih, ib = get(urljoin(url, m.group(1)))
+            if ib[4:8] != b"ftyp":
+                errs.append(f"{label}: init segment không phải MP4 (thiếu ftyp)")
+            if is_http and "mp4" not in (ih.get("content-type") or "").lower():
+                warns.append(f"{label}: Content-Type init là {ih.get('content-type')}")
+        except Exception as e:
+            errs.append(f"{label}: không tải được init ({e})")
+    elif ".m4s" in kinds:
+        errs.append(f"{label}: có .m4s nhưng thiếu EXT-X-MAP (init)")
+    for s in todo:
+        try:
+            st, sh, sb = get(urljoin(url, s))
+        except Exception as e:
+            errs.append(f"{label}: không tải được {s} ({e})")
+            continue
+        ext = Path(urlparse(s).path).suffix
+        ok = {".m4s": sb[4:8] in (b"moof", b"styp", b"sidx"), ".ts": sb[:1] == b"\x47",
+              ".vtt": sb.lstrip(b"\xef\xbb\xbf").startswith(b"WEBVTT"), ".mp4": sb[4:8] == b"ftyp"}.get(ext)
+        if ok is None:
+            warns.append(f"{label}: đuôi file lạ {ext}")
+        elif not ok or st != 200:
+            errs.append(f"{label}: {s} không đúng định dạng ({ext}, HTTP {st})")
+    return total
+
+
+def audit(master, is_http, full=False):
+    """Trả về (lỗi, cảnh báo, dòng tóm tắt, tổng thời lượng)."""
+    errs, warns, info = [], [], []
+    st, mh, body = (wait(master) if is_http else get(master))
+    text = body.decode(errors="replace")
+    if not text.startswith("#EXTM3U"):
+        return ["master.m3u8 không phải playlist HLS"], warns, info, 0
+    if is_http and "mpegurl" not in (mh.get("content-type") or "").lower():
+        warns.append(f"master: Content-Type là {mh.get('content-type')}")
+    media, variants = parse_master(text)
+    if not variants:
+        errs.append("master không có EXT-X-STREAM-INF")
+    groups = {}
+    for m in media:
+        t, g = m.get("TYPE"), m.get("GROUP-ID")
+        if not m.get("URI") or not m.get("NAME") or not g:
+            errs.append(f"EXT-X-MEDIA thiếu URI/NAME/GROUP-ID: {m}")
+            continue
+        groups.setdefault((t, g), []).append(m)
+    for (t, g), items in groups.items():
+        names = [i["NAME"] for i in items]
+        if len(set(names)) != len(names):
+            errs.append(f"nhóm {t}/{g} có NAME trùng nhau")
+        if t == "AUDIO" and sum(i.get("DEFAULT") == "YES" for i in items) != 1:
+            errs.append(f"nhóm tiếng {g} phải có đúng một DEFAULT=YES")
+        if any(i.get("DEFAULT") == "YES" and i.get("AUTOSELECT") != "YES" for i in items):
+            errs.append(f"nhóm {g}: DEFAULT=YES phải kèm AUTOSELECT=YES")
+        if t == "SUBTITLES" and not all(".m3u8" in i["URI"] for i in items):
+            errs.append(f"nhóm phụ đề {g}: URI phải là playlist")
+    dur = 0
+    for v in variants:
+        if not v["URI"]:
+            errs.append("EXT-X-STREAM-INF không có dòng URI ngay bên dưới")
+            continue
+        for key, typ in (("AUDIO", "AUDIO"), ("SUBTITLES", "SUBTITLES")):
+            if v.get(key) and (typ, v[key]) not in groups:
+                errs.append(f"STREAM-INF tham chiếu nhóm {key}={v[key]} không tồn tại")
+        for need in ("BANDWIDTH", "RESOLUTION", "CODECS"):
+            if need not in v:
+                warns.append(f"STREAM-INF thiếu {need}")
+        dur = max(dur, check_media(urljoin(master, v["URI"]), is_http, full, errs, warns, f"hình {v['URI']}"))
+    for (t, g), items in groups.items():
+        for i in items:
+            d = check_media(urljoin(master, i["URI"]), is_http, full, errs, warns, f"{t.lower()} {i['NAME']}")
+            if t == "AUDIO" and dur and abs(d - dur) > max(2.0, dur * 0.02):
+                warns.append(f"tiếng {i['NAME']} dài {d:.1f}s, lệch so với hình {dur:.1f}s")
+    info.append(f"- Hình: {len(variants)} mức ({', '.join(v.get('RESOLUTION', '?') for v in variants)})")
+    for t, label in (("AUDIO", "Tiếng"), ("SUBTITLES", "Phụ đề")):
+        items = [i for (tt, _), its in groups.items() if tt == t for i in its]
+        info.append(f"- {label}: " + (", ".join(f"{i['NAME']}[{i.get('LANGUAGE', '?')}]"
+                                              + ("*" if i.get("DEFAULT") == "YES" else "") for i in items) or "không có"))
+    return errs, warns, info, dur
+
+
+def decode(master, dur, full):
+    base = ["ffmpeg", "-v", "error", "-xerror", "-nostdin"]
+    tail = ["-i", master, "-map", "0:v?", "-map", "0:a?", "-f", "null", "-"]
+    if full or dur <= 1800:
+        return subprocess.run(base + tail).returncode == 0
+    ok = True
+    for start in (0, max(dur / 2 - 30, 0), max(dur - 60, 0)):   # đầu, giữa, cuối
+        ok &= subprocess.run(base + ["-ss", f"{start:.0f}", "-t", "60"] + tail).returncode == 0
+    return ok
+
 
 def main():
-    base = sys.argv[1].rstrip("/") + "/"
-    videos = json.loads(Path("site/catalog/index.json").read_text())["videos"]
-    vid = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else next(iter(videos), None)
-    if not vid:
-        print("Không còn video nào để kiểm tra")
-        return
-    master = urljoin(base, videos[vid]["master"])
-    _, mh, mbody = wait(master)
-    variant = urljoin(master, first_uri(mbody))
-    _, vh, vbody = wait(variant)
-    seg = urljoin(variant, first_uri(vbody))
-    st, sh, sbody = get(seg)
-    if st != 200 or sbody[:1] != b"\x47":   # byte đồng bộ của MPEG-TS
-        sys.exit(f"Segment không hợp lệ: HTTP {st}")
-    rst, *_ = get(seg, "bytes=0-1023")
-    # Giải mã trọn vẹn mọi mức chất lượng, đọc từ URL công khai
-    ok = subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", master, "-map", "0", "-f", "null", "-"]).returncode == 0
-    lines = [f"## Kiểm tra công khai: {'ĐẠT' if ok else 'LỖI'}", "",
-             f"- Trình phát: {base}", f"- HLS: {master}",
-             f"- Content-Type playlist: `{mh.get('content-type')}`",
-             f"- Content-Type segment: `{sh.get('content-type')}`",
-             "- Content-Type: " + ("ĐÚNG" if "mpegurl" in (mh.get("content-type") or "").lower()
-                                  and "video/mp2t" in (sh.get("content-type") or "").lower() else "CẢNH BÁO, sai kiểu"),
-             f"- Cache-Control segment: `{sh.get('cache-control')}`",
-             f"- Range: HTTP {rst} ({'hỗ trợ' if rst == 206 else 'không hỗ trợ'})"]
+    full = os.environ.get("VERIFY_FULL") == "1"
+    if len(sys.argv) > 2 and sys.argv[1] == "--dir":
+        master_path = Path(sys.argv[2]) / "master.m3u8"
+        master, is_http, name = master_path.resolve().as_uri(), False, str(master_path)
+        ff_in = str(master_path.resolve())
+    else:
+        base = sys.argv[1].rstrip("/") + "/"
+        videos = json.loads(Path("site/catalog/index.json").read_text())["videos"]
+        vid = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else next(iter(videos), None)
+        if not vid:
+            print("Không còn video nào để kiểm tra")
+            return
+        master = urljoin(base, videos[vid]["master"])
+        is_http, name, ff_in = True, master, master
+    errs, warns, info, dur = audit(master, is_http, full)
+    ok_decode = False if errs else decode(ff_in, dur, full)
+    extra = []
+    if is_http and not errs:
+        _, mh, mb = get(master)
+        v = next(v for v in parse_master(mb.decode())[1] if v["URI"])
+        vurl = urljoin(master, v["URI"])
+        seg = urljoin(vurl, [l for l in get(vurl)[2].decode().splitlines() if l and not l.startswith("#")][0])
+        rst, sh, _ = get(seg, "bytes=0-1023")
+        extra = [f"- Content-Type segment: `{sh.get('content-type')}`",
+                 f"- Cache-Control segment: `{sh.get('cache-control')}`",
+                 f"- Range: HTTP {rst} ({'hỗ trợ' if rst == 206 else 'không hỗ trợ'})"]
+    ok = not errs and ok_decode
+    lines = [f"## Kiểm tra {'công khai' if is_http else 'offline'}: {'ĐẠT' if ok else 'LỖI'}", ""]
+    if is_http:
+        lines += [f"- Trình phát: {base}"]
+    lines += [f"- HLS: {name}", *info, *extra, f"- Giải mã bằng ffmpeg: {'ĐẠT' if ok_decode else 'LỖI/BỎ QUA do lỗi cấu trúc'}"]
+    lines += [f"- CẢNH BÁO: {w}" for w in warns] + [f"- LỖI: {e}" for e in errs]
     print("\n".join(lines))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a").write("\n".join(lines) + "\n")
     if not ok:
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
