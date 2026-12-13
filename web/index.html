@@ -15,7 +15,7 @@ button,input{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .mu{color:var(--mu);font-size:13px}.box{background:var(--card);border-radius:18px;padding:6px 14px;margin-top:12px}
 .seg{display:flex;background:var(--seg);border-radius:10px;padding:3px;margin-top:10px}.seg button{flex:1;padding:6px;border-radius:8px;font-size:13px}.seg .s{background:var(--on);box-shadow:0 1px 4px #0002}
 .row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:8px 0;border-bottom:1px solid var(--line)}.row:last-child,.kv:last-child{border:0}
-.th{width:88px;height:52px;flex:none;border-radius:10px;background:linear-gradient(150deg,hsl(var(--h) 55% 55%),hsl(var(--h) 55% 18%))}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.go{color:var(--ac)}
+.th{width:88px;height:52px;flex:none;border-radius:10px;background:linear-gradient(150deg,hsl(var(--h) 55% 55%),hsl(var(--h) 55% 18%))}img.th{object-fit:cover}.grow{flex:1;min-width:0;overflow-wrap:anywhere}.go{color:var(--ac)}
 summary{padding:8px 0;cursor:pointer;font-weight:600}.kv{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
 #speed{font-size:40px;font-weight:700}input{width:100%;background:var(--bg);border-radius:10px;padding:10px;cursor:text}.act{color:var(--ac);padding:10px 12px 10px 0}
 pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:260px;overflow:auto}
@@ -26,7 +26,7 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:260px;ov
 <video id="v" controls playsinline></video>
 <h2 id="title">Chọn một phim</h2><div class="mu" id="now"></div>
 <div class="seg" id="quality" hidden></div>
-<h2>Thư viện</h2><input id="q" type="search" placeholder="Tìm phim" aria-label="Tìm phim"><div class="box" id="list">Đang tải danh sách…</div>
+<h2>Thư viện</h2><input id="q" type="search" placeholder="Tìm phim" aria-label="Tìm phim"><div class="seg" id="cats"><button class="s" data-c="">Tất cả</button><button data-c="long">Phim dài</button><button data-c="normal">Thường</button><button data-c="sensitive">Nhạy cảm</button></div><div class="box" id="list">Đang tải danh sách…</div>
 <button class="act" id="reload">Tải lại danh sách</button>
 <details class="box"><summary>Nâng cao</summary>
 <div class="seg" id="tabs"><button class="s" data-t="t1">Chỉ số</button><button data-t="t2">Segment</button><button data-t="t3">Nhật ký</button></div>
@@ -121,22 +121,28 @@ async function load() {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const items = Object.entries((await r.json()).videos);
     $('list').replaceChildren(...items.map(([id, v]) => {
-      const row = el('button', 'row'), thumb = el('span', 'th'), text = el('span', 'grow');
+      const row = el('button', 'row'), thumb = el(v.thumb ? 'img' : 'span', 'th'), text = el('span', 'grow');
       thumb.style.setProperty('--h', [...id].reduce((n, c) => n + c.charCodeAt(0) * 37, 0) % 360);
-      text.append(el('div', '', id), el('div', 'mu', v.duration ? `${clock(v.duration)}, ${v.renditions.join(' và ')}` : v.status));
+      if (v.thumb) { thumb.src = v.thumb; thumb.alt = ''; thumb.loading = 'lazy'; }
+      row.dataset.c = v.category || 'normal';
+      text.append(el('div', '', v.title || id), el('div', 'mu', v.duration ? `${clock(v.duration)}, ${v.renditions.join(' và ')}` : v.status));
       row.append(thumb, text, el('span', 'go', '▶'));
       row.disabled = !v.master;
-      row.onclick = () => { $('title').textContent = id; $('url').value = new URL(v.master, location.href).href; play(); scrollTo({top: 0, behavior: 'smooth'}); };
+      row.onclick = () => { $('title').textContent = v.title || id; $('url').value = new URL(v.master, location.href).href; play(); scrollTo({top: 0, behavior: 'smooth'}); };
       return row;
     }));
     if (!items.length) $('list').textContent = 'Chưa có phim. Chạy workflow với action=add để thêm.';
+    else filter();
   } catch (e) { $('list').textContent = 'Không đọc được danh sách. Vẫn phát được bằng URL trong mục Nâng cao. ' + e.message; }
 }
 for (const b of $('tabs').children) b.onclick = () => {
   seg($('tabs'), b);
   for (const id of ['t1', 'segs', 'log']) $(id).hidden = b.dataset.t !== {t1: 't1', segs: 't2', log: 't3'}[id];
 };
-$('q').oninput = () => { for (const r of $('list').children) r.hidden = !r.textContent.toLowerCase().includes($('q').value.trim().toLowerCase()); };
+let cat = '';
+const filter = () => { for (const r of $('list').children) r.hidden = !r.textContent.toLowerCase().includes($('q').value.trim().toLowerCase()) || (cat && r.dataset.c !== cat); };
+$('q').oninput = filter;
+for (const b of $('cats').children) b.onclick = () => { cat = b.dataset.c; seg($('cats'), b); filter(); };
 $('play').onclick = play; $('probe').onclick = probe; $('reload').onclick = load;
 $('copy').onclick = () => navigator.clipboard.writeText($('url').value).then(() => log('info', 'Đã chép'));
 $('export').onclick = () => {

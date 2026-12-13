@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CDN Mini</title>
+<style>
+body{margin:0}[hidden]{display:none!important}a{color:var(--acc)}img.th{object-fit:cover}
+/* one column: header, meter, tabs, list */
+:root{--bg:#eef1f4;--card:#fff;--fg:#141b24;--mut:#5b6776;--line:#d5dce4;--acc:#1f5fd6;--on:#fff;--long:#7a4bc4;--normal:#11795f;--sens:#b83b52}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#10151c;--card:#19212b;--fg:#e8edf3;--mut:#98a5b5;--line:#2c3845;--acc:#6f9dff;--on:#0c1220;--long:#b794f0;--normal:#4fc4a3;--sens:#f08598;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#10151c;--card:#19212b;--fg:#e8edf3;--mut:#98a5b5;--line:#2c3845;--acc:#6f9dff;--on:#0c1220;--long:#b794f0;--normal:#4fc4a3;--sens:#f08598;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+*{box-sizing:border-box}
+main{max-width:640px;margin:auto;padding-block:16px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:14px}
+h1{font-size:22px;margin:0}small,.mut{color:var(--mut);font-size:13px}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,input,select{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 12px}
+button{cursor:pointer}[aria-pressed=true],.go{background:var(--acc);border-color:var(--acc);color:var(--on)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+section{display:flex;flex-direction:column;gap:10px}
+.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;gap:10px}
+.th{width:72px;height:48px;flex:none;border-radius:6px;display:grid;place-items:center;font-weight:700;color:var(--card);background:var(--c)}
+.item>div:last-child{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere}
+.item select,.item button{padding:5px 8px;font-size:13px}
+.tag{color:var(--c);font-weight:600}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mut)}
+</style>
+</head><body><main>
+<header><h1>CDN Mini</h1><small id="used"></small></header>
+<p id="msg" role="status" hidden></p>
+<form id="login" hidden><div class="row"><input id="pw" type="password" autocomplete="current-password" placeholder="Mật khẩu" aria-label="Mật khẩu" required><button class="go">Đăng nhập</button></div></form>
+<div id="app" hidden style="display:flex;flex-direction:column;gap:14px">
+<nav id="nav"><button data-t="lib" aria-pressed="true">Thư viện</button><button data-t="add">Thêm phim</button><button data-t="job">Hàng đợi</button></nav>
+<section id="lib"><input id="q" placeholder="Tìm theo tên hoặc mã" aria-label="Tìm phim"><div class="row" id="filter"></div><div class="row"><button id="reload">Tải lại</button><button id="backfill" hidden>Chụp ảnh còn thiếu</button></div><div id="list" style="display:flex;flex-direction:column;gap:8px"></div></section>
+<section id="add" hidden><form id="f" style="display:flex;flex-direction:column;gap:12px">
+<label>Tên phim<input id="title" required maxlength="150"></label>
+<label>Link Google Drive (Bất kỳ ai có liên kết)<input id="url" type="url" required placeholder="https://drive.google.com/…"></label>
+<div class="row" id="pick"></div>
+<label>Chất lượng<select id="h" required><option value="720">720p</option><option value="1080">1080p</option><option value="">Chọn chất lượng</option></select></label>
+<label>Chế độ<select id="mode"><option value="auto">Tự động (nhanh)</option><option value="multi">720p và 1080p (chậm)</option></select></label>
+<button class="go">Xử lý</button></form></section>
+<section id="job" hidden></section>
+</div></main>
+<script>
+const C={long:["Phim dài","--long"],normal:["Thường","--normal"],sensitive:["Nhạy cảm","--sens"]},$=id=>document.getElementById(id);
+let films=[],flt="all",cat="normal",ask=null;
+const esc=s=>String(s).replace(/[&<>"']/g,m=>"&#"+m.charCodeAt(0)+";");
+const say=t=>{$("msg").textContent=t;$("msg").hidden=!t};
+const show=on=>{$("app").hidden=!on;$("login").hidden=on};
+async function call(path,method="GET",body){
+ const r=await fetch(path,{method,headers:{"content-type":"application/json"},body:body&&JSON.stringify(body)});
+ const d=await r.json().catch(()=>({error:"Lỗi "+r.status}));
+ if(r.status==401&&path!="/api/login")show(false);
+ if(!r.ok)throw new Error(d.error);return d;
+}
+function draw(){
+ const gb=films.reduce((a,f)=>a+(f.bytes||0),0)/1e9;$("used").textContent=films.length+" phim, "+gb.toFixed(2)+" GB";
+ $("filter").innerHTML=[["all","Tất cả"],...Object.entries(C).map(([k,v])=>[k,v[0]])].map(([k,n])=>`<button data-f="${k}" aria-pressed="${flt==k}">${n}</button>`).join("");
+ $("pick").innerHTML=Object.entries(C).map(([k,v])=>`<button type="button" data-c="${k}" aria-pressed="${cat==k}">${v[0]}</button>`).join("");
+ $("backfill").hidden=!films.some(f=>!f.thumb);
+ const q=$("q").value.trim().toLowerCase(),r=films.filter(f=>(flt=="all"||f.category==flt)&&(f.title+" "+f.id).toLowerCase().includes(q));
+ $("list").innerHTML=r.map(f=>{const c=C[f.category]||C.normal;return `<div class="item" style="--c:var(${c[1]})">${f.thumb?`<img class="th" src="${esc(f.thumb)}" alt="" loading="lazy">`:`<div class="th">${esc((f.title[0]||"?").toUpperCase())}</div>`}<div><b>${esc(f.title)}</b><small><span class="tag">${c[0]}</span> · ${Math.round(f.duration/60)} phút · ${((f.bytes||0)/1e9).toFixed(2)} GB · ${esc(f.id)}</small><div class="row"><select id="s-${esc(f.id)}" data-id="${esc(f.id)}" aria-label="Đổi loại">${Object.entries(C).map(([k,v])=>`<option value="${k}" ${k==f.category?"selected":""}>${v[0]}</option>`).join("")}</select><button data-copy="${esc(f.id)}">Chép link</button><button data-del="${esc(f.id)}">${ask==f.id?"Bấm lần nữa để xóa":"Xóa"}</button></div></div></div>`}).join("")||'<p class="mut">Không có phim nào.</p>';
+}
+async function load(){
+ try{const d=await call("/api/library");films=Object.entries(d.videos).map(([id,v])=>({id,...v,title:v.title||id,category:v.category||"normal"})).sort((a,b)=>String(b.added_at||"").localeCompare(String(a.added_at||"")));show(true);draw()}
+ catch(e){if($("login").hidden){show(true);say(e.message)}}
+}
+const R={success:"Hoàn tất",failure:"Lỗi",cancelled:"Đã hủy",timed_out:"Quá giờ"};
+async function jobs(){
+ try{const l=await call("/api/jobs");$("job").innerHTML=l.map(j=>`<div class="item"><div><b>${esc(j.name)}</b><small>${j.status=="completed"?esc(R[j.conclusion]||j.conclusion):j.status=="in_progress"?"Đang chạy: "+esc(j.step||"chuẩn bị"):"Đang chờ"} · ${new Date(j.at).toLocaleString("vi")}</small>${j.total?`<div class="bar"><i style="width:${100*j.done/j.total}%"></i></div>`:""}<a href="${esc(j.url)}" target="_blank" rel="noreferrer">Mở trên GitHub</a></div></div>`).join("")||'<p class="mut">Chưa có job nào.</p>'}
+ catch(e){say(e.message)}
+}
+function tab(t){for(const s of["lib","add","job"])$(s).hidden=s!=t;for(const b of $("nav").children)b.setAttribute("aria-pressed",b.dataset.t==t);if(t=="job")jobs();if(t=="lib")load()}
+const act=async(fn,ok)=>{say("Đang gửi…");try{await fn();say(ok)}catch(e){say(e.message)}};
+document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+ if(d.t){say("");tab(d.t)}if(d.f){flt=d.f;draw()}
+ if(d.c){cat=d.c;$("h").value=cat=="long"?"1080":cat=="normal"?"720":"";draw()}
+ if(d.copy){const u=films.find(f=>f.id==d.copy).master;navigator.clipboard.writeText(u).then(()=>say("Đã chép link"),()=>say(u))}
+ if(d.del){if(ask==d.del){ask=null;act(()=>call("/api/movies/"+d.del,"DELETE"),"Đã gửi lệnh xóa. Xem tab Hàng đợi.")}else ask=d.del;draw()}
+ if(b.id=="reload"){say("");load()}
+ if(b.id=="backfill")act(()=>call("/api/backfill","POST",{}),"Đã gửi lệnh chụp ảnh.")});
+document.addEventListener("change",e=>{const id=e.target.dataset.id;if(id)act(()=>call("/api/relabel","POST",{id,category:e.target.value}),"Đã gửi lệnh đổi loại. Vài phút nữa bấm Tải lại.")});
+$("q").oninput=draw;
+$("login").onsubmit=async e=>{e.preventDefault();try{await call("/api/login","POST",{password:$("pw").value});$("pw").value="";say("");show(true);load()}catch(x){say(x.message)}};
+$("f").onsubmit=async e=>{e.preventDefault();const btn=e.submitter;btn.disabled=true;
+ await act(async()=>{await call("/api/movies","POST",{title:$("title").value,drive_url:$("url").value,category:cat,max_height:$("h").value,mode:$("mode").value});$("f").reset();cat="normal";draw();tab("job")},"Đã gửi. Job hiện trong Hàng đợi sau vài giây.");btn.disabled=false};
+setInterval(()=>{if(!$("job").hidden&&!$("app").hidden&&!document.hidden)jobs()},15000);
+draw();load();
+</script></body></html>

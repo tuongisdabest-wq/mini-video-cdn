@@ -3,6 +3,7 @@
 publish: cập nhật kho gói sau khi deploy."""
 import argparse, json, os, re, shutil, subprocess, sys, tarfile, urllib.request
 from pathlib import Path
+import meta
 from fastcut import Unsuitable, check
 from transcode import pick, probe
 
@@ -269,11 +270,8 @@ def subdomain(project):
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)["result"]["subdomain"]
 
-def hub():
-    """Trang chính: một danh sách gộp video của mọi site."""
-    out = Path("hub")
-    shutil.rmtree(out, ignore_errors=True)
-    shutil.copytree("web", out)
+def catalog():
+    """Danh sách video của mọi site."""
     videos = {}
     for n, have in sorted(stores().items()):
         items = state(n, have)
@@ -282,10 +280,60 @@ def hub():
         host = subdomain(f"{os.environ['PROJECT']}-s{n}")
         for vid, v in items.items():
             videos[vid] = {"status": "ready", "site": n, "duration": v["duration"], "renditions": v["renditions"],
+                           "bytes": v.get("bytes"),
                            "master": f"https://{host}/videos/{vid}/{v['version']}/master.m3u8"}
-    (out / "catalog").mkdir(exist_ok=True)
-    (out / "catalog/index.json").write_text(json.dumps({"videos": videos}, indent=1))
+    return videos
+
+def hub():
+    """Trang chính: một danh sách gộp video của mọi site, thêm tên, loại, thumbnail."""
+    out = Path("hub")
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.copytree("web", out)
+    videos = catalog()
+    labels, have = meta.load(), meta.assets() or set()
+    try:
+        base = f"https://{subdomain(os.environ['PROJECT'])}/"
+    except OSError:   # lần đầu, dự án chính chưa tồn tại
+        base = ""
+    (out / "thumbs").mkdir(exist_ok=True)
+    for vid, v in videos.items():
+        label = labels.get(vid, {})
+        v.update(title=label.get("title", vid), category=label.get("category", "normal"),
+                 added_at=label.get("added_at"))
+        if f"thumb-{vid}.jpg" in have:
+            meta.gh("download", meta.TAG, "-p", f"thumb-{vid}.jpg", "-O",
+                    str(out / "thumbs" / f"{vid}.jpg"), "--clobber")
+            v["thumb"] = f"{base}thumbs/{vid}.jpg"
+    (out / "catalog/cat").mkdir(parents=True, exist_ok=True)
+    def write(path, items):
+        (out / path).write_text(json.dumps({"videos": items}, ensure_ascii=False, indent=1), encoding="utf-8")
+    write("catalog/index.json", videos)
+    for cat in meta.CATS:
+        write(f"catalog/cat/{cat}.json", {k: v for k, v in videos.items() if v["category"] == cat})
     print(f"Trang chính: {len(videos)} video")
+
+def backfill():
+    """Chụp bù ảnh cho phim cũ, đọc thẳng từ URL công khai (không tải .tar)."""
+    have = meta.assets() or set()
+    for vid, v in catalog().items():
+        if f"thumb-{vid}.jpg" not in have and meta.capture(v["master"], v["duration"], "work/thumb.jpg"):
+            meta.upload_thumb(vid, "work/thumb.jpg")
+            print(f"Đã chụp: {vid}")
+
+def thumb():
+    info = probe("work/input.mp4")
+    meta.capture("work/input.mp4", float(info["format"]["duration"]), "work/thumb.jpg")
+
+def label():
+    action, vid = os.environ["ACTION"], os.environ["VIDEO_ID"]
+    if action == "delete":
+        meta.remove(vid)
+        return
+    if action == "relabel" and not any(vid in groups(h) for h in stores().values()):
+        fail(f"Không có video '{vid}' trong kho")
+    meta.set_label(vid)
+    if action == "add" and Path("work/thumb.jpg").exists():
+        meta.upload_thumb(vid, "work/thumb.jpg")
 
 def main():
     ap = argparse.ArgumentParser()
@@ -293,15 +341,15 @@ def main():
     p = sub.add_parser("pack")
     for n in ("video_id", "version", "work", "out"):
         p.add_argument(n)
-    for n in ("build", "fetch", "publish", "hub"):
+    for n in ("build", "fetch", "publish", "hub", "thumb", "label", "backfill"):
         sub.add_parser(n)
     a = ap.parse_args()
     if a.cmd == "pack":
         pack(a.video_id, a.version, a.work, a.out)
     elif a.cmd == "fetch":
         fetch()
-    elif a.cmd == "hub":
-        hub()
+    elif a.cmd in ("hub", "thumb", "label", "backfill"):
+        {"hub": hub, "thumb": thumb, "label": label, "backfill": backfill}[a.cmd]()
     elif a.cmd == "publish":
         publish()
     else:

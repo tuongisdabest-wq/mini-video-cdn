@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Cắt thẳng video thành HLS, KHÔNG mã hóa lại hình (rất nhanh, giữ nguyên chất lượng gốc).
 
-Tự chọn độ dài mảnh (6, 4, 3 rồi 2 giây) sao cho mọi mảnh dưới giới hạn 25 MiB của Cloudflare Pages.
+Tự chọn độ dài mảnh (12, 10, 6, 4, 3 rồi 2 giây) sao cho mọi mảnh dưới giới hạn 25 MiB của Cloudflare Pages.
 Mã thoát: 0 = xong; 2 = video không hợp để cắt thẳng, hãy dùng transcode.py."""
 import argparse, json, math, os, shutil, subprocess, sys
 from pathlib import Path
 from transcode import probe
 
-SEG_TRY = [6, 4, 3, 2]  # giây, thử từ dài đến ngắn
+SEG_TRY = [12, 10, 6, 4, 3, 2]  # giây, thử từ dài đến ngắn
 LIMIT = int(os.environ.get("FASTCUT_LIMIT_BYTES") or 24 * 1024 * 1024)  # dưới 25 MiB, chừa dự phòng
 # profile H.264 mà trình duyệt phát được -> phần đầu của chuỗi CODECS
 PROFILES = {"Constrained Baseline": "42c0", "Baseline": "4200", "Main": "4d00", "High": "6400"}

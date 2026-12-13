@@ -1,0 +1,19 @@
+name = "vcdn-dash"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
+
+# giới hạn thử mật khẩu: 5 lần mỗi phút cho mỗi IP
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "7301"
+
+  [ratelimits.simple]
+  limit = 5
+  period = 60

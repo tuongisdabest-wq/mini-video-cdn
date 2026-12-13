@@ -1,6 +1,9 @@
 /*
   Access-Control-Allow-Origin: *
 
+/thumbs/*
+  Cache-Control: no-cache
+
 /videos/*
   Cache-Control: public, max-age=31536000, immutable
 
