@@ -69,7 +69,7 @@ async function api(req, env, path) {
     return json(await Promise.all(runs.map(async (r) => {
       const job = { id: r.id, name: r.display_title, status: r.status, conclusion: r.conclusion, url: r.html_url, at: r.created_at, started: r.run_started_at, ended: r.updated_at };
       if (r.status === "in_progress") {
-        const steps = (await gh(env, `runs/${r.id}/jobs`)).jobs[0]?.steps || [];
+        const steps = (await gh(env, `runs/${r.id}/jobs`)).jobs.flatMap((j) => j.steps || []);   // run có 2 job: encode + deploy
         job.step = steps.find((s) => s.status === "in_progress")?.name;
         job.done = steps.filter((s) => s.status === "completed").length;
         job.total = steps.length;
@@ -80,7 +80,7 @@ async function api(req, env, path) {
   const detail = /^\/api\/jobs\/(\d+)$/.exec(path);
   if (detail && method === "GET") {
     const [r, j] = await Promise.all([gh(env, `runs/${detail[1]}`), gh(env, `runs/${detail[1]}/jobs`)]);
-    const steps = (j.jobs[0]?.steps || []).map((s) => ({ name: s.name, status: s.status, conclusion: s.conclusion, started: s.started_at, completed: s.completed_at }));
+    const steps = j.jobs.flatMap((x) => x.steps || []).map((s) => ({ name: s.name, status: s.status, conclusion: s.conclusion, started: s.started_at, completed: s.completed_at }));
     return json({ id: r.id, name: r.display_title, run_number: r.run_number, status: r.status, conclusion: r.conclusion, url: r.html_url, at: r.created_at, started: r.run_started_at, ended: r.updated_at, steps });
   }
   const cancel = /^\/api\/jobs\/(\d+)\/cancel$/.exec(path);
