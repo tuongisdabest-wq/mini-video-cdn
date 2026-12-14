@@ -6,7 +6,8 @@ const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const enc = new TextEncoder();
 const MAX_LINKS = 30;
 // ID file Drive: link ?usp=sharing, ?usp=drive_link hay open?id= của cùng một file vẫn là một
-const driveId = (u) => (/\/d\/([\w-]{10,})/.exec(u.pathname) || [])[1] || u.searchParams.get("id") || "";
+const driveId = (u) => ["drive.google.com", "docs.google.com"].includes(u.hostname)
+  ? (/\/d\/([\w-]{10,})/.exec(u.pathname) || [])[1] || u.searchParams.get("id") || "" : "";
 let jobsCache = { at: 0, data: null };   // nhớ tạm danh sách job: mỗi lần hỏi chi tiết là một request GitHub (hạn mức 5.000/giờ)
 const num = (v) => (Number.isInteger(+v) && +v > 0 && +v < 10000 ? +v : 0);
 const json = (data, status = 200, headers = {}) =>
@@ -114,9 +115,11 @@ async function api(req, env, path) {
     for (const link of links) {
       let url;
       try { url = new URL(link); } catch { return json({ error: `Link không hợp lệ: ${link.slice(0, 80)}` }, 400); }
-      if (url.protocol !== "https:" || !["drive.google.com", "docs.google.com"].includes(url.hostname))
-        return json({ error: `Cần link Google Drive: ${link.slice(0, 80)}` }, 400);
-      if (url.pathname.includes("/folders/")) return json({ error: "Dán link từng file, chưa hỗ trợ link thư mục" }, 400);
+      if (!["https:", "http:"].includes(url.protocol) || url.username || link.length > 4000)
+        return json({ error: `Link không được hỗ trợ: ${url.hostname}` }, 400);
+      if (/(^|\.)(mypikpak\.(com|net)|pikpak\.me)$/.test(url.hostname) && url.pathname.startsWith("/s/"))
+        return json({ error: "Chưa hỗ trợ link chia sẻ PikPak, hãy dán link tải trực tiếp" }, 400);
+      if (driveId(url) === "" && ["drive.google.com", "docs.google.com"].includes(url.hostname) && url.pathname.includes("/folders/")) return json({ error: "Dán link từng file, chưa hỗ trợ link thư mục" }, 400);
     }
     if (type !== "single" && !slug(name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
     if (!CATS.includes(body.category) || !["720", "1080"].includes(body.max_height) || !["auto", "multi"].includes(body.mode))

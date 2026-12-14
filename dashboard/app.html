@@ -212,23 +212,24 @@ function sendGroup(extra,msg){const ids=S.films.filter(f=>S.sel.has(f.id)).sort(
 
 /* ---------- thêm phim ---------- */
 /* Tách mọi link trong đoạn dán (kể cả dính liền nhau), chuẩn hóa theo ID file Drive để bỏ link trùng */
-const driveId=u=>{try{const x=new URL(u);return(/\/d\/([\w-]{10,})/.exec(x.pathname)||[])[1]||x.searchParams.get("id")||""}catch{return""}};
+const driveId=u=>{try{const x=new URL(u);if(!["drive.google.com","docs.google.com"].includes(x.hostname))return"";return(/\/d\/([\w-]{10,})/.exec(x.pathname)||[])[1]||x.searchParams.get("id")||""}catch{return""}};
 function parseLinks(text){const raw=String(text||"").match(/https?:\/\/.+?(?=https?:\/\/|\s|$)/gi)||[],seen=new Set(),list=[];let dup=0;
  for(const u of raw){const k=driveId(u)||u;if(seen.has(k)){dup++;continue}seen.add(k);list.push(u)}
  return{list,dup}}
 const links=()=>parseLinks($("#u")?.value).list;
 const draft=()=>({kind:S.kind,name:$("#gn").value,season:$("#gsn").value,title:$("#t").value,url:$("#u").value,cat:S.cat,h:$("#h").value,mode:$("#md").value});
-const defH=()=>S.cat=="long"?"1080":"720",okUrl=u=>{try{const x=new URL(u);return x.protocol=="https:"&&["drive.google.com","docs.google.com"].includes(x.hostname)}catch{return false}};
+const defH=()=>S.cat=="long"?"1080":"720",okUrl=u=>{try{const x=new URL(u);return/^https?:$/.test(x.protocol)&&!x.username&&!(/(^|\.)(mypikpak\.(com|net)|pikpak\.me)$/.test(x.hostname)&&x.pathname.startsWith("/s/"))&&!x.pathname.includes("/folders/")}catch{return false}};
+const srcOf=u=>{try{const x=new URL(u),h=x.hostname;return/^(drive|docs)\.google\.com$/.test(h)?"Drive":h=="yadi.sk"||/^disk\.(360\.)?yandex\./.test(h)?"Yandex Disk":/\.m3u8$/i.test(x.pathname)?"M3U8":"Link trực tiếp"}catch{return"?"}};
 function pAdd(first){
  if(first){let d={};try{d=JSON.parse(localStorage.getItem("cdnmini.draft")||"{}")}catch{}
   if(S.pre){d=S.pre;S.pre=null}
   S.cat=d.cat||"normal";S.kind=d.kind||"single";
-  $("#page").innerHTML=`<div class="head"><div><h1>Thêm phim</h1><p>Dán một hoặc nhiều link Drive rồi bắt đầu xử lý</p></div></div>
+  $("#page").innerHTML=`<div class="head"><div><h1>Thêm phim</h1><p>Dán link Drive, Yandex Disk, M3U8 hoặc link file trực tiếp</p></div></div>
   <form class="form" id="f"><div class="card"><div class="fld"><label>Kiểu</label><div class="seg" id="ks">${Object.entries(KIND).map(([k,v])=>`<button type="button" data-a="kind" data-id="${k}">${v}</button>`).join("")}</div></div>
   <div class="fld" id="fn"><label for="gn" id="gnl"></label><input class="in" id="gn" maxlength="100" list="gl" autocomplete="off"><datalist id="gl"></datalist><small id="gnh"></small></div>
   <div class="fld" id="fs"><label for="gsn">Season</label><input class="in" id="gsn" type="number" inputmode="numeric" min="1" max="99" placeholder="Để trống: đọc từ tên file, không có thì là 1"></div>
   <div class="fld" id="ft"><label for="t">Tên phim</label><input class="in" id="t" maxlength="150" placeholder="Để trống: lấy tên file"></div>
-  <div class="fld"><label for="u">Link Google Drive, mỗi dòng một link</label><textarea class="in" id="u" required placeholder="https://drive.google.com/file/d/…"></textarea><small id="um"></small></div>
+  <div class="fld"><label for="u">Link nguồn, mỗi dòng một link</label><textarea class="in" id="u" required placeholder="https://…"></textarea><small id="um"></small></div>
   <div class="fld" style="margin:0"><label>Loại phim</label><div class="seg" id="cs">${Object.entries(CATS).map(([k,v])=>`<button type="button" data-a="cat" data-id="${k}">${v}</button>`).join("")}</div><small id="ch"></small></div></div>
   <div class="card sum"><h2>Tóm tắt</h2><div class="r"><span>Cách xử lý</span><select id="md" aria-label="Cách xử lý"><option value="auto">Cắt nhanh</option><option value="multi">Mã hóa 720p + 1080p</option></select></div>
   <div class="r"><span>Chất lượng tối đa</span><select id="h" aria-label="Chất lượng tối đa"><option value="720">720p</option><option value="1080">1080p</option></select></div>
@@ -244,7 +245,7 @@ function pAdd(first){
  const opts=have.map(g=>`<option value="${esc(g.name)}">`).join("");if($("#gl").innerHTML!=opts)$("#gl").innerHTML=opts;
  $("#gnh").textContent=hit?`Thêm vào ${k=="series"?"bộ":"album"} đã có (${hit.items.length} video)`:"";
  const bad=l.filter(x=>!okUrl(x)).length;
- $("#um").textContent=!l.length?"":bad?`${bad} link không phải link Google Drive`:l.length>30?"Tối đa 30 link một lần":`${l.length} link${S.dup?`, đã bỏ ${S.dup} link trùng`:""}. Nhớ chia sẻ ở chế độ Bất kỳ ai có đường liên kết`;$("#um").className=!l.length?"":bad||l.length>30?"bad":"ok";
+ $("#um").textContent=!l.length?"":bad?`${bad} link chưa hỗ trợ (link chia sẻ PikPak, thư mục hoặc sai định dạng)`:l.length>30?"Tối đa 30 link một lần":`${l.length} link (${[...new Set(l.map(srcOf))].join(", ")})${S.dup?`, đã bỏ ${S.dup} link trùng`:""}. Link Drive/Yandex phải chia sẻ công khai`;$("#um").className=!l.length?"":bad||l.length>30?"bad":"ok";
  const n=pending();$("#qq").textContent=n?"xếp sau "+n+" job":"chạy ngay"}
 
 /* ---------- cài đặt ---------- */
@@ -258,7 +259,7 @@ function pSet(){const th=localStorage.getItem("cdnmini.theme")||"auto";
  <div class="card"><h2>Phim cũ</h2><p class="mut">${S.films.filter(f=>f.muxed===false).length} phim kiểu cũ (hình và tiếng tách riêng)${S.films.some(f=>f.muxed==null)?`, ${S.films.filter(f=>f.muxed==null).length} phim chưa rõ`:""}. Đóng gói lại để ít file hơn, mở nhanh hơn. Không mã hóa lại nên chất lượng giữ nguyên; phim nhiều tiếng được bỏ qua.</p><button class="btn" data-a="repack">${ic("refresh")}Đóng gói lại phim cũ</button></div>`}
 
 /* ---------- chi tiết job ---------- */
-const STG=[["Tải từ Drive",/Tải video|Kiểm tra đầu vào/],["Kiểm tra đĩa",/Dọn đĩa|quá tải/],["Cắt HLS",/Chuyển mã/],["Dựng và deploy",/Dựng site|Deploy|kho gói|Lưu tên|trang chính/],["Kiểm tra phát",/Chứng minh/]];
+const STG=[["Tải nguồn",/Tải video|Kiểm tra đầu vào/],["Kiểm tra đĩa",/Dọn đĩa|quá tải/],["Cắt HLS",/Chuyển mã/],["Dựng và deploy",/Dựng site|Deploy|kho gói|Lưu tên|trang chính/],["Kiểm tra phát",/Chứng minh/]];
 function stages(d){return STG.map(([n,re])=>{const ss=d.steps.filter(s=>re.test(s.name)&&s.conclusion!="skipped");let state="wait";
  if(ss.some(s=>s.status=="in_progress"))state="run";else if(ss.some(s=>s.conclusion=="failure"))state="bad";else if(ss.length&&ss.every(s=>s.status=="completed"))state="ok";
  return{n,state,t:ss.reduce((a,s)=>s.completed&&s.started?a+(new Date(s.completed)-new Date(s.started))/1e3:a,0),has:ss.length>0}}).filter(x=>x.has||d.status!="completed")}
@@ -762,7 +763,7 @@ $("#gs").addEventListener("keydown",e=>{if(e.key=="Enter"){S.q=e.target.value;if
 document.addEventListener("submit",async e=>{e.preventDefault();
  if(e.target.id=="lf"){try{await call("/api/login","POST",{password:$("#pw").value});$("#pw").value="";say("");start()}catch(x){say(x.message)}return}
  if(e.target.id=="f"){const d=draft(),l=links();
-  if(!l.length||l.some(x=>!okUrl(x)))return say("Cần link Google Drive, mỗi dòng một link");
+  if(!l.length||l.some(x=>!okUrl(x)))return say("Cần link hợp lệ, mỗi dòng một link");
   if(l.length>30)return say("Tối đa 30 link một lần");
   if(d.kind!="single"&&!d.name.trim())return say(d.kind=="series"?"Cần tên bộ phim":"Cần tên album");
   const b=e.submitter;b.disabled=true;
