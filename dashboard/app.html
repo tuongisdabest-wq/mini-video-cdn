@@ -107,7 +107,7 @@ const ic=n=>`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColo
 const esc=s=>String(s??"").replace(/[&<>"']/g,m=>"&#"+m.charCodeAt(0)+";");
 const TOTAL=2000e9,CATS={long:"Phim dài",normal:"Thường",sensitive:"Nhạy cảm"},PAL=["#c0328c","#1f9d73","#8b5cd6","#d9722b","#5c7aa3","#3b78e0"];
 const HINT={long:"Phim dài mặc định xử lý ở 1080p",normal:"Phim thường mặc định xử lý ở 720p",sensitive:"Phim nhạy cảm mặc định xử lý ở 720p"};
-const K={add:"Thêm phim",delete:"Xóa phim",redeploy:"Dựng lại site",relabel:"Sửa nhãn",backfill:"Chụp ảnh"};
+const K={add:"Thêm phim",delete:"Xóa phim",redeploy:"Dựng lại site",relabel:"Sửa nhãn",backfill:"Chụp ảnh",repack:"Đóng gói lại"};
 const NUM=(n,d=1)=>n.toLocaleString("vi-VN",{minimumFractionDigits:d,maximumFractionDigits:d});
 const gb=n=>NUM(n/1e9)+" GB";
 const dur=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;return h?`${h} giờ ${String(m).padStart(2,"0")} phút`:m?`${m} phút${r?" "+r+" giây":""}`:r+" giây"};
@@ -207,7 +207,12 @@ function sendGroup(extra,msg){const ids=S.films.filter(f=>S.sel.has(f.id)).sort(
  if(!ids.length)return;S.menu=false;S.sel.clear();drawLib();act(()=>call("/api/group","POST",{ids,...extra}),msg+" Vài phút nữa sẽ cập nhật.").then(later)}
 
 /* ---------- thêm phim ---------- */
-const links=()=>($("#u")?.value||"").split(/\s+/).filter(Boolean);
+/* Tách mọi link trong đoạn dán (kể cả dính liền nhau), chuẩn hóa theo ID file Drive để bỏ link trùng */
+const driveId=u=>{try{const x=new URL(u);return(/\/d\/([\w-]{10,})/.exec(x.pathname)||[])[1]||x.searchParams.get("id")||""}catch{return""}};
+function parseLinks(text){const raw=String(text||"").match(/https?:\/\/.+?(?=https?:\/\/|\s|$)/gi)||[],seen=new Set(),list=[];let dup=0;
+ for(const u of raw){const k=driveId(u)||u;if(seen.has(k)){dup++;continue}seen.add(k);list.push(u)}
+ return{list,dup}}
+const links=()=>parseLinks($("#u")?.value).list;
 const draft=()=>({kind:S.kind,name:$("#gn").value,season:$("#gsn").value,title:$("#t").value,url:$("#u").value,cat:S.cat,h:$("#h").value,mode:$("#md").value});
 const defH=()=>S.cat=="long"?"1080":"720",okUrl=u=>{try{const x=new URL(u);return x.protocol=="https:"&&["drive.google.com","docs.google.com"].includes(x.hostname)}catch{return false}};
 function pAdd(first){
@@ -235,7 +240,7 @@ function pAdd(first){
  const opts=have.map(g=>`<option value="${esc(g.name)}">`).join("");if($("#gl").innerHTML!=opts)$("#gl").innerHTML=opts;
  $("#gnh").textContent=hit?`Thêm vào ${k=="series"?"bộ":"album"} đã có (${hit.items.length} video)`:"";
  const bad=l.filter(x=>!okUrl(x)).length;
- $("#um").textContent=!l.length?"":bad?`${bad} link không phải link Google Drive`:l.length>30?"Tối đa 30 link một lần":`${l.length} link. Nhớ chia sẻ ở chế độ Bất kỳ ai có đường liên kết`;$("#um").className=!l.length?"":bad||l.length>30?"bad":"ok";
+ $("#um").textContent=!l.length?"":bad?`${bad} link không phải link Google Drive`:l.length>30?"Tối đa 30 link một lần":`${l.length} link${S.dup?`, đã bỏ ${S.dup} link trùng`:""}. Nhớ chia sẻ ở chế độ Bất kỳ ai có đường liên kết`;$("#um").className=!l.length?"":bad||l.length>30?"bad":"ok";
  const n=pending();$("#qq").textContent=n?"xếp sau "+n+" job":"chạy ngay"}
 
 /* ---------- cài đặt ---------- */
@@ -244,7 +249,8 @@ function pSet(){const th=localStorage.getItem("cdnmini.theme")||"auto";
  $("#page").innerHTML=`<div class="head"><div><h1>Cài đặt</h1></div></div>
  <div class="card"><h2>Giao diện</h2><div class="seg" style="margin-top:14px">${[["auto","Tự động"],["light","Sáng"],["dark","Tối"]].map(([k,v])=>`<button data-a="theme" data-id="${k}" aria-pressed="${th==k}">${v}</button>`).join("")}</div></div>
  <div class="card"><h2>Site</h2>${S.sites.length?`<p class="mut">${S.sites.length} site, ${S.sites.reduce((a,s)=>a+s.movies,0)} phim, ${gb(S.sites.reduce((a,s)=>a+s.bytes,0))}</p>`+S.sites.map(s=>`<div style="margin-top:16px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(s.project)}</b><span class="${s.status=="active"?"ok":s.status=="near_limit"?"warn":"bad"}">${SX[s.status]||esc(s.status)}</span></div><div class="bar" style="margin:8px 0"><i style="width:${Math.min(100,100*s.bytes/s.cap)}%"></i></div><small>${gb(s.bytes)} / ${gb(s.cap)}, ${s.files} file HLS, ${s.movies} phim. Cập nhật ${ago(s.checked_at)}. ${s.url?`<a href="${esc(s.url)}" target="_blank" rel="noreferrer">Mở site</a>`:""}</small></div>`).join(""):'<p class="mut">Chưa có số liệu. Số liệu xuất hiện sau job đầu tiên.</p>'}</div>
- <div class="card"><h2>Ảnh bìa</h2><p class="mut">${S.films.filter(f=>!f.thumb).length} phim chưa có ảnh.</p><button class="btn" data-a="backfill" ${S.films.some(f=>!f.thumb)?"":"disabled"}>${ic("refresh")}Chụp ảnh còn thiếu</button></div>`}
+ <div class="card"><h2>Ảnh bìa</h2><p class="mut">${S.films.filter(f=>!f.thumb).length} phim chưa có ảnh.</p><button class="btn" data-a="backfill" ${S.films.some(f=>!f.thumb)?"":"disabled"}>${ic("refresh")}Chụp ảnh còn thiếu</button></div>
+ <div class="card"><h2>Phim cũ</h2><p class="mut">${S.films.filter(f=>f.muxed===false).length} phim kiểu cũ (hình và tiếng tách riêng)${S.films.some(f=>f.muxed==null)?`, ${S.films.filter(f=>f.muxed==null).length} phim chưa rõ`:""}. Đóng gói lại để ít file hơn, mở nhanh hơn. Không mã hóa lại nên chất lượng giữ nguyên; phim nhiều tiếng được bỏ qua.</p><button class="btn" data-a="repack">${ic("refresh")}Đóng gói lại phim cũ</button></div>`}
 
 /* ---------- chi tiết job ---------- */
 const STG=[["Tải từ Drive",/Tải video|Kiểm tra đầu vào/],["Kiểm tra đĩa",/Dọn đĩa|quá tải/],["Cắt HLS",/Chuyển mã/],["Dựng và deploy",/Dựng site|Deploy|kho gói|Lưu tên|trang chính/],["Kiểm tra phát",/Chứng minh/]];
@@ -326,13 +332,17 @@ document.addEventListener("click",async e=>{const t=e.target.closest("[data-a]")
  else if(a=="cat"){S.cat=id;$("#h").value=defH();pAdd()}
  else if(a=="draft"){try{localStorage.setItem("cdnmini.draft",JSON.stringify(draft()));say("Đã lưu nháp trên máy này")}catch{say("Không lưu được nháp")}}
  else if(a=="theme"){localStorage.setItem("cdnmini.theme",id);document.documentElement.dataset.theme=id=="auto"?(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):id;pSet()}
- else if(a=="backfill")act(()=>call("/api/backfill","POST",{}),"Đã gửi lệnh chụp ảnh.")});
+ else if(a=="backfill")act(()=>call("/api/backfill","POST",{}),"Đã gửi lệnh chụp ảnh.");
+ else if(a=="repack"&&confirm("Đóng gói lại mọi phim kiểu cũ? Link master cũ đã chép sẽ không còn dùng được."))act(()=>call("/api/repack","POST",{}),"Đã gửi lệnh đóng gói lại. Xem tiến độ ở Hàng đợi.")});
 document.addEventListener("change",e=>{const t=e.target;
  if(t.dataset.sel!=null){t.checked?S.sel.add(t.dataset.sel):S.sel.delete(t.dataset.sel);bulk();if(t.closest("table,.tbl"))$("[data-all]")&&($("[data-all]").checked=view().every(f=>S.sel.has(f.id)))}
  else if(t.dataset.all!=null){view().forEach(f=>t.checked?S.sel.add(f.id):S.sel.delete(f.id));drawLib()}
  else if(t.id=="ls"){S.sort=t.value;drawLib()}});
 document.addEventListener("input",e=>{const t=e.target;
- if(t.id=="lq"){S.q=t.value;drawLib()}else if(t.closest("#f"))pAdd()});
+ if(t.id=="lq"){S.q=t.value;drawLib()}else if(t.closest("#f")){if(t.id=="u")S.dup=0;pAdd()}});
+/* Dán link: tự tách mỗi link một dòng, bỏ link trùng, chừa sẵn dòng trống cho link tiếp theo */
+document.addEventListener("paste",e=>{if(e.target.id!="u")return;setTimeout(()=>{const t=$("#u"),p=parseLinks(t.value);
+ if(p.list.length){t.value=p.list.join("\n")+"\n";t.setSelectionRange(t.value.length,t.value.length)}S.dup=p.dup;pAdd()},0)});
 $("#gs").addEventListener("keydown",e=>{if(e.key=="Enter"){S.q=e.target.value;if(location.hash=="#thu-vien"){$("#lq").value=S.q;drawLib()}else location.hash="#thu-vien"}});
 document.addEventListener("submit",async e=>{e.preventDefault();
  if(e.target.id=="lf"){try{await call("/api/login","POST",{password:$("#pw").value});$("#pw").value="";say("");start()}catch(x){say(x.message)}return}

@@ -5,6 +5,9 @@ const CATS = ["long", "normal", "sensitive"];
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const enc = new TextEncoder();
 const MAX_LINKS = 30;
+// ID file Drive: link ?usp=sharing, ?usp=drive_link hay open?id= của cùng một file vẫn là một
+const driveId = (u) => (/\/d\/([\w-]{10,})/.exec(u.pathname) || [])[1] || u.searchParams.get("id") || "";
+let jobsCache = { at: 0, data: null };   // nhớ tạm danh sách job: mỗi lần hỏi chi tiết là một request GitHub (hạn mức 5.000/giờ)
 const num = (v) => (Number.isInteger(+v) && +v > 0 && +v < 10000 ? +v : 0);
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
@@ -35,6 +38,7 @@ async function api(req, env, path) {
   const method = req.method;
   if (method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) return json({ error: "Sai nguồn gửi" }, 403);
   const body = method === "POST" ? await req.json().catch(() => ({})) : {};
+  if (method !== "GET") jobsCache.at = 0;   // vừa có thay đổi: lần xem sau lấy bản mới
 
   if (path === "/api/login" && method === "POST") {
     if (env.LIMITER && !(await env.LIMITER.limit({ key: req.headers.get("cf-connecting-ip") || "?" })).success)
@@ -65,17 +69,21 @@ async function api(req, env, path) {
     return json({ ok: true });
   }
   if (path === "/api/jobs" && method === "GET") {
+    if (jobsCache.data && Date.now() - jobsCache.at < 8000) return json(jobsCache.data);
     const { workflow_runs: runs } = await gh(env, "workflows/pipeline.yml/runs?per_page=15");
-    return json(await Promise.all(runs.map(async (r) => {
+    let detail = 4;   // chỉ hỏi bước đang chạy của vài run đầu; album nhiều tập không làm hết hạn mức GitHub
+    const out = await Promise.all(runs.map(async (r) => {
       const job = { id: r.id, name: r.display_title, status: r.status, conclusion: r.conclusion, url: r.html_url, at: r.created_at, started: r.run_started_at, ended: r.updated_at };
-      if (r.status === "in_progress") {
+      if (r.status === "in_progress" && detail-- > 0) {
         const steps = (await gh(env, `runs/${r.id}/jobs`)).jobs.flatMap((j) => j.steps || []);   // run có 2 job: encode + deploy
         job.step = steps.find((s) => s.status === "in_progress")?.name;
         job.done = steps.filter((s) => s.status === "completed").length;
         job.total = steps.length;
       }
       return job;
-    })));
+    }));
+    jobsCache = { at: Date.now(), data: out };
+    return json(out);
   }
   const detail = /^\/api\/jobs\/(\d+)$/.exec(path);
   if (detail && method === "GET") {
@@ -95,6 +103,14 @@ async function api(req, env, path) {
     const links = (Array.isArray(body.links) ? body.links : [body.drive_url]).map((s) => String(s || "").trim()).filter(Boolean);
     if (!["single", "series", "album"].includes(type)) return json({ error: "Kiểu không hợp lệ" }, 400);
     if (!links.length || links.length > MAX_LINKS) return json({ error: `Cần từ 1 đến ${MAX_LINKS} link` }, 400);
+    const seen = new Set(), unique = [];
+    for (const link of links) {   // bỏ link trùng (cùng ID file Drive)
+      let key = link;
+      try { key = driveId(new URL(link)) || link; } catch { /* link hỏng báo lỗi ở vòng kiểm tra dưới */ }
+      if (!seen.has(key)) { seen.add(key); unique.push(link); }
+    }
+    const skipped = links.length - unique.length;
+    links.splice(0, links.length, ...unique);
     for (const link of links) {
       let url;
       try { url = new URL(link); } catch { return json({ error: `Link không hợp lệ: ${link.slice(0, 80)}` }, 400); }
@@ -118,7 +134,15 @@ async function api(req, env, path) {
       }
       ids.push(video_id);
     }
-    return json({ ids });
+    return json({ ids, skipped });
+  }
+  if (path === "/api/repack" && method === "POST") {   // đóng gói lại phim cũ: mỗi site có phim một lần chạy
+    const r = await fetch(`${env.HUB_URL}/catalog/sites.json?t=${Date.now()}`);
+    if (!r.ok) throw new Error(`Không đọc được danh sách site: HTTP ${r.status}`);
+    const sites = ((await r.json()).sites || []).filter((s) => s.movies > 0);
+    if (!sites.length) return json({ error: "Chưa có phim nào" }, 400);
+    for (const s of sites) await run(env, { action: "repack", site: String(s.site) });
+    return json({ sites: sites.map((s) => s.site) });
   }
   if (path === "/api/group" && method === "POST") {
     const ids = Array.isArray(body.ids) ? body.ids : [];
