@@ -1,0 +1,23 @@
+name: PikPak CLI probe
+on: workflow_dispatch
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Chỉ cài CLI chính thức và in trợ giúp. Không đăng nhập, không dùng secret.
+      - name: Cài PikPak CLI chính thức
+        run: |
+          curl -fsSL https://download.mypikpak.com/cli/install.sh -o install.sh
+          cat install.sh
+          bash install.sh
+      - name: In trợ giúp các lệnh
+        run: |
+          export PATH="$HOME/.local/bin:$HOME/.pikpak/bin:$PATH"
+          pikpak --version
+          pikpak --help
+          for c in auth ls download share restore offline tasks quota; do
+            echo "=================== $c"
+            pikpak "$c" --help || true
+          done

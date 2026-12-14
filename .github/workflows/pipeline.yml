@@ -8,7 +8,7 @@ on:
         options: [add, delete, redeploy, relabel, backfill, repack]
         default: add
       source_url:
-        description: "add: link chia sẻ Google Drive (Bất kỳ ai có liên kết). Không giới hạn 2GB"
+        description: "add: link Google Drive / Yandex Disk công khai, M3U8 (VOD) hoặc link file trực tiếp"
       source_file:
         description: "add (tuỳ chọn, thay cho link): tên file trong release 'source', dưới 2GB"
       video_id:
@@ -53,7 +53,7 @@ env:
   DISABLED_SITES: ${{ vars.DISABLED_SITES }}
   ACTION: ${{ inputs.action }}
   SITE: ${{ inputs.site }}
-  SOURCE_URL: ${{ inputs.source_url }}
+  HAS_SOURCE_URL: ${{ inputs.source_url != '' }}
   SOURCE_FILE: ${{ inputs.source_file }}
   VIDEO_ID_INPUT: ${{ inputs.video_id }}
   MAX_HEIGHT_INPUT: ${{ inputs.max_height }}
@@ -90,8 +90,8 @@ jobs:
             [[ "$VIDEO_ID_INPUT" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { echo "video_id không hợp lệ"; exit 1; }
           fi
           if [ "$ACTION" = add ]; then
-            [ -n "$SOURCE_URL" ] || [ -n "$SOURCE_FILE" ] || { echo "Cần source_url (link Drive) hoặc source_file"; exit 1; }
-            if [ -z "$SOURCE_URL" ]; then
+            [ "$HAS_SOURCE_URL" = true ] || [ -n "$SOURCE_FILE" ] || { echo "Cần source_url (link nguồn) hoặc source_file"; exit 1; }
+            if [ "$HAS_SOURCE_URL" != true ]; then
               [[ "$SOURCE_FILE" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Tên file chỉ gồm chữ, số, . _ -"; exit 1; }
             fi
             if [ -n "$VIDEO_ID_INPUT" ]; then
@@ -104,40 +104,21 @@ jobs:
           if [ "$H" = auto ]; then H=720; if [ "$CATEGORY" = long ]; then H=1080; fi; fi
           echo "MAX_HEIGHT=$H" >> "$GITHUB_ENV"
 
-      - name: Tải video từ link Google Drive
+      - name: Cài FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Tải video từ link nguồn
         if: inputs.action == 'add' && inputs.source_url != ''
-        run: |
-          pip install --quiet gdown
-          mkdir -p work/dl
-          gdown "$SOURCE_URL" -O work/dl/
-          FILE=$(find work/dl -type f | head -n 1)
-          [ -n "$FILE" ] || { echo "::error::Không tải được file từ link. Kiểm tra link đã chia sẻ 'Bất kỳ ai có liên kết' chưa."; exit 1; }
-          NAME=$(basename "$FILE")
-          mv "$FILE" work/input.mp4
-          echo "SRC_NAME=$(printf '%s' "$NAME" | tr -d '\r\n')" >> "$GITHUB_ENV"
-          echo "Đã tải: $NAME ($(du -h work/input.mp4 | cut -f1))"
-          if [ -z "$VIDEO_ID_INPUT" ]; then
-            ID=$(NAME="$NAME" python3 - <<'PY'
-          import os, re, unicodedata
-          n = os.path.splitext(os.environ["NAME"])[0].replace("đ", "d").replace("Đ", "D")
-          n = unicodedata.normalize("NFKD", n).encode("ascii", "ignore").decode().lower()
-          n = re.sub(r"[^a-z0-9]+", "-", n).strip("-")[:64].strip("-")
-          print(n)
-          PY
-            )
-            [ -n "$ID" ] || ID="video-${GITHUB_RUN_ID}"
-            echo "VIDEO_ID=$ID" >> "$GITHUB_ENV"
-            echo "video_id tự đặt: $ID"
-          fi
+        env:
+          SOURCE_HEADERS: ${{ secrets.SOURCE_HEADERS }}
+          MAX_SOURCE_BYTES: ${{ vars.MAX_SOURCE_BYTES }}
+        run: python3 scripts/fetch.py
 
       - name: Ghi mã video cho job deploy
         id: ids
         run: |
           echo "video_id=$VIDEO_ID" >> "$GITHUB_OUTPUT"
           printf 'src_name=%s\n' "$SRC_NAME" | tr -d '\r' >> "$GITHUB_OUTPUT"
-
-      - name: Cài FFmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
       - name: Kiểm tra file gốc và ước tính dung lượng
         run: python3 scripts/site.py estimate
@@ -228,8 +209,8 @@ jobs:
             [[ "$VIDEO_ID_INPUT" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { echo "video_id không hợp lệ"; exit 1; }
           fi
           if [ "$ACTION" = add ]; then
-            [ -n "$SOURCE_URL" ] || [ -n "$SOURCE_FILE" ] || { echo "Cần source_url (link Drive) hoặc source_file"; exit 1; }
-            if [ -z "$SOURCE_URL" ]; then
+            [ "$HAS_SOURCE_URL" = true ] || [ -n "$SOURCE_FILE" ] || { echo "Cần source_url (link nguồn) hoặc source_file"; exit 1; }
+            if [ "$HAS_SOURCE_URL" != true ]; then
               [[ "$SOURCE_FILE" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Tên file chỉ gồm chữ, số, . _ -"; exit 1; }
             fi
             if [ -n "$VIDEO_ID_INPUT" ]; then
