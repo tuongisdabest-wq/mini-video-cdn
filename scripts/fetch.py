@@ -4,7 +4,7 @@
 Chỉ dùng cho nội dung bạn sở hữu hoặc có quyền sao chép. Không xử lý DRM.
 Link và header không bao giờ được in ra log (chỉ in tên máy chủ).
 """
-import hashlib, http.client, ipaddress, json, os, re, shutil, socket, subprocess, sys, time
+import functools, hashlib, http.client, ipaddress, json, os, re, shutil, socket, subprocess, sys, time, traceback
 import urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,7 +12,11 @@ from urllib.parse import urlencode, urljoin, urlsplit, unquote
 
 WORK = Path("work")
 OUT = WORK / "input.mp4"
-UA = "mini-video-cdn/1.0"
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+      "Chrome/131.0.0.0 Safari/537.36")
+THREADS = max(1, min(32, int(os.environ.get("HLS_THREADS") or 16)))
+BASE_HEADERS = {}     # Referer/Origin kiểu trình duyệt, gửi cho MỌI tên miền (kể cả CDN của mảnh)
+STAGE = "playlist"    # bước đang chạy, để báo lỗi 403 rõ ràng
 MAX_BYTES = int(os.environ.get("MAX_SOURCE_BYTES") or 30_000_000_000)
 RESERVE = 5_000_000_000
 
@@ -25,6 +29,18 @@ def host(url):
     return (urlsplit(url).hostname or "?").lower()
 
 
+@functools.lru_cache(maxsize=256)
+def _public_host(hostname, port):
+    """Phân giải DNS và chặn địa chỉ nội bộ; kết quả được nhớ để không tra lại cho từng mảnh."""
+    try:
+        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError:
+        raise Fail(f"Không phân giải được tên miền {hostname}")
+    if not all(ipaddress.ip_address(i[4][0]).is_global for i in infos):
+        raise Fail(f"Không cho phép địa chỉ nội bộ: {hostname}")
+    return True
+
+
 def check_url(url):
     """Chặn SSRF: chỉ http(s) tới địa chỉ công khai. Gọi lại cho từng redirect."""
     p = urlsplit(url)
@@ -32,12 +48,7 @@ def check_url(url):
         raise Fail("Link phải là http(s), không kèm tài khoản trong link")
     if os.environ.get("FETCH_ALLOW_PRIVATE") == "1":   # chỉ để test trên máy
         return
-    try:
-        infos = socket.getaddrinfo(p.hostname, p.port or 443, type=socket.SOCK_STREAM)
-    except OSError:
-        raise Fail(f"Không phân giải được tên miền {p.hostname}")
-    if not all(ipaddress.ip_address(i[4][0]).is_global for i in infos):
-        raise Fail(f"Không cho phép địa chỉ nội bộ: {p.hostname}")
+    _public_host(p.hostname, p.port or (80 if p.scheme == "http" else 443))
 
 
 def auth_headers(url):
@@ -62,7 +73,9 @@ OPENER = urllib.request.build_opener(NoRedirect)
 def open_url(url, extra=None):
     for _ in range(8):
         check_url(url)
-        req = urllib.request.Request(url, headers={"User-Agent": UA, **auth_headers(url), **(extra or {})})
+        req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*",
+                                                   "Accept-Language": "en-US,en;q=0.9", **BASE_HEADERS,
+                                                   **auth_headers(url), **(extra or {})})
         try:
             r = OPENER.open(req, timeout=60)
             r.final_url = url
@@ -72,14 +85,15 @@ def open_url(url, extra=None):
                 url = urljoin(url, e.headers["Location"])
                 continue
             if e.code in (401, 403, 410):
-                raise Fail(f"{host(url)} từ chối truy cập (HTTP {e.code}): link hết hạn hoặc cần quyền")
+                raise Fail(f"{host(url)} từ chối (HTTP {e.code}) ở bước: {STAGE}. Link có thể đã hết hạn, "
+                           "hoặc server cần Referer (dán link trang xem sau link m3u8, cách nhau dấu cách)")
             if e.code == 404:
                 raise Fail(f"{host(url)}: không tìm thấy (HTTP 404)")
             raise
     raise Fail("Quá nhiều redirect")
 
 
-def retry(fn, tries=4):
+def retry(fn, tries=6):
     for n in range(tries):
         try:
             return fn()
@@ -89,7 +103,7 @@ def retry(fn, tries=4):
             if n == tries - 1:
                 raise Fail(f"Lỗi mạng sau {tries} lần thử ({type(e).__name__})")
             print(f"Thử lại lần {n + 1} ({type(e).__name__})", flush=True)
-            time.sleep(2 ** n)
+            time.sleep(min(2 ** n, 20))
 
 
 class Meter:
@@ -226,8 +240,10 @@ def fetch_media(text, base, folder, meter):
 
     if not jobs or len(jobs) > 20000:
         raise Fail("Playlist rỗng hoặc quá nhiều mảnh")
-    print(f"Tải {len(jobs)} mảnh", flush=True)
-    with ThreadPoolExecutor(8) as pool:
+    global STAGE
+    STAGE = f"tải mảnh ({folder.name})"
+    print(f"Tải {len(jobs)} mảnh, {THREADS} luồng", flush=True)
+    with ThreadPoolExecutor(THREADS) as pool:
         futures = [pool.submit(save, url, dest, meter, rng) for url, dest, rng in jobs]
         try:
             for f in futures:
@@ -241,17 +257,21 @@ def fetch_media(text, base, folder, meter):
 
 
 def fetch_hls(url, meter):
+    global STAGE
     max_h = int(os.environ.get("MAX_HEIGHT") or 1080)
+    STAGE = "playlist chính"
     text, base = get_text(url)
     if not text.startswith("#EXTM3U"):
         raise Fail("Link không trả về playlist HLS hợp lệ")
     audio_url = None
     if "#EXT-X-STREAM-INF" in text:
         video_url, audio_url = pick_variant(text, base, max_h)
+        STAGE = "playlist hình"
         text, base = get_text(video_url)
     tmp = WORK / "hlssrc"
     playlists = [fetch_media(text, base, tmp / "v", meter)]
     if audio_url:
+        STAGE = "playlist tiếng"
         playlists.append(fetch_media(*get_text(audio_url), tmp / "a", meter))
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
     for p in playlists:
@@ -261,6 +281,90 @@ def fetch_hls(url, meter):
     if subprocess.run(cmd).returncode:
         raise Fail("FFmpeg không ghép được playlist (codec hoặc mảnh lỗi)")
     shutil.rmtree(tmp)
+
+
+def _redact(line, secrets):
+    for x in secrets:
+        line = line.replace(x, "<link>")
+    return re.sub(r"https?://[^\s\"']+", lambda m: f"<{host(m.group(0))}>", line)
+
+
+def ytdlp_ready():
+    """Cài yt-dlp (kèm curl-cffi để giả vân tay TLS của trình duyệt nếu cài được). Trả về True nếu có impersonate."""
+    env = {**os.environ, "PIP_BREAK_SYSTEM_PACKAGES": "1"}
+    base = [sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-U"]
+    def pip(*pkgs):
+        try:
+            return subprocess.run(base + list(pkgs), env=env, capture_output=True, timeout=240).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
+    if not pip("yt-dlp[default,curl-cffi]") and not pip("yt-dlp"):
+        return None
+    chk = subprocess.run([sys.executable, "-c", "import curl_cffi"], capture_output=True)
+    return chk.returncode == 0
+
+
+def run_ytdlp(url, referer, meter):
+    """Tải HLS bằng yt-dlp. Trả về True nếu có file work/input.mp4; không in link ra log."""
+    imp = ytdlp_ready()
+    if imp is None:
+        print("yt-dlp: không cài được, dùng cách tải dự phòng", flush=True)
+        return False
+    max_h = int(os.environ.get("MAX_HEIGHT") or 1080)
+    out_dir = WORK / "ytdlp"
+    secrets = [x for x in (url, referer) if x]
+    for use_imp in ([True, False] if imp else [False]):
+        shutil.rmtree(out_dir, ignore_errors=True)
+        out_dir.mkdir(parents=True)
+        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--no-warnings", "--newline",
+               "--concurrent-fragments", str(THREADS), "--retries", "10", "--fragment-retries", "30",
+               "--retry-sleep", "fragment:exp=1:20", "--user-agent", UA,
+               "-f", f"bv*[height<={max_h}]+ba/b[height<={max_h}]/bv*+ba/b",
+               "--merge-output-format", "mp4/mkv", "--hls-prefer-native",
+               "-o", str(out_dir / "video.%(ext)s")]
+        for k, v in {**BASE_HEADERS, **auth_headers(url)}.items():
+            if k.lower() != "user-agent":
+                cmd += ["--add-header", f"{k}:{v}"]
+        if use_imp:
+            cmd += ["--impersonate", "chrome"]
+        cmd.append(url)
+        print(f"yt-dlp: bắt đầu ({'giả trình duyệt' if use_imp else 'thường'}), {THREADS} luồng", flush=True)
+        keep, last = [], 0.0
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        for raw in proc.stdout:
+            line = _redact(raw.rstrip(), secrets)
+            keep = (keep + [line])[-12:]
+            if "ERROR" in line or (line.startswith("[download]") and time.time() - last > 10):
+                last = time.time()
+                print("  " + line[:200], flush=True)
+        proc.wait()
+        files = sorted((p for p in out_dir.iterdir() if p.is_file() and not p.name.endswith((".part", ".ytdl"))),
+                       key=lambda p: p.stat().st_size, reverse=True)
+        if proc.returncode == 0 and files:
+            meter.bytes = files[0].stat().st_size
+            if meter.bytes > MAX_BYTES:
+                raise Fail(f"Nguồn lớn hơn giới hạn {MAX_BYTES / 1e9:.1f} GB (biến MAX_SOURCE_BYTES)")
+            files[0].replace(OUT)
+            shutil.rmtree(out_dir, ignore_errors=True)
+            return True
+        print("yt-dlp thất bại, những dòng cuối:", flush=True)
+        for line in keep:
+            print("  " + line[:200], flush=True)
+    shutil.rmtree(out_dir, ignore_errors=True)
+    return False
+
+
+def fetch_m3u8(url, referer, meter):
+    """Thử yt-dlp trước; nếu hỏng thì chạy bộ tải HLS tự viết."""
+    try:
+        if run_ytdlp(url, referer, meter):
+            return
+    except Fail:
+        raise
+    except Exception as e:
+        print(f"yt-dlp lỗi ngoài dự kiến ({type(e).__name__}), dùng cách tải dự phòng", flush=True)
+    print("Chuyển sang cách tải dự phòng (tự viết)", flush=True)
+    fetch_hls(url, meter)
 
 
 def fetch_yandex(url, meter):
@@ -302,14 +406,14 @@ def fetch_drive(url):
     return name
 
 
-def fetch_direct(url, meter):
+def fetch_direct(url, meter, referer=None):
     """Link file trực tiếp; nếu nội dung hóa ra là playlist thì chuyển sang HLS."""
     final, disposition = save(url, OUT, meter)
     with open(OUT, "rb") as f:
         head = f.read(16).lstrip(b"\xef\xbb\xbf")
     if head.startswith(b"#EXTM3U"):
         OUT.unlink()
-        fetch_hls(url, meter)
+        fetch_m3u8(url, referer, meter)
         return None
     m = re.search(r"filename\*=(?:UTF-8'')?([^;]+)|filename=\"?([^\";]+)", disposition, re.I)
     name = unquote(m.group(1) or m.group(2)) if m else unquote(Path(urlsplit(final).path).name)
@@ -337,17 +441,33 @@ def slug(name):
 
 
 def source_url():
-    """Đọc link từ file sự kiện thay vì env, để link không lộ ở phần env trong log."""
+    """Đọc link từ file sự kiện thay vì env, để link không lộ ở phần env trong log.
+    Dạng: "<link nguồn>" hoặc "<link nguồn> <link trang xem>" (phần sau dùng làm Referer). Trả về (link, referer)."""
     if os.environ.get("FETCH_URL"):
-        return os.environ["FETCH_URL"].strip()
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    return (event.get("inputs", {}).get("source_url") or "").strip()
+        raw = os.environ["FETCH_URL"].strip()
+    else:
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        raw = (event.get("inputs", {}).get("source_url") or "").strip()
+    parts = raw.split()
+    if not parts:
+        return "", None
+    if len(parts) > 2:
+        raise Fail("Chỉ nhận tối đa 2 phần: link nguồn và (tuỳ chọn) link trang xem làm Referer")
+    ref = parts[1] if len(parts) == 2 else None
+    if ref and not re.match(r"https?://[^\s]+$", ref):
+        raise Fail("Phần thứ hai (Referer) phải là link http(s)")
+    return parts[0], ref
 
 
 def main():
-    url = source_url()
-    print(f"::add-mask::{url}")
+    url, referer = source_url()
+    for x in (url, referer):
+        if x:
+            print(f"::add-mask::{x}")
     WORK.mkdir(exist_ok=True)
+    ref = referer or f"{urlsplit(url).scheme}://{urlsplit(url).netloc}/"
+    BASE_HEADERS.update({"Referer": ref, "Origin": ref.rstrip("/") if not referer else
+                         f"{urlsplit(ref).scheme}://{urlsplit(ref).netloc}"})
     provider, meter = detect(url), Meter()
     print(f"Nguồn: {provider} ({host(url)})", flush=True)
     if provider == "pikpak":
@@ -358,10 +478,11 @@ def main():
     elif provider == "yandex":
         name = fetch_yandex(url, meter)
     elif provider == "m3u8":
-        fetch_hls(url, meter)
+        check_url(url)
+        fetch_m3u8(url, referer, meter)
         name = None
     else:
-        name = fetch_direct(url, meter)
+        name = fetch_direct(url, meter, referer)
 
     if not OUT.exists() or not OUT.stat().st_size:
         raise Fail("File tải về rỗng")
@@ -387,6 +508,7 @@ if __name__ == "__main__":
     except Fail as e:
         print(f"::error::{e}")
         sys.exit(1)
-    except Exception as e:   # không in chi tiết vì có thể chứa link có token
-        print(f"::error::Lỗi khi tải nguồn ({type(e).__name__})")
+    except Exception as e:   # không in nội dung lỗi vì có thể chứa link có token; chỉ in loại lỗi và vị trí
+        fr = traceback.extract_tb(e.__traceback__)[-1]
+        print(f"::error::Lỗi khi tải nguồn ({type(e).__name__}) tại {fr.name}, dòng {fr.lineno}, bước: {STAGE}")
         sys.exit(1)
