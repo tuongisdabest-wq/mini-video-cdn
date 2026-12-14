@@ -1,0 +1,141 @@
+name: PikPak CLI test
+on:
+  workflow_dispatch:
+    inputs:
+      share_link:
+        description: "Link chia sẻ PikPak (nên là file nhỏ, vô hại: repo public nên log ai cũng xem được)"
+        required: true
+      password:
+        description: "Mật khẩu share (nếu có)"
+        required: false
+      cleanup:
+        description: "Xoá (vào thùng rác) những gì vừa restore sau khi test"
+        type: boolean
+        default: true
+permissions: {}
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PIKPAK_TOKEN: ${{ secrets.PIKPAK_TOKEN }}
+      LINK: ${{ inputs.share_link }}
+      PASS: ${{ inputs.password }}
+      CLEANUP: ${{ inputs.cleanup }}
+    steps:
+      - name: Cài PikPak CLI chính thức
+        run: |
+          curl -fsSL https://download.mypikpak.com/cli/install.sh -o install.sh
+          bash install.sh
+
+      # Log của repo public ai cũng xem được nên: che link/mật khẩu, và chỉ in "hình dạng" JSON
+      # (tên trường + loại giá trị), không in tên file, email hay đường dẫn tải.
+      - name: Chạy thử luồng share → restore → tải → dọn
+        run: |
+          set +e
+          export PATH="$HOME/.local/bin:$HOME/.pikpak/bin:$PATH"
+          echo "::add-mask::$LINK"; [ -n "$PASS" ] && echo "::add-mask::$PASS"
+          [ -n "$PIKPAK_TOKEN" ] || { echo "::error::Chưa có secret PIKPAK_TOKEN (Settings → Secrets and variables → Actions)"; exit 1; }
+
+          # Trình hỗ trợ JSON bằng python3 (có sẵn trên runner)
+          cat > /tmp/h.py <<'PY'
+          import json, sys
+          KEEP = {"usage", "limit", "used", "total", "quota", "size", "kind", "phase", "type", "status", "mime_type", "file_extension", "category", "medium_type"}
+          def load(t):
+              try: return json.loads(t)
+              except Exception: return None
+          def shape(o, key=""):
+              if isinstance(o, dict): return {k: shape(v, k) for k, v in o.items()}
+              if isinstance(o, list): return [shape(v, key) for v in o[:3]] + (["...(%d mục)" % len(o)] if len(o) > 3 else [])
+              if isinstance(o, str) and key not in KEEP: return "<str:%d>" % len(o)
+              return o
+          def walk(o):
+              if isinstance(o, dict):
+                  if "id" in o and "name" in o:
+                      try: size = int(o.get("size") or 0)
+                      except Exception: size = 0
+                      yield {"id": o["id"], "kind": o.get("kind") or "", "size": size}
+                  for v in o.values(): yield from walk(v)
+              elif isinstance(o, list):
+                  for v in o: yield from walk(v)
+          def is_folder(x): return "folder" in x["kind"]
+          cmd, data = sys.argv[1], sys.stdin.read()
+          if cmd == "shape":
+              o = load(data)
+              out = json.dumps(shape(o), ensure_ascii=False, indent=1) if o is not None else "(không phải JSON) " + data[:300]
+              print("\n".join(out.splitlines()[: int(sys.argv[2]) if len(sys.argv) > 2 else 120]))
+          elif cmd == "items":
+              print(json.dumps(list(walk(load(data) or {}))))
+          elif cmd == "new":   # stdin = after; argv[2] = before (JSON list)
+              before = {x["id"] for x in json.loads(sys.argv[2] or "[]")}
+              print(json.dumps([x for x in json.loads(data or "[]") if x["id"] not in before]))
+          elif cmd == "folders":
+              print("\n".join(x["id"] for x in json.loads(data or "[]") if is_folder(x)))
+          elif cmd == "ids":
+              print(" ".join(x["id"] for x in json.loads(data or "[]")))
+          elif cmd == "count":
+              print(len(json.loads(data or "[]")))
+          elif cmd == "describe":
+              for x in json.loads(data or "[]"): print("   %s size=%d" % (x["kind"], x["size"]))
+          elif cmd == "pick":   # file nhỏ nhất có size>0 -> "id size"
+              fs = sorted((x for x in json.loads(data or "[]") if not is_folder(x) and x["size"] > 0), key=lambda x: x["size"])
+              print("%s %d" % (fs[0]["id"], fs[0]["size"]) if fs else "")
+          elif cmd == "concat":
+              print(json.dumps(json.loads(data or "[]") + json.loads(sys.argv[2] or "[]")))
+          PY
+          shape() { python3 /tmp/h.py shape "$@"; }
+          H() { python3 /tmp/h.py "$@"; }
+          ls_items() { pikpak -F json ls ${1:+"$1"} -l 200 2>/dev/null | H items; }
+
+          ID=$(printf '%s' "$LINK" | sed -E 's#^.*/s/([^/?\#]+).*$#\1#')
+          echo "::add-mask::$ID"
+          echo "== shareID lấy từ link: dài ${#ID} ký tự (link gốc dài ${#LINK})"
+          PARGS=(); [ -n "$PASS" ] && PARGS=(-p "$PASS")
+
+          echo; echo "== 1. auth status (hình dạng)"
+          pikpak -F json auth status | shape 60
+          echo; echo "== 2. share get (hình dạng)"
+          pikpak -F json share get "$ID" "${PARGS[@]}" | shape 80
+
+          BEFORE=$(ls_items); echo; echo "== 3. thư mục gốc trước restore: $(H count <<<"${BEFORE:-[]}") mục"
+          echo "== 4. share restore (hình dạng kết quả)"
+          pikpak -F json share restore "$ID" "${PARGS[@]}" | shape 80
+          sleep 5
+          AFTER=$(ls_items)
+          NEW=$(H new "${BEFORE:-[]}" <<<"${AFTER:-[]}")
+          echo "== 5. mục mới sau restore: $(H count <<<"$NEW") (kind/size):"
+          H describe <<<"$NEW"
+
+          CAND="$NEW"
+          for fid in $(H folders <<<"$NEW"); do
+            SUB=$(ls_items "$fid"); CAND=$(H concat "${SUB:-[]}" <<<"$CAND")
+          done
+          read -r FILE SIZE <<<"$(H pick <<<"$CAND")"
+
+          if [ -n "$FILE" ]; then
+            echo "::add-mask::$FILE"
+            echo; echo "== 6. get --url-type all (hình dạng), file nhỏ nhất: $SIZE byte"
+            pikpak -F json get "$FILE" --url-type all | shape 80
+            echo; echo "== 7. download --url-only (chỉ in tên miền)"
+            pikpak download "$FILE" --url-only 2>&1 | sed -E 's#(https?://[^/]+)[^ ]*#\1/<ẩn>#'
+            if [ "$SIZE" -le 524288000 ]; then
+              echo; echo "== 8. download thật (--parallel 8)"
+              mkdir -p /tmp/pk; S=$(date +%s)
+              pikpak download "$FILE" --parallel 8 -o /tmp/pk/test.bin 2>&1 | tail -3
+              E=$(date +%s); echo "   file về máy: $(stat -c %s /tmp/pk/test.bin 2>/dev/null) byte, $((E-S))s"
+              ffprobe -v error -show_entries format=format_name,duration -of csv=p=0 /tmp/pk/test.bin 2>&1 | head -2
+            else
+              echo "== 8. bỏ qua tải thật: file lớn hơn 500MB"
+            fi
+          else
+            echo "== không tìm thấy file nào trong mục mới, bỏ qua bước 6-8"
+          fi
+
+          if [ "$CLEANUP" = "true" ] && [ "$(H count <<<"$NEW")" -gt 0 ]; then
+            echo; echo "== 9. dọn: rm các mục vừa restore (vào thùng rác)"
+            pikpak rm $(H ids <<<"$NEW") 2>&1 | tail -3
+          fi
+          echo; echo "== 10. auth status sau khi dọn (so dung lượng)"
+          pikpak -F json auth status | shape 60
+          echo; echo "== 11. thùng rác (hình dạng)"
+          pikpak -F json trash ls -l 3 | shape 40
