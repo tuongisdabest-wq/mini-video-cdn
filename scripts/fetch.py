@@ -367,6 +367,194 @@ def fetch_m3u8(url, referer, meter):
     fetch_hls(url, meter)
 
 
+# ---------------------------------------------------------------- PikPak (CLI chính thức)
+PK = None
+VIDEO_EXT = (".mkv", ".mp4", ".m4v", ".mov", ".avi", ".ts", ".webm", ".wmv", ".flv", ".mpg", ".mpeg")
+
+
+def _pk_bin():
+    global PK
+    if PK:
+        return PK
+    def find():
+        for c in (shutil.which("pikpak"), Path.home() / ".local/bin/pikpak", Path.home() / ".pikpak/bin/pikpak"):
+            if c and Path(c).exists():
+                return str(c)
+    PK = find()
+    if not PK:   # cài CLI chính thức (cùng cách đã dùng trong workflow probe)
+        sh = WORK / "pikpak-install.sh"
+        print("Cài PikPak CLI chính thức", flush=True)
+        subprocess.run(["curl", "-fsSL", "https://download.mypikpak.com/cli/install.sh", "-o", str(sh)],
+                       capture_output=True, timeout=120)
+        subprocess.run(["bash", str(sh)], capture_output=True, timeout=300)
+        PK = find()
+    if not PK:
+        raise Fail("Không cài được PikPak CLI trên runner")
+    return PK
+
+
+def pk(args, timeout=300):
+    """Chạy một lệnh pikpak, trả về (mã thoát, JSON hoặc None). Lỗi của CLI cũng là JSON, in ra stderr."""
+    r = subprocess.run([_pk_bin(), "-F", "json", *args], capture_output=True, text=True, errors="replace", timeout=timeout)
+    for text in (r.stdout, r.stderr):
+        try:
+            return r.returncode, json.loads(text)
+        except ValueError:
+            continue
+    return r.returncode, None
+
+
+def pk_error(data):
+    e = data.get("error") if isinstance(data, dict) else None
+    return (e.get("code", ""), e.get("reason") or e.get("message") or "") if isinstance(e, dict) else ("", "")
+
+
+def _size(v):
+    if isinstance(v, (int, float)):
+        return int(v)
+    m = re.match(r"^\s*([0-9]*\.?[0-9]+)\s*([KMGT]?)I?B?\s*$", str(v or ""), re.I)
+    if not m:
+        return 0
+    return int(float(m.group(1)) * (1024 ** ("KMGT".find(m.group(2).upper()) + 1) if m.group(2) else 1))
+
+
+def pk_items(o):
+    """Mọi object có id và name trong JSON (không phụ thuộc cấu trúc cụ thể)."""
+    if isinstance(o, dict):
+        if "id" in o and "name" in o:
+            yield {"id": str(o["id"]), "name": str(o["name"]), "folder": "folder" in str(o.get("kind", "")),
+                   "size": _size(o.get("size"))}
+        for v in o.values():
+            yield from pk_items(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from pk_items(v)
+
+
+def pk_ls(folder_id=None):
+    rc, data = pk(["ls"] + ([folder_id] if folder_id else []) + ["-l", "200"])
+    if rc or pk_error(data)[0]:
+        return []
+    return list(pk_items(data))
+
+
+def pk_share_files(sid, password, parent=None, depth=0):
+    """Mọi file trong share (đi vào thư mục con tối đa 3 tầng). Không ghi gì vào drive."""
+    args = ["share", "get", sid, "-l", "200"] + (["--parent", parent] if parent else []) + (["-p", password] if password else [])
+    rc, data = pk(args)
+    code, reason = pk_error(data)
+    if rc or code or not isinstance(data, dict) or (data.get("status") not in (None, "OK")):
+        why = reason or code or (data.get("status") if isinstance(data, dict) else "") or "không rõ lý do"
+        raise Fail(f"PikPak không đọc được link chia sẻ: {why}")
+    out = []
+    for it in pk_items(data.get("file_list", data)):
+        if it["folder"]:
+            if depth < 3:
+                out += pk_share_files(sid, password, it["id"], depth + 1)
+        else:
+            out.append(it)
+    return out
+
+
+def pk_pick(files):
+    """Ưu tiên file video lớn nhất; không có thì file lớn nhất."""
+    videos = [f for f in files if f["name"].lower().endswith(VIDEO_EXT)]
+    pool = videos or files
+    return max(pool, key=lambda f: f["size"]) if pool else None
+
+
+def pk_find(name, roots, top=None, depth=0, budget=None):
+    """Tìm file theo tên trong cây drive. Trả về (id file, id mục cấp trên cùng chứa nó)."""
+    budget = budget if budget is not None else [60]
+    for it in roots:
+        if not it["folder"] and it["name"] == name:
+            return it["id"], top or it["id"]
+    if depth >= 3:
+        return None
+    for it in roots:
+        if it["folder"] and budget[0] > 0:
+            budget[0] -= 1
+            hit = pk_find(name, pk_ls(it["id"]), top or it["id"], depth + 1, budget)
+            if hit:
+                return hit
+    return None
+
+
+def pk_download(fid, meter, secrets):
+    dst, log = WORK / "pikpak.bin", WORK / "pikpak-dl.log"
+    with open(log, "w") as lf:
+        proc = subprocess.Popen([_pk_bin(), "download", fid, "--parallel", "8", "-o", str(dst)],
+                                stdout=lf, stderr=subprocess.STDOUT)
+        last = time.time()
+        while proc.poll() is None:
+            time.sleep(2)
+            if time.time() - last > 10:
+                last = time.time()
+                got = sum(f.stat().st_size for f in WORK.glob("pikpak.bin*") if f.is_file())
+                print(f"  PikPak: {got / 1e6:.0f} MB, {got / 1e6 / max(time.time() - meter.start, 1):.1f} MB/s", flush=True)
+                if got > MAX_BYTES:
+                    proc.kill()
+                    raise Fail(f"Nguồn lớn hơn giới hạn {MAX_BYTES / 1e9:.1f} GB (biến MAX_SOURCE_BYTES)")
+    if proc.returncode or not dst.exists():
+        print("PikPak tải thất bại, những dòng cuối:", flush=True)
+        for line in log.read_text(errors="replace").replace("\r", "\n").splitlines()[-8:]:
+            print("  " + _redact(line, secrets)[:200], flush=True)
+        raise Fail("PikPak tải thất bại (xem các dòng trên)")
+    meter.bytes = dst.stat().st_size
+    dst.replace(OUT)
+
+
+def fetch_pikpak(url, password, meter):
+    global STAGE
+    if not os.environ.get("PIKPAK_TOKEN"):
+        raise Fail("Cần secret PIKPAK_TOKEN (Settings → Secrets and variables → Actions)")
+    m = re.search(r"/s/([A-Za-z0-9_-]+)", urlsplit(url).path)
+    if not m:
+        raise Fail("Không đọc được mã chia sẻ trong link PikPak")
+    sid = m.group(1)
+    secrets = [x for x in (url, sid, password) if x]
+    STAGE = "đọc link chia sẻ PikPak"
+    files = pk_share_files(sid, password)
+    best = pk_pick(files)
+    if not best:
+        raise Fail("Link PikPak không có file nào")
+    print(f"PikPak: {len(files)} file trong link, chọn file video lớn nhất ({best['size'] / 1e6:.0f} MB)", flush=True)
+    if best["size"] > MAX_BYTES:
+        raise Fail(f"File lớn hơn giới hạn {MAX_BYTES / 1e9:.1f} GB (biến MAX_SOURCE_BYTES)")
+
+    STAGE = "tìm file trong drive của bạn"
+    rc, data = pk(["get", best["id"]])
+    own_id = best["id"] if rc == 0 and not pk_error(data)[0] else None
+    if not own_id:
+        hit = pk_find(best["name"], pk_ls())
+        own_id = hit[0] if hit else None
+    if own_id:
+        print("PikPak: file đã có trong drive của bạn, tải thẳng (không restore, không xoá gì)", flush=True)
+        STAGE = "tải file từ PikPak"
+        pk_download(own_id, meter, secrets)
+        return best["name"]
+
+    STAGE = "restore link chia sẻ vào drive"
+    before = {i["id"] for i in pk_ls()}
+    rc, data = pk(["share", "restore", sid, "-f", best["id"]] + (["-p", password] if password else []))
+    code, reason = pk_error(data)
+    if rc or code:
+        if code == "FILE_RESTORE_OWN":
+            raise Fail("Link là của chính bạn nhưng không tìm thấy file trong drive; hãy chạy workflow PikPak test để kiểm tra")
+        raise Fail(f"PikPak restore lỗi: {reason or code or 'không rõ lý do'}")
+    time.sleep(5)
+    new = [i for i in pk_ls() if i["id"] not in before]
+    hit = pk_find(best["name"], new)
+    if not hit:
+        raise Fail("Đã restore nhưng không thấy file trong drive; kiểm tra thùng rác và dung lượng PikPak")
+    try:
+        STAGE = "tải file từ PikPak"
+        pk_download(hit[0], meter, secrets)
+    finally:   # chỉ dọn đúng mục cấp trên cùng chứa file vừa restore
+        pk(["rm", hit[1]])
+    return best["name"]
+
+
 def fetch_yandex(url, meter):
     api = "https://cloud-api.yandex.net/v1/disk/public/resources"
     query = urlencode({"public_key": url})
@@ -442,26 +630,25 @@ def slug(name):
 
 def source_url():
     """Đọc link từ file sự kiện thay vì env, để link không lộ ở phần env trong log.
-    Dạng: "<link nguồn>" hoặc "<link nguồn> <link trang xem>" (phần sau dùng làm Referer). Trả về (link, referer)."""
+    Chấp nhận cả đoạn "Copy link" của app (link + tên file + lời nhắn): lấy link http(s) đầu tiên làm nguồn,
+    link thứ hai (nếu có) làm Referer, và "pw:xxxx" làm mật khẩu. Trả về (link, referer, mật khẩu, nguyên văn)."""
     if os.environ.get("FETCH_URL"):
         raw = os.environ["FETCH_URL"].strip()
     else:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         raw = (event.get("inputs", {}).get("source_url") or "").strip()
-    parts = raw.split()
-    if not parts:
-        return "", None
-    if len(parts) > 2:
-        raise Fail("Chỉ nhận tối đa 2 phần: link nguồn và (tuỳ chọn) link trang xem làm Referer")
-    ref = parts[1] if len(parts) == 2 else None
-    if ref and not re.match(r"https?://[^\s]+$", ref):
-        raise Fail("Phần thứ hai (Referer) phải là link http(s)")
-    return parts[0], ref
+    if not raw:
+        return "", None, None, ""
+    urls = [u.rstrip(".,;)") for u in re.findall(r"https?://[^\s]+", raw)]
+    if not urls:
+        raise Fail("Không thấy link http(s) trong ô source_url")
+    pw = re.search(r"(?i)(?<![A-Za-z])(?:pw|pass|pwd|password)\s*[:=]\s*(\S+)", raw)
+    return urls[0], (urls[1] if len(urls) > 1 else None), (pw.group(1) if pw else None), raw
 
 
 def main():
-    url, referer = source_url()
-    for x in (url, referer):
+    url, referer, password, raw = source_url()
+    for x in (url, referer, password, raw if "\n" not in raw else None):
         if x:
             print(f"::add-mask::{x}")
     WORK.mkdir(exist_ok=True)
@@ -471,8 +658,8 @@ def main():
     provider, meter = detect(url), Meter()
     print(f"Nguồn: {provider} ({host(url)})", flush=True)
     if provider == "pikpak":
-        raise Fail("Link chia sẻ PikPak chưa hỗ trợ. Lấy link tải trực tiếp của file trong PikPak rồi dán vào.")
-    if provider == "drive":
+        name = fetch_pikpak(url, password, meter)
+    elif provider == "drive":
         name = fetch_drive(url)
         meter.bytes = OUT.stat().st_size
     elif provider == "yandex":
