@@ -10,14 +10,21 @@ jobs:
       - name: Cài PikPak CLI chính thức
         run: |
           curl -fsSL https://download.mypikpak.com/cli/install.sh -o install.sh
-          cat install.sh
           bash install.sh
-      - name: In trợ giúp các lệnh
+      - name: In trợ giúp mọi lệnh (đệ quy)
         run: |
           export PATH="$HOME/.local/bin:$HOME/.pikpak/bin:$PATH"
           pikpak --version
-          pikpak --help
-          for c in auth ls download share restore offline tasks quota; do
-            echo "=================== $c"
-            pikpak "$c" --help || true
+          helpall() {
+            local out
+            out=$(pikpak $1 --help 2>&1) || true
+            echo "=================== $1"
+            echo "$out"
+            echo "$out" | awk '/^(Available )?Commands:/{f=1;next} /^[[:space:]]*$/{f=0} f{print $1}' | while read -r s; do
+              case "$s" in help|completion|"") continue ;; esac
+              helpall "$1 $s"
+            done
+          }
+          for c in auth task share trash upload download get ls config; do
+            helpall "$c"
           done

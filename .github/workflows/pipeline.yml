@@ -8,7 +8,7 @@ on:
         options: [add, delete, redeploy, relabel, backfill, repack]
         default: add
       source_url:
-        description: "add: link Google Drive / Yandex Disk công khai, M3U8 (VOD) hoặc link file trực tiếp"
+        description: "add: link Google Drive / Yandex Disk công khai, M3U8 (VOD) hoặc link file trực tiếp. Bị 403 thì dán thêm link trang xem sau link, cách nhau dấu cách (dùng làm Referer)"
       source_file:
         description: "add (tuỳ chọn, thay cho link): tên file trong release 'source', dưới 2GB"
       video_id:
