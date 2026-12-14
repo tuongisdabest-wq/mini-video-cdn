@@ -87,12 +87,16 @@ aside small{padding:18px 14px 4px}
 textarea.in{min-height:130px;resize:vertical;font:inherit;padding-top:12px;white-space:pre;overflow-wrap:normal}
 .grps{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-bottom:14px}.grp{background:none;border:0;color:inherit;font:inherit;text-align:left;padding:0;cursor:pointer;display:flex;flex-direction:column;gap:4px;min-width:0}
 .grp img,.grp span.ph{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:28px;font-weight:700}.grp b{overflow-wrap:anywhere;line-height:1.3}
+.bgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}.bgrid .fld{margin:0}.bgrid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}.bst b{font-size:30px}.bst .bad{color:var(--bad)}.bst .ok{color:var(--ok)}
+#bcfg{display:flex;flex-direction:column;gap:20px}#bres{display:flex;flex-direction:column;gap:16px}
+.bw{overflow-x:auto}.bt{width:100%;border-collapse:collapse;font-size:13.5px}.bt th,.bt td{padding:9px 12px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}.bt th{color:var(--mut);font-weight:500;border-top:0}.bt td:nth-child(2),.bt td:nth-child(3),.bt th:nth-child(2),.bt th:nth-child(3){text-align:left}.bt tr.x td{color:var(--mut)}.bt tbody tr:hover{background:var(--chip)}
+.bnote{font-size:13px;color:var(--mut);margin:0;line-height:1.5}.bnote p{margin:8px 0}code{background:var(--chip);border-radius:6px;padding:1px 6px;font-size:12.5px}
 </style></head><body>
 <div id="login" hidden><form id="lf" class="card"><div class="brand"><span class="logo" id="lg"></span>CDN Mini</div><input class="in" id="pw" type="password" autocomplete="current-password" placeholder="Mật khẩu" aria-label="Mật khẩu" required><button class="btn pri">Đăng nhập</button></form></div>
 <div class="shell" id="shell" hidden>
 <aside><div class="brand"><span class="logo" id="lg2"></span>CDN Mini</div>
 <a class="ni" data-n="tong-quan" href="#tong-quan"></a><a class="ni" data-n="hang-doi" href="#hang-doi"></a><a class="ni" data-n="thu-vien" href="#thu-vien"></a>
-<small>Hệ thống</small><a class="ni" id="ghl" href="https://github.com" target="_blank" rel="noreferrer"></a><a class="ni" data-n="cai-dat" href="#cai-dat"></a></aside>
+<small>Hệ thống</small><a class="ni" data-n="toc-do-cdn" href="#toc-do-cdn"></a><a class="ni" id="ghl" href="https://github.com" target="_blank" rel="noreferrer"></a><a class="ni" data-n="cai-dat" href="#cai-dat"></a></aside>
 <div><div class="top"><span class="crumb" id="crumb"></span><div class="srch"><span id="si"></span><input class="in" id="gs" placeholder="Tìm phim, job" aria-label="Tìm phim, job"></div><span class="pill" id="pill"><i></i><span></span></span><a class="btn pri hd" id="addb" href="#them-phim"></a></div>
 <div class="main" id="page"></div></div></div>
 <nav class="tabbar" id="tabbar" hidden></nav>
@@ -102,7 +106,7 @@ textarea.in{min-height:130px;resize:vertical;font:inherit;padding-top:12px;white
 <div id="toast" role="status" hidden></div>
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-const IC={home:"M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",list:"M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",rows:"M3 6h18M3 12h18M3 18h18",film:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 12h18M3 16h4M17 8h4M17 16h4"/>',git:"M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4M9 18c-4.51 2-5-2-7-2",gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9L7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>',plus:"M12 5v14M5 12h14",search:'<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',link:"M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7",copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',trash:"M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6",tag:"M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01",play:"M7 4l13 8-13 8z",x:"M18 6L6 18M6 6l12 12",refresh:"M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5",grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',hdd:'<path d="M22 12H2M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/><path d="M6 16h.01M10 16h.01"/>',check:"M20 6L9 17l-5-5"};
+const IC={home:"M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",list:"M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",rows:"M3 6h18M3 12h18M3 18h18",film:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 12h18M3 16h4M17 8h4M17 16h4"/>',git:"M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4M9 18c-4.51 2-5-2-7-2",gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9L7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>',plus:"M12 5v14M5 12h14",search:'<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',link:"M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7",copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',trash:"M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6",tag:"M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01",play:"M7 4l13 8-13 8z",x:"M18 6L6 18M6 6l12 12",refresh:"M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5",grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',hdd:'<path d="M22 12H2M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/><path d="M6 16h.01M10 16h.01"/>',check:"M20 6L9 17l-5-5",gauge:"M12 14l4-4M3.3 17a10 10 0 1 1 17.4 0"};
 const ic=n=>`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC[n][0]=="<"?IC[n]:`<path d="${IC[n]}"/>`}</svg>`;
 const esc=s=>String(s??"").replace(/[&<>"']/g,m=>"&#"+m.charCodeAt(0)+";");
 const TOTAL=2000e9,CATS={long:"Phim dài",normal:"Thường",sensitive:"Nhạy cảm"},PAL=["#c0328c","#1f9d73","#8b5cd6","#d9722b","#5c7aa3","#3b78e0"];
@@ -249,6 +253,7 @@ function pSet(){const th=localStorage.getItem("cdnmini.theme")||"auto";
  $("#page").innerHTML=`<div class="head"><div><h1>Cài đặt</h1></div></div>
  <div class="card"><h2>Giao diện</h2><div class="seg" style="margin-top:14px">${[["auto","Tự động"],["light","Sáng"],["dark","Tối"]].map(([k,v])=>`<button data-a="theme" data-id="${k}" aria-pressed="${th==k}">${v}</button>`).join("")}</div></div>
  <div class="card"><h2>Site</h2>${S.sites.length?`<p class="mut">${S.sites.length} site, ${S.sites.reduce((a,s)=>a+s.movies,0)} phim, ${gb(S.sites.reduce((a,s)=>a+s.bytes,0))}</p>`+S.sites.map(s=>`<div style="margin-top:16px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(s.project)}</b><span class="${s.status=="active"?"ok":s.status=="near_limit"?"warn":"bad"}">${SX[s.status]||esc(s.status)}</span></div><div class="bar" style="margin:8px 0"><i style="width:${Math.min(100,100*s.bytes/s.cap)}%"></i></div><small>${gb(s.bytes)} / ${gb(s.cap)}, ${s.files} file HLS, ${s.movies} phim. Cập nhật ${ago(s.checked_at)}. ${s.url?`<a href="${esc(s.url)}" target="_blank" rel="noreferrer">Mở site</a>`:""}</small></div>`).join(""):'<p class="mut">Chưa có số liệu. Số liệu xuất hiện sau job đầu tiên.</p>'}</div>
+ <div class="card"><h2>Tốc độ CDN</h2><p class="mut">Đo tốc độ tải, TTFB và kiểm tra tình trạng từng site ngay trên thiết bị này.</p><a class="btn" href="#toc-do-cdn">${ic("gauge")}Mở CDN Speed Benchmark</a></div>
  <div class="card"><h2>Ảnh bìa</h2><p class="mut">${S.films.filter(f=>!f.thumb).length} phim chưa có ảnh.</p><button class="btn" data-a="backfill" ${S.films.some(f=>!f.thumb)?"":"disabled"}>${ic("refresh")}Chụp ảnh còn thiếu</button></div>
  <div class="card"><h2>Phim cũ</h2><p class="mut">${S.films.filter(f=>f.muxed===false).length} phim kiểu cũ (hình và tiếng tách riêng)${S.films.some(f=>f.muxed==null)?`, ${S.films.filter(f=>f.muxed==null).length} phim chưa rõ`:""}. Đóng gói lại để ít file hơn, mở nhanh hơn. Không mã hóa lại nên chất lượng giữ nguyên; phim nhiều tiếng được bỏ qua.</p><button class="btn" data-a="repack">${ic("refresh")}Đóng gói lại phim cũ</button></div>`}
 
@@ -270,8 +275,8 @@ function drawSheet(){const el=$("#sheet"),b=el.firstElementChild;el.hidden=!S.sh
 async function loadSheet(){const id=S.sheet?.id;if(!id)return;try{const d=await call("/api/jobs/"+id);if(S.sheet?.id==id)S.sheet={id,d};}catch(e){if(S.sheet?.id==id&&!S.sheet.d)S.sheet={id,err:e.message}}drawSheet()}
 
 /* ---------- khung, định tuyến ---------- */
-const NAV=[["tong-quan","home","Tổng quan"],["hang-doi","list","Hàng đợi"],["thu-vien","film","Thư viện"]],PAGES={"tong-quan":pOver,"hang-doi":pQueue,"thu-vien":pLib,"them-phim":pAdd,"cai-dat":pSet};
-const TITLE={"tong-quan":"Tổng quan","hang-doi":"Hàng đợi","thu-vien":"Thư viện","them-phim":"Thư viện › Thêm phim","cai-dat":"Cài đặt"};
+const NAV=[["tong-quan","home","Tổng quan"],["hang-doi","list","Hàng đợi"],["thu-vien","film","Thư viện"],["toc-do-cdn","gauge","Tốc độ CDN"]],PAGES={"toc-do-cdn":pBench,"tong-quan":pOver,"hang-doi":pQueue,"thu-vien":pLib,"them-phim":pAdd,"cai-dat":pSet};
+const TITLE={"tong-quan":"Tổng quan","hang-doi":"Hàng đợi","thu-vien":"Thư viện","them-phim":"Thư viện › Thêm phim","cai-dat":"Cài đặt","toc-do-cdn":"Tốc độ CDN"};
 function nav(){const t=S.tab,c={"hang-doi":S.jobs.filter(j=>st(j)=="run"||st(j)=="wait").length,"thu-vien":S.films.length};
  $$("aside .ni[data-n]").forEach(a=>{const [k,i,n]=NAV.find(x=>x[0]==a.dataset.n)||["cai-dat","gear","Cài đặt"];a.className="ni"+(t==k||(k=="thu-vien"&&t=="them-phim")?" on":"");a.innerHTML=ic(i)+n+(c[k]!=null?`<b>${c[k]}</b>`:"")});
  const tb=[["tong-quan","home","Tổng quan"],["hang-doi","list","Hàng đợi"],["them-phim","plus",""],["thu-vien","film","Thư viện"],["cai-dat","gear","Cài đặt"]];
@@ -280,7 +285,7 @@ function nav(){const t=S.tab,c={"hang-doi":S.jobs.filter(j=>st(j)=="run"||st(j)=
  const p=$("#pill");p.className="pill"+(S.ok?"":" off");p.lastElementChild.textContent=S.ok?"GitHub Actions bình thường":"Không kết nối được GitHub";
  if(S.gh){const g=$("#ghl");g.href=S.gh+"/actions";g.innerHTML=ic("git")+"GitHub Actions"}else $("#ghl").innerHTML=ic("git")+"GitHub Actions"}
 function route(){const p=location.hash.slice(1);S.tab=PAGES[p]?p:"tong-quan";S.menu=false;nav();PAGES[S.tab](true);bulk();scrollTo(0,0)}
-function paint(){nav();if(S.tab=="thu-vien")drawLib();else if(["tong-quan","hang-doi","cai-dat"].includes(S.tab))PAGES[S.tab]();else if(S.tab=="them-phim")pAdd();drawSheet()}
+function paint(){nav();if(S.tab=="thu-vien")drawLib();else if(["tong-quan","hang-doi","cai-dat"].includes(S.tab))PAGES[S.tab]();else if(S.tab=="them-phim")pAdd();else if(S.tab=="toc-do-cdn")bSync();drawSheet()}
 async function refresh(first){
  const [l,j,s]=await Promise.allSettled([call("/api/library"),call("/api/jobs"),call("/api/sites")]);
  if(l.status=="fulfilled")S.films=Object.entries(l.value.videos||{}).map(([id,v])=>({id,...v,title:v.title||id,category:v.category||"normal"}));
@@ -291,6 +296,416 @@ async function refresh(first){
  const e=[l,j].find(x=>x.status=="rejected");if(first&&e&&!$("#shell").hidden)say(e.reason.message);
  paint()}
 function start(){gate(true);route();refresh(true)}
+
+/* ---------- CDN Speed Benchmark: đo từ trình duyệt này tới site Pages, chỉ chạy khi bấm Start ---------- */
+const BV="1.0",BW=250,BTO=20000,BCK="cdnmini.bench.";
+const BKIND={ping:"Ping",warm:"Warm-up",file:"File",master:"Master",media:"Playlist",init:"Init",seg:"Segment"};
+const BCONN={"":"Không nêu",wifi:"Wi-Fi",lan:"Mạng dây",c4:"4G",c5:"5G",other:"Khác"};
+const BMODE={health:"Health Check",file:"File Benchmark",hls:"Real HLS Benchmark",hist:"Lịch sử"};
+const BST={done:["Hoàn tất","ok"],stopped:["Đã dừng","warn"],failed:["Thất bại","bad"],run:["Đang chạy","acc"]};
+const BHV={ok:["Khoẻ","ok"],warn:["Chậm","warn"],bad:["Lỗi","bad"],unk:["Chưa đủ dữ liệu","mut"]};
+const bLoad=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(BCK+k));return v==null?d:v}catch{return d}};
+const bSave=(k,v)=>{try{localStorage.setItem(BCK+k,JSON.stringify(v));return true}catch{return false}};
+const B=Object.assign({mode:"health",site:null,vid:"",rend:0,size:10,rep:3,par:1,seg:6,aud:true,maxMB:100,maxReq:30,maxSec:120,conn:""},bLoad("cfg",{}),
+ {info:null,run:null,last:null,hist:bLoad("hist",[]),cmp:[],open:null,showCmp:false,tok:0,sig:""});
+const bClamp=(v,a,b,d)=>{v=+v;return Number.isFinite(v)?Math.min(b,Math.max(a,Math.round(v))):d};
+function bNorm(){B.seg=bClamp(B.seg,1,30,6);B.maxMB=bClamp(B.maxMB,1,500,100);B.maxReq=bClamp(B.maxReq,1,100,30);B.maxSec=bClamp(B.maxSec,10,600,120);B.rend=bClamp(B.rend,0,50,0);
+ B.rep=[1,3,5,10].includes(+B.rep)?+B.rep:3;B.par=[1,2,4,6].includes(+B.par)?+B.par:1;B.size=[1,5,10,25].includes(+B.size)?+B.size:10;if(!BMODE[B.mode])B.mode="health";if(!(B.conn in BCONN))B.conn=""}
+bNorm();
+const bPersist=()=>bSave("cfg",{mode:B.mode,site:B.site,vid:B.vid,size:B.size,rep:B.rep,par:B.par,seg:B.seg,aud:B.aud,maxMB:B.maxMB,maxReq:B.maxReq,maxSec:B.maxSec,conn:B.conn});
+const bQ=(a,p)=>{if(!a.length)return null;const s=[...a].sort((x,y)=>x-y);return s[Math.max(0,Math.ceil(p*s.length)-1)]};
+const bN=(v,d=1)=>v==null||!isFinite(v)?"N/A":NUM(v,d);
+const bB=n=>n>=1e9?NUM(n/1e9,2)+" GB":n>=1e6?NUM(n/1e6,2)+" MB":NUM(n/1e3,1)+" KB";
+const bPath=u=>{try{return new URL(u).pathname.replace(/^\/videos\/[^/]+\/[^/]+\//,"…/")}catch{return String(u).slice(0,80)}};
+const bAbs=u=>{try{return new URL(u).href}catch{return u}};
+
+/* ---- đo một request: byte thực nhận theo từng chunk, TTFB, thời gian truyền ---- */
+function bPeak(s,W=BW){   // s = [[t, byte tích lũy]...]; tốc độ cao nhất trong cửa sổ trượt >= W ms
+ let best=null,j=0;
+ for(let i=1;i<s.length;i++){
+  while(j+1<i&&s[i][0]-s[j+1][0]>=W)j++;
+  if(s[i][0]-s[j][0]>=W){const r=(s[i][1]-s[j][1])*8/((s[i][0]-s[j][0])*1000);if(best===null||r>best)best=r}}
+ return best}
+function bRT(url,t0,t1){let b=null,d=1e9;for(const e of performance.getEntriesByName(url,"resource")){const x=Math.abs(e.startTime-t0)+Math.abs(e.responseEnd-t1);if(x<d){d=x;b=e}}return d<100?b:null}
+function bConcat(ch){const n=ch.reduce((a,c)=>a+c.length,0),o=new Uint8Array(n);let p=0;for(const c of ch){o.set(c,p);p+=c.length}return o}
+async function bFetch(run,url,o){
+ const method=o.method||"GET";
+ const r={url,path:bPath(url),type:o.type,data:!!o.data,warm:!!o.warm,round:o.round||0,aud:!!o.aud,status:0,ok:false,bytes:0,cl:0,ttfb:null,src:"",total:null,xfer:null,mbps:null,peak:null,cache:null,err:"",note:"",dur:o.dur||0,t0:performance.now(),t1:0,samples:null,text:"",dns:null,conn:null};
+ const rc=new AbortController(),onAbort=()=>rc.abort();let timedOut=false,n=0,rem=0,tH=0;
+ run.ctrl.signal.addEventListener("abort",onAbort);
+ const to=setTimeout(()=>{timedOut=true;rc.abort()},BTO);
+ try{
+  const res=await fetch(url,{method,cache:"no-store",signal:rc.signal,mode:"cors",credentials:"omit",referrerPolicy:"no-referrer"});
+  tH=performance.now();r.status=res.status;r.ok=res.ok;r.cache=res.headers.get("cf-cache-status");r.cl=+res.headers.get("content-length")||0;
+  const samples=[[tH,0]],chunks=[];
+  if(method=="HEAD"){}
+  else if(!res.ok){if(res.body)res.body.cancel().catch(()=>{});r.err="HTTP "+res.status}
+  else if(r.data&&r.cl&&!run.room(r.cl)){res.body.cancel().catch(()=>{});r.skipped=true;r.ok=false;r.note="Bỏ qua: sẽ vượt giới hạn dung lượng"}
+  else{
+   rem=r.data?r.cl:0;run.pending+=rem;
+   const rd=res.body.getReader();
+   for(;;){const{done,value}=await rd.read();if(done)break;
+    n+=value.length;run.claimed+=value.length;
+    if(rem){const d=Math.min(rem,value.length);rem-=d;run.pending-=d}
+    samples.push([performance.now(),n]);if(o.text)chunks.push(value);
+    if(run.claimed>run.maxBytes){rd.cancel().catch(()=>{});r.truncated=true;r.ok=false;r.note="Cắt: chạm giới hạn dung lượng";break}}
+  }
+  r.t1=performance.now();r.bytes=n;r.total=r.t1-r.t0;
+  if(o.text)r.text=new TextDecoder().decode(bConcat(chunks));
+  if(r.data&&r.ok&&r.cl&&n!=r.cl)r.note="Byte nhận ("+n+") khác Content-Length ("+r.cl+")";
+  await new Promise(x=>setTimeout(x));   // để Resource Timing kịp ghi
+  const e=bRT(url,r.t0,r.t1);
+  if(e&&e.responseStart>0&&e.requestStart>0){r.ttfb=Math.max(0,e.responseStart-e.startTime);r.src="rt";r.dns=e.domainLookupEnd-e.domainLookupStart;r.conn=e.connectEnd-e.connectStart}
+  else{r.ttfb=tH-r.t0;r.src="hdr"}
+  r.ttfb=Math.min(r.ttfb,r.total);
+  if(r.ok&&n>0){r.xfer=Math.max(0,r.total-r.ttfb);if(r.xfer>=1)r.mbps=n*8/(r.xfer*1000)}
+  if(r.data&&r.ok&&n>0){samples[0][0]=Math.min(r.t0+r.ttfb,samples.length>1?samples[1][0]:r.t0+r.ttfb);r.samples=samples;r.peak=bPeak(samples)}
+ }catch(e){
+  r.t1=performance.now();r.bytes=n;r.total=r.t1-r.t0;r.ok=false;
+  if(run.ctrl.signal.aborted){r.aborted=true;r.err="Đã dừng"}
+  else if(timedOut)r.err="Quá "+BTO/1000+" giây";
+  else r.err="Lỗi mạng hoặc CORS (trình duyệt không đọc được)";
+ }finally{clearTimeout(to);run.ctrl.signal.removeEventListener("abort",onAbort);run.pending-=rem}
+ return r}
+async function bReq(run,url,o){
+ if(run.reason)return null;
+ if(run.started>=run.maxReq){run.halt("Chạm giới hạn số request ("+run.maxReq+")");return null}
+ run.started++;
+ const r=await bFetch(run,url,o);run.recs.push(r);
+ if(!r.aborted&&(r.status==429||r.status==503))run.halt("Site đang giới hạn tải (HTTP "+r.status+"), đã dừng","error");
+ else if(r.skipped||r.truncated)run.halt("Chạm giới hạn dung lượng ("+B.maxMB+" MB)");
+ else if(!r.warm&&!r.aborted){
+  if(r.ok)run.fails=0;
+  else{run.fails++;if(run.stopOnFail&&run.fails>=2)run.halt("Dừng vì 2 lỗi liên tiếp ("+(r.status?"HTTP "+r.status:r.err)+")","error")}}
+ run.ui();return r}
+async function bBatch(run,tasks,k){for(let i=0;i<tasks.length&&!run.reason;i+=k){const round=++run.rseq;await Promise.all(tasks.slice(i,i+k).map(t=>t(round)))}}
+
+/* ---- đọc playlist HLS ---- */
+function bAttrs(s){const o={},re=/([A-Z0-9-]+)=("([^"]*)"|[^,]*)/g;let m;while((m=re.exec(s)))o[m[1]]=m[3]!==undefined?m[3]:m[2];return o}
+function bMaster(text,base){
+ const L=text.split(/\r?\n/).map(s=>s.trim()),vars=[],audio=[];
+ for(let i=0;i<L.length;i++){const l=L[i];
+  if(l.startsWith("#EXT-X-STREAM-INF:")){const a=bAttrs(l.slice(18));let u="";for(let j=i+1;j<L.length;j++)if(L[j]&&!L[j].startsWith("#")){u=L[j];break}
+   if(u)vars.push({uri:new URL(u,base).href,res:a.RESOLUTION||"",bw:+a.BANDWIDTH||0,avg:+a["AVERAGE-BANDWIDTH"]||0,codecs:a.CODECS||"",audio:a.AUDIO||""})}
+  else if(l.startsWith("#EXT-X-MEDIA:")){const a=bAttrs(l.slice(13));if(a.TYPE=="AUDIO"&&a.URI)audio.push({uri:new URL(a.URI,base).href,name:a.NAME||a.LANGUAGE||"audio",group:a["GROUP-ID"]||"",def:a.DEFAULT=="YES"})}}
+ if(!vars.length&&/#EXTINF:/.test(text))vars.push({uri:bAbs(base),res:"",bw:0,avg:0,codecs:"",audio:""});   // đưa thẳng media playlist
+ vars.sort((a,b)=>b.bw-a.bw);return{vars,audio}}
+function bMedia(text,base){
+ const L=text.split(/\r?\n/).map(s=>s.trim()),o={init:"",segs:[],target:0,total:0,range:false};let dur=0;
+ for(const l of L){
+  if(l.startsWith("#EXT-X-MAP:")){const a=bAttrs(l.slice(11));if(a.URI)o.init=new URL(a.URI,base).href}
+  else if(l.startsWith("#EXT-X-TARGETDURATION:"))o.target=+l.split(":")[1]||0;
+  else if(l.startsWith("#EXT-X-BYTERANGE"))o.range=true;
+  else if(l.startsWith("#EXTINF:"))dur=parseFloat(l.slice(8))||0;
+  else if(l&&!l.startsWith("#")){o.segs.push({url:new URL(l,base).href,dur});o.total+=dur;dur=0}}
+ return o}
+const bPickAudio=(a,g)=>{const l=a.filter(x=>!g||x.group==g);return l.find(x=>x.def)||l[0]||a[0]||null};
+
+/* ---- thống kê: mọi con số lấy từ request thật ---- */
+function bSum(recs,declared){
+ const rs=recs.filter(r=>!r.warm),cnt=rs.filter(r=>!r.aborted&&!r.skipped),okr=cnt.filter(r=>r.ok),bad=cnt.length-okr.length;
+ const data=rs.filter(r=>r.data&&r.ok&&!r.truncated&&!r.skipped);
+ const st={};cnt.forEach(r=>{const k=r.status||"ERR";st[k]=(st[k]||0)+1});
+ const rounds=new Map();data.forEach(r=>{const a=rounds.get(r.round)||[];a.push(r);rounds.set(r.round,a)});
+ let by=0,wall=0,par=1;
+ for(const a of rounds.values()){par=Math.max(par,a.length);by+=a.reduce((x,r)=>x+r.bytes,0);wall+=Math.max(...a.map(r=>r.t1))-Math.min(...a.map(r=>r.t0+r.ttfb))}
+ const avg=wall>=1?by*8/(wall*1000):null,mb=data.map(r=>r.mbps).filter(v=>v!=null);
+ let peak=null;
+ if(par>1){const d=[];data.forEach(r=>{if(r.samples)for(let i=1;i<r.samples.length;i++)d.push([r.samples[i][0],r.samples[i][1]-r.samples[i-1][1]])});
+  if(d.length){d.sort((a,b)=>a[0]-b[0]);let c=0;const s=[[Math.min(...data.map(r=>r.t0+r.ttfb)),0]];for(const x of d){c+=x[1];s.push([x[0],c])}peak=bPeak(s)}}
+ else{const p=data.map(r=>r.peak).filter(v=>v!=null);peak=p.length?Math.max(...p):null}
+ const tf=okr.map(r=>r.ttfb).filter(v=>v!=null),du=okr.map(r=>r.total).filter(v=>v!=null);
+ const conn=okr.filter(r=>r.src=="rt"&&r.conn>0).map(r=>r.conn);
+ const man=rs.filter(r=>r.type=="master"||r.type=="media").map(r=>({t:r.type,ms:r.ok?r.total:null}));
+ const head=declared&&avg!=null?avg/declared:null;
+ return{n:cnt.length,ok:okr.length,fail:bad,errRate:cnt.length?bad/cnt.length:null,bytes:rs.reduce((a,r)=>a+r.bytes,0),nData:data.length,par,
+  avg,peak,max:mb.length?Math.max(...mb):null,mbP50:bQ(mb,.5),mbP95:bQ(mb,.95),nMb:mb.length,
+  tfP50:bQ(tf,.5),tfP95:bQ(tf,.95),duP50:bQ(du,.5),duP95:bQ(du,.95),nTf:tf.length,
+  rt:okr.filter(r=>r.src=="rt").length,hdr:okr.filter(r=>r.src=="hdr").length,conn:bQ(conn,.5),reuse:okr.filter(r=>r.src=="rt"&&r.conn===0).length,
+  st,cache:[...new Set(rs.map(r=>r.cache).filter(Boolean))],man,declared:declared||null,head}}
+const bCmp=r=>({t:r.type,p:r.path,s:r.status,b:r.bytes,tf:r.ttfb==null?null:+r.ttfb.toFixed(1),sr:r.src,tt:r.total==null?null:+r.total.toFixed(1),m:r.mbps==null?null:+r.mbps.toFixed(2),pk:r.peak==null?null:+r.peak.toFixed(2),c:r.cache,n:r.note||r.err||"",w:r.warm?1:0,a:r.aud?1:0});
+
+/* ---- Health Check: so với mốc là lịch sử của chính thiết bị này ---- */
+function bHealth(recs,siteId,declared){
+ const pings=recs.filter(r=>r.type=="ping"),okp=pings.filter(r=>r.ok);
+ const med=bQ(okp.map(r=>r.ttfb),.5);
+ const probe={};["master","media","init","seg"].forEach(t=>{probe[t]=recs.find(r=>r.type==t)});
+ const probed=!!probe.master,seg=probe.seg;
+ const probeFail=["master","media","seg"].some(t=>probe[t]&&!probe[t].ok);
+ const segMbps=seg&&seg.ok?seg.mbps:null,headroom=segMbps!=null&&declared?segMbps/declared:null;
+ const base=B.hist.filter(h=>h.mode=="health"&&h.site==siteId&&h.health&&h.health.v!="bad"&&h.health.ttfb!=null).slice(0,20).map(h=>h.health.ttfb);
+ const bmed=bQ(base,.5),ratio=base.length>=5&&bmed>0&&med!=null&&med-bmed>=50?med/bmed:null;   // chênh dưới 50 ms coi là nhiễu
+ const why=[];let v;
+ const fails=pings.length-okp.length,http5=recs.some(r=>r.status==429||r.status>=500);
+ if(!pings.length)return null;
+ if(fails>=2||probeFail||http5){v="bad";
+  if(fails>=2)why.push(`${fails}/${pings.length} ping thất bại`);
+  if(probeFail)why.push("Không tải được playlist/segment HLS: "+recs.filter(r=>["master","media","seg"].includes(r.type)&&!r.ok).map(r=>BKIND[r.type]+" "+(r.status?"HTTP "+r.status:r.err)).join(", "));
+  if(http5)why.push("Site trả HTTP 429 hoặc 5xx")}
+ else{
+  if(fails==1)why.push("1 ping thất bại");
+  if(headroom!=null&&headroom<1.5)why.push(`Dư địa tải so với bitrate khai báo thấp: ${bN(headroom,1)}× (dưới 1,5×, dễ giật khi phát)`);
+  if(ratio!=null&&ratio>=1.5)why.push(`TTFB ${bN(med,0)} ms, gấp ${bN(ratio,1)}× mốc ${bN(bmed,0)} ms (và chênh ít nhất 50 ms)${ratio>=3?", chậm bất thường":""}`);
+  v=why.length?"warn":base.length<5?"unk":"ok";
+  if(v=="unk")why.push(`Chưa đủ mốc để so: mới có ${base.length}/5 lần kiểm tra trước của site này`);
+  if(!probed)why.push("Site chưa có phim nên bỏ qua kiểm tra HLS")}
+ return{v,ttfb:med,okP:okp.length,nP:pings.length,headroom,segMbps,base:{n:base.length,med:bmed},ratio,why,
+  probe:Object.fromEntries(Object.entries(probe).map(([k,r])=>[k,r?(r.ok?"OK":r.status?"HTTP "+r.status:"Lỗi"):null]))}}
+
+/* ---- các chế độ chạy ---- */
+async function bRunFile(run,site,cfg){
+ const url=site.url+"/bench/"+cfg.size+"MB.bin",F=t=>{if(!run.reason&&!run.fail)run.fail=t};
+ const w=await bReq(run,url,{type:"warm",method:"HEAD",warm:true,round:0});
+ if(!w)return;
+ if(!w.ok){F(w.status==404?"Site này chưa có file /bench/"+cfg.size+"MB.bin. Cần deploy bản vá web/bench rồi dựng lại site.":"Không kết nối được tới site ("+(w.status?"HTTP "+w.status:w.err)+")");return}
+ run.planned=1+cfg.rep*cfg.par;
+ const tasks=Array.from({length:cfg.rep},()=>round=>Promise.all(Array.from({length:cfg.par},()=>bReq(run,url,{type:"file",data:true,round}))));
+ for(const t of tasks){if(run.reason)break;await t(++run.rseq)}}
+async function bRunHls(run,f,cfg){
+ const F=t=>{if(!run.reason&&!run.fail)run.fail=t};
+ const m=await bReq(run,f.master,{type:"master",text:true});if(!m)return;
+ if(!m.ok){F("Không tải được master.m3u8 ("+(m.status?"HTTP "+m.status:m.err)+")");return}
+ const pm=bMaster(m.text,f.master),v=pm.vars.find(x=>x.uri==cfg.rendUri)||pm.vars[0];
+ if(!v){F("Master không có rendition nào");return}
+ run.declared=(v.avg||v.bw)/1e6||0;
+ const mr=await bReq(run,v.uri,{type:"media",text:true});if(!mr)return;
+ if(!mr.ok){F("Không tải được media playlist ("+(mr.status?"HTTP "+mr.status:mr.err)+")");return}
+ const vp=bMedia(mr.text,v.uri);
+ if(vp.range){F("Playlist dùng EXT-X-BYTERANGE, bản đo này chưa hỗ trợ");return}
+ if(!vp.segs.length){F("Media playlist không có segment");return}
+ let ap=null;
+ if(cfg.aud){const a=bPickAudio(pm.audio,v.audio);if(a){const x=await bReq(run,a.uri,{type:"media",text:true});if(x&&x.ok){ap=bMedia(x.text,a.uri);if(ap.range||!ap.segs.length)ap=null}}}
+ if(vp.init)await bReq(run,vp.init,{type:"init"});
+ if(ap&&ap.init)await bReq(run,ap.init,{type:"init"});
+ const N=Math.min(cfg.seg,vp.segs.length),tasks=[];
+ for(let i=0;i<N;i++){const s=vp.segs[i];tasks.push(round=>bReq(run,s.url,{type:"seg",data:true,round,dur:s.dur}));
+  if(ap&&ap.segs[i]){const a=ap.segs[i];tasks.push(round=>bReq(run,a.url,{type:"seg",data:true,round,dur:a.dur,aud:1}))}}
+ run.planned=run.recs.length+tasks.length;
+ await bBatch(run,tasks,cfg.par)}
+async function bRunHealth(run,site,f){
+ const url=site.url+"/catalog/index.json";
+ run.planned=5+(f?4:0);
+ for(let i=0;i<5&&!run.reason;i++)await bReq(run,url,{type:"ping",round:++run.rseq});
+ if(run.reason||!f)return;
+ const m=await bReq(run,f.master,{type:"master",text:true});if(!m||!m.ok)return;
+ const v=bMaster(m.text,f.master).vars[0];if(!v)return;
+ run.declared=(v.avg||v.bw)/1e6||0;
+ const mr=await bReq(run,v.uri,{type:"media",text:true});if(!mr||!mr.ok)return;
+ const vp=bMedia(mr.text,v.uri);
+ if(vp.init)await bReq(run,vp.init,{type:"init"});
+ if(vp.segs[0]&&!vp.range)await bReq(run,vp.segs[0].url,{type:"seg",data:true,round:++run.rseq,dur:vp.segs[0].dur})}
+
+async function bStart(){
+ if(B.run&&B.run.active)return;
+ if(B.mode=="hist")return;
+ bNorm();
+ const site=S.sites.find(s=>s.site==B.site&&s.url);if(!site)return say("Chưa chọn site nào có thể đo");
+ const f=S.films.find(x=>x.id==B.vid&&x.site==B.site)||null;
+ const health=B.mode=="health";
+ if(B.mode=="hls"&&!f)return say("Chọn một video trong catalog");
+ if(B.mode=="hls"&&!(B.info&&B.info.st=="ok"&&B.info.vid==B.vid))return say("Đang đọc playlist, chờ một chút rồi bấm lại");
+ const v=B.mode=="hls"?B.info.vars[B.rend]||B.info.vars[0]:null;
+ const cfg={size:B.size,rep:B.rep,par:health?1:B.par,seg:B.seg,aud:B.aud,rendUri:v?v.uri:""};
+ const lim=health?{maxMB:50,maxReq:14,maxSec:60}:{maxMB:B.maxMB,maxReq:B.maxReq,maxSec:B.maxSec};
+ const run={mode:B.mode,active:true,ctrl:new AbortController(),recs:[],started:0,fails:0,claimed:0,pending:0,rseq:0,planned:0,reason:"",kind:"",fail:"",declared:0,
+  maxBytes:lim.maxMB*1e6,maxReq:lim.maxReq,stopOnFail:!health,t0:Date.now()};
+ run.room=cl=>run.claimed+run.pending+cl<=run.maxBytes;
+ run.halt=(why,kind)=>{if(run.reason)return;run.reason=why;run.kind=kind||"limit";run.ctrl.abort()};
+ run.ui=()=>{if(S.tab=="toc-do-cdn")bRes()};
+ B.run=run;B.last=null;B.open=null;
+ try{performance.setResourceTimingBufferSize(2000);performance.clearResourceTimings()}catch{}
+ const timer=setTimeout(()=>run.halt("Hết thời gian tối đa ("+lim.maxSec+" giây)"),lim.maxSec*1e3);
+ run.tick=setInterval(()=>run.ui(),1000);
+ if(S.tab=="toc-do-cdn"){bCfg();bRes()}
+ try{
+  if(B.mode=="file")await bRunFile(run,site,cfg);
+  else if(B.mode=="hls")await bRunHls(run,f,cfg);
+  else await bRunHealth(run,site,f);
+ }catch(e){if(!run.fail)run.fail="Lỗi nội bộ: "+e.message}
+ clearTimeout(timer);clearInterval(run.tick);run.active=false;
+ const sum=bSum(run.recs,run.declared);
+ const status=run.fail?"failed":run.kind=="user"?"stopped":run.reason?(run.kind=="error"?"failed":"stopped"):"done";
+ const s={id:Date.now().toString(36),at:new Date().toISOString(),v:BV,mode:run.mode,site:site.site,project:site.project,
+  label:B.mode=="file"?cfg.size+" MB":B.mode=="hls"?(f.title+" · "+(v.res||"?")+(cfg.aud?" + audio":"")):"5 ping"+(f?" + HLS":""),
+  cfg:{size:B.mode=="file"?cfg.size:null,rep:B.mode=="file"?cfg.rep:null,par:cfg.par,seg:B.mode=="hls"?cfg.seg:null,aud:B.mode=="hls"?cfg.aud:null,rend:v?(v.res||"?"):null,vid:f?f.id:null,maxMB:lim.maxMB,maxReq:lim.maxReq,maxSec:lim.maxSec},
+  ctx:{ua:navigator.userAgent.slice(0,140),conn:B.conn,net:(navigator.connection&&navigator.connection.effectiveType)||""},
+  status,reason:run.fail||run.reason||"",sum,reqs:run.recs.map(bCmp)};
+ if(health&&run.kind!="user"){const h=bHealth(run.recs,site.site,run.declared);if(h)s.health=h}
+ run.recs.forEach(r=>{r.samples=null});
+ B.last=s;
+ if(run.recs.some(r=>!r.aborted)){B.hist.unshift(s);B.hist=B.hist.slice(0,60);
+  let h=B.hist;while(h.length&&!bSave("hist",h))h=h.slice(0,-1);if(h.length<B.hist.length)say("Bộ nhớ trình duyệt đầy, đã bỏ bớt lịch sử cũ");B.hist=h}
+ if(S.tab=="toc-do-cdn"){bCfg();bRes()}}
+
+/* ---- thông tin playlist của phim đang chọn (chỉ đọc, không tính vào kết quả) ---- */
+async function bGet(url){const r=await fetch(url,{cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer"});if(!r.ok)throw new Error("HTTP "+r.status);return r.text()}
+async function bInfo(){
+ const f=S.films.find(x=>x.id==B.vid);if(!f)return;const tok=++B.tok,vid=B.vid;
+ B.info={st:"load",vid};bCfg();
+ try{
+  const pm=bMaster(await bGet(f.master),f.master);
+  if(tok!=B.tok)return;
+  if(!pm.vars.length)throw new Error("Master không có rendition");
+  B.info={st:"ok",vid,film:f,vars:pm.vars,audio:pm.audio,media:null,mst:"load"};B.rend=Math.min(B.rend,pm.vars.length-1);bCfg();
+  await bMediaInfo(tok)}
+ catch(e){if(tok==B.tok){B.info={st:"err",vid,msg:"Không đọc được master.m3u8: "+e.message+" (kiểm tra CORS hoặc link)"};bCfg()}}}
+async function bMediaInfo(tok){
+ const i=B.info;if(!i||i.st!="ok")return;const v=i.vars[B.rend]||i.vars[0];tok=tok||++B.tok;i.mst="load";i.media=null;bCfg();
+ try{const m=bMedia(await bGet(v.uri),v.uri);if(tok!=B.tok||B.info!==i)return;i.media=m;i.mst="ok"}
+ catch(e){if(tok==B.tok&&B.info===i)i.mst="err"}
+ if(B.info===i)bCfg()}
+const bNeedInfo=()=>{if(B.mode=="hls"&&B.vid&&(!B.info||B.info.vid!=B.vid)&&!(B.info&&B.info.st=="load"))bInfo()};
+
+/* ---------- giao diện ---------- */
+function bInfoHtml(){const i=B.info;if(!i)return"";
+ if(i.st=="load")return'<p class="mut">Đang đọc playlist…</p>';
+ if(i.st=="err")return`<p class="bad">${esc(i.msg)}</p>`;
+ const v=i.vars[B.rend]||i.vars[0],m=i.media,seg0=m&&m.segs[0]?m.segs[0].dur:0;
+ const row=(a,b)=>`<div><span>${a}</span><b>${b}</b></div>`;
+ return`<div class="info">${row("Phim",esc(i.film.title))}${row("Độ phân giải",esc(v.res||"N/A"))}
+ ${row("Bitrate khai báo",v.avg||v.bw?`${bN((v.avg||v.bw)/1e6,2)} Mbps trung bình${v.avg&&v.bw?`, đỉnh ${bN(v.bw/1e6,2)} Mbps`:""}`:"N/A")}
+ ${row("Codecs",esc(v.codecs||"N/A"))}
+ ${row("Số segment",i.mst=="ok"?m.segs.length:i.mst=="load"?"Đang đọc…":"N/A")}
+ ${row("Thời lượng segment",i.mst=="ok"?`${bN(seg0,1)} giây${m.target?` (tối đa ${m.target})`:""}`:"N/A")}
+ ${row("Tổng thời lượng",i.mst=="ok"?dur(m.total):"N/A")}
+ ${row("Audio",i.audio.length?esc(i.audio.map(a=>a.name).join(", "))+" (rendition riêng)":"Gộp trong segment video")}
+ ${row("Dung lượng segment","Chưa biết trước (Pages không hỗ trợ Range), đo khi chạy")}</div>`}
+function bCfg(){
+ const el=$("#bcfg");if(!el)return;
+ const run=B.run&&B.run.active,dis=run?" disabled":"";
+ const sites=S.sites.filter(s=>s.url);
+ if(!sites.some(s=>s.site==B.site))B.site=sites.length?sites[0].site:null;
+ const films=S.films.filter(f=>f.site==B.site).sort((a,b)=>a.title.localeCompare(b.title,"vi",{numeric:true}));
+ if(!films.some(f=>f.id==B.vid))B.vid=films.length?films[0].id:"";
+ const tabs=`<div class="chips">${Object.entries(BMODE).map(([k,v])=>`<button data-b="mode" data-id="${k}" aria-pressed="${B.mode==k}">${v}</button>`).join("")}</div>`;
+ if(B.mode=="hist"){el.innerHTML=tabs;return}
+ if(!sites.length){el.innerHTML=tabs+'<div class="card"><p class="mut">Chưa có site nào có phim, nên chưa có địa chỉ để đo. Thêm một phim trước, số liệu site xuất hiện sau job đầu tiên.</p></div>';return}
+ const sel=(k,opts,v)=>`<select class="in" data-bi="${k}"${dis}>${opts.map(([a,b])=>`<option value="${esc(a)}"${String(a)==String(v)?" selected":""}>${esc(b)}</option>`).join("")}</select>`;
+ const fld=(l,h)=>`<div class="fld"><label>${l}</label>${h}</div>`;
+ const num=(k,l,min,max,u)=>fld(l+` <small>(${min}–${max}${u})</small>`,`<input class="in" type="number" inputmode="numeric" data-bi="${k}" min="${min}" max="${max}" value="${B[k]}"${dis}>`);
+ const par=sel("par",[[1,"Tuần tự (mặc định)"],[2,"Song song 2 luồng"],[4,"Song song 4 luồng"],[6,"Song song 6 luồng"]],B.par);
+ const vsel=fld(B.mode=="health"?"Phim để thử HLS":"Video",films.length?sel("vid",films.map(f=>[f.id,f.title]),B.vid):'<input class="in" disabled value="Site chưa có phim">');
+ let f1=fld("CDN site",sel("site",sites.map(s=>[s.site,`${s.project} · ${s.movies} phim`]),B.site));
+ let body="",plan="";
+ if(B.mode=="health"){body=f1+vsel;plan=`Kiểm tra gồm 5 request nhỏ tới <code>/catalog/index.json</code>${films.length?", rồi master, playlist, init và 1 segment đầu của phim đã chọn":""}.`;}
+ else if(B.mode=="file"){
+  const tot=B.rep*B.par*B.size;
+  body=f1+fld("Cỡ file",sel("size",[[1,"1 MB"],[5,"5 MB"],[10,"10 MB"],[25,"25 MB"]],B.size))+fld("Số lượt",sel("rep",[1,3,5,10].map(x=>[x,x+" lượt"]),B.rep))+fld("Tải song song",par);
+  plan=`Gồm 1 request HEAD làm nóng kết nối (không tính vào thống kê), rồi ${B.rep} lượt × ${B.par} luồng = ${B.rep*B.par} request, khoảng ${tot} MB.${tot>B.maxMB?` <span class="warn">Vượt giới hạn ${B.maxMB} MB nên sẽ dừng sớm.</span>`:""}`;}
+ else{
+  body=f1+vsel+(B.info&&B.info.st=="ok"?fld("Rendition",sel("rend",B.info.vars.map((v,i)=>[i,`${v.res||"?"} · ${bN((v.avg||v.bw)/1e6,2)} Mbps khai báo`]),B.rend)):"")
+   +num("seg","Số segment tối đa mỗi luồng",1,30," segment")+fld("Tải song song",par)
+   +`<div class="fld"><label>Audio</label><label style="display:flex;gap:10px;align-items:center;font-weight:400"><input type="checkbox" data-bi="aud" ${B.aud?"checked":""}${dis}>Tải cả audio và init nếu có</label></div>`;
+  plan=`Đo master, media playlist, init và tối đa ${B.seg} segment đầu${B.aud?" (kèm audio nếu rendition riêng)":""}. Không phát video, không tải toàn bộ phim.`;}
+ const lim=B.mode=="health"?"Giới hạn cố định: 14 request, 50 MB, 60 giây.":`Giới hạn phiên: tối đa ${B.maxReq} request, ${B.maxMB} MB, ${B.maxSec} giây.`;
+ const limits=B.mode=="health"?"":num("maxReq","Số request tối đa",1,100,"")+num("maxMB","Tổng dung lượng tối đa",1,500," MB")+num("maxSec","Thời gian tối đa",10,600," giây");
+ el.innerHTML=tabs+`<div class="card"><div class="bgrid">${body}${limits}${fld("Loại kết nối của bạn <small>(tự chọn, để so sánh)</small>",sel("conn",Object.entries(BCONN),B.conn))}</div>
+ ${B.mode=="hls"?`<div style="margin-top:16px">${bInfoHtml()}</div>`:""}
+ <p class="bnote" style="margin-top:14px">${plan}<br>${lim} Mỗi request tối đa ${BTO/1000} giây. Tự dừng khi 2 lỗi liên tiếp hoặc gặp HTTP 429/503. Chỉ nên đo site thuộc hệ thống của bạn.</p>
+ <div class="tools" style="margin-top:16px"><button class="btn pri" data-b="start"${dis||(B.mode=="hls"&&!(B.info&&B.info.st=="ok")?" disabled":"")}>${ic("play")}Start Test</button><button class="btn bad" data-b="stop"${run?"":" disabled"}>${ic("x")}Stop Test</button></div></div>`}
+
+function bTable(rows){
+ if(!rows.length)return"";
+ const hdr=rows.some(r=>r.sr=="hdr"&&!r.w);
+ return`<div class="tbl bw"><table class="bt"><thead><tr><th>#</th><th>Loại</th><th>Đường dẫn</th><th>HTTP</th><th>Byte</th><th>TTFB ms</th><th>Tổng ms</th><th>Mbps</th><th>Peak</th><th>Cache</th><th>Ghi chú</th></tr></thead><tbody>
+ ${rows.map((r,i)=>`<tr class="${r.s>=200&&r.s<300?"":"x"}"><td>${i+1}</td><td>${BKIND[r.t]||r.t}${r.a?" (audio)":""}</td><td title="${esc(r.p)}">${esc(r.p.length>46?"…"+r.p.slice(-45):r.p)}</td><td class="${r.s>=200&&r.s<300?"":"bad"}">${r.s||"ERR"}</td><td>${r.b?bB(r.b):"0"}</td><td>${bN(r.tf,0)}${r.sr=="hdr"?"~":""}</td><td>${bN(r.tt,0)}</td><td>${r.w||!r.m?"N/A":bN(r.m,1)}</td><td>${r.pk==null?"N/A":bN(r.pk,1)}</td><td>${esc(r.c||"N/A")}</td><td>${esc(r.n||(r.w?"không tính vào thống kê":""))}</td></tr>`).join("")}</tbody></table></div>
+ <p class="bnote">${hdr?"~ TTFB ước lượng bằng thời điểm nhận header, vì trình duyệt không cho đọc Resource Timing của site khác (thiếu Timing-Allow-Origin). ":""}Mbps = byte nhận × 8 ÷ thời gian truyền (tổng trừ TTFB). N/A = trình duyệt không đo được hoặc request quá ngắn.</p>`}
+function bCards(m,mode){
+ const c=(t,v,s,cls="")=>`<div class="card st bst"><small>${t}</small><b class="${cls}">${v}</b><span class="mut" style="font-weight:400">${s}</span></div>`;
+ const ms=(v,d=0)=>v==null?"N/A":NUM(v,d);
+ const stx=Object.entries(m.st).map(([k,v])=>`${k}×${v}`).join(", ")||"-";
+ const man=m.man.length?m.man.map(x=>`${x.t=="master"?"master":"playlist"} ${x.ms==null?"lỗi":ms(x.ms)+" ms"}`).join(" · "):"";
+ const cards=[
+  c("Average Download Mbps",bN(m.avg,1),m.nData?`${m.nData} request dữ liệu · ${m.par>1?`đồng hồ thực, ${m.par} luồng`:"tổng byte ÷ tổng thời gian truyền"}`:"Chưa có request dữ liệu"),
+  c("Peak Mbps",bN(m.peak,1),m.peak!=null?`cửa sổ trượt ${BW} ms · nhanh nhất một request: ${bN(m.max,1)}`:m.nData?`N/A: mỗi request ngắn hơn cửa sổ ${BW} ms · nhanh nhất một request: ${bN(m.max,1)}`:"N/A"),
+  c("Mbps p50 / p95",`${bN(m.mbP50,1)} / ${bN(m.mbP95,1)}`,`giữa ${m.nMb} request${m.nMb&&m.nMb<20?" · ít mẫu, p95 gần bằng giá trị lớn nhất":""}`),
+  c("TTFB p50 / p95",`${ms(m.tfP50)} / ${ms(m.tfP95)} ms`,m.tfP50==null?"N/A":m.hdr?`${m.hdr} request ≈ thời điểm nhận header${m.rt?`, ${m.rt} theo Resource Timing`:""} · n=${m.nTf}`:`Resource Timing · n=${m.nTf}`),
+  c("Total Duration p50 / p95",`${ms(m.duP50)} / ${ms(m.duP95)} ms`,"từ lúc gửi request đến khi tải xong"),
+  c("Total Downloaded",bB(m.bytes),`${m.n} request, byte thực nhận`),
+  c("HTTP / lỗi",`${m.ok}/${m.n} OK`,`lỗi ${m.errRate==null?"N/A":NUM(100*m.errRate,1)+"%"} · ${esc(stx)}`,m.fail?"bad":"ok"),
+  c("Cache Status",m.cache.length?esc(m.cache.join(", ")):"N/A",m.cache.length?"đọc từ header cf-cache-status":"N/A: server không cho trình duyệt đọc cf-cache-status"),
+  c("Kết nối TCP+TLS",m.conn!=null?ms(m.conn)+" ms":"N/A",m.conn!=null?"trung vị, Resource Timing":m.rt&&m.reuse?"đã dùng lại kết nối (0 ms)":"N/A: thiếu Timing-Allow-Origin")];
+ if(mode=="hls")cards.push(c("Manifest Timing",man?`<span style="font-size:20px">${esc(man)}</span>`:"N/A","thời gian tải playlist"),
+  c("Dư địa so với bitrate",m.head!=null?bN(m.head,1)+"×":"N/A",m.head!=null?`tải ${bN(m.avg,1)} Mbps ÷ bitrate khai báo ${bN(m.declared,2)} Mbps. Không phải công suất tối đa của CDN`:"cần bitrate khai báo và segment đã tải"));
+ return`<div class="bgrid2">${cards.join("")}</div>`}
+function bHealthCard(h){
+ const [lb,cl]=BHV[h.v],row=(a,b)=>`<div><span>${a}</span><b>${b}</b></div>`;
+ return`<div class="card"><small>Kết luận</small><h1 class="${cl}" style="font-size:36px">${lb}</h1>
+ <ul class="bnote" style="margin:10px 0 14px 18px">${h.why.map(x=>`<li>${esc(x)}</li>`).join("")||"<li>Không có điểm bất thường so với mốc.</li>"}</ul>
+ <div class="info">${row("Ping thành công",`${h.okP}/${h.nP}`)}${row("TTFB trung vị hiện tại",h.ttfb==null?"N/A":bN(h.ttfb,0)+" ms")}
+ ${row("Mốc của thiết bị này",h.base.n?`${bN(h.base.med,0)} ms (trung vị ${h.base.n} lần gần nhất)${h.base.n<5?", chưa đủ 5 lần":""}`:"Chưa có")}
+ ${row("HLS",h.probe.master?Object.entries(h.probe).filter(([,v])=>v).map(([k,v])=>`${BKIND[k]} ${v}`).join(" · "):"Chưa chạy (site chưa có phim hoặc phép đo dừng sớm)")}
+ ${row("Tốc độ segment đầu",h.segMbps==null?"N/A":bN(h.segMbps,1)+" Mbps")}${row("Dư địa so với bitrate khai báo",h.headroom==null?"N/A":bN(h.headroom,1)+"×")}</div>
+ <p class="bnote" style="margin-top:10px">Kết quả chỉ phản ánh tuyến mạng từ thiết bị này tới site ở thời điểm đo.</p></div>`}
+function bNotes(mode){return`<details class="card bnote"><summary style="cursor:pointer;font-weight:600;color:var(--fg)">Cách tính và giới hạn của phép đo</summary>
+ <p>Mọi số liệu lấy từ request thật của trình duyệt này. Không có số giả lập.</p>
+ <p><b>Mbps</b> = byte thực nhận × 8 ÷ (thời gian truyền × 1.000.000), thời gian truyền = tổng thời gian trừ TTFB. Tốc độ phiên là tổng byte ÷ tổng thời gian truyền (không lấy trung bình cộng các tốc độ); khi tải song song là tổng byte ÷ thời gian đồng hồ thực của mỗi lượt. Chỉ tính request dữ liệu (segment hoặc file), không tính playlist và init.</p>
+ <p><b>Peak</b> là tốc độ cao nhất trong cửa sổ trượt ${BW} ms trên dòng byte nhận được; phụ thuộc thiết bị, mạng, trình duyệt và thời điểm. Request ngắn hơn cửa sổ thì không có Peak.</p>
+ <p><b>p50 / p95</b> là phân vị hạng gần nhất (nearest-rank) giữa các request; mỗi thẻ ghi rõ đại lượng và số mẫu.</p>
+ <p><b>TTFB</b> lấy từ Resource Timing khi site cho phép (<code>Timing-Allow-Origin</code>), nếu không thì ước lượng bằng thời điểm nhận header (đánh dấu ~). Không đọc được DNS, kết nối hay cache status thì hiện N/A, không suy ra từ thời gian tổng.</p>
+ <p><b>Cache</b>: chỉ hiện khi header <code>cf-cache-status</code> đọc được. Lượt đầu sau khi deploy có thể chưa nằm trong cache edge.</p>
+ <p>${mode=="hls"?"Bitrate khai báo của video là tốc độ phát dự kiến, không phải tốc độ tải tối đa của CDN; tỷ lệ dư địa chỉ để tham khảo. ":""}Đo từ một thiết bị chỉ phản ánh tuyến từ thiết bị đó tới CDN, không phải năng lực toàn mạng Cloudflare. Request luôn tắt cache trình duyệt (<code>no-store</code>).</p></details>`}
+function bRes(){
+ const el=$("#bres");if(!el)return;
+ if(B.mode=="hist"){el.innerHTML=bHist();return}
+ const run=B.run&&B.run.active?B.run:null,s=run?null:(B.last&&B.last.mode==B.mode?B.last:null);
+ if(!run&&!s){el.innerHTML='<div class="card"><p class="mut">Chưa có kết quả cho chế độ này. Chọn thông số rồi bấm Start Test; phép đo chỉ chạy khi bạn bấm. Các lần đo cũ nằm ở tab Lịch sử.</p></div>';return}
+ const mode=run?run.mode:s.mode,rows=run?run.recs.map(bCmp):s.reqs,sum=run?bSum(run.recs,run.declared):s.sum;
+ const done=rows.length,pl=run?run.planned:0;
+ let top;
+ if(run){const [lb,cl]=BST.run;top=`<div class="card"><div class="tools"><span class="chip ${cl}">${lb}</span><span>Request ${done}${pl?"/"+pl:""} · đã nhận ${bB(run.claimed)} · ${dur((Date.now()-run.t0)/1e3)}</span></div><div class="bar" style="margin-top:12px"><i style="width:${pl?Math.min(100,100*done/pl):8}%"></i></div></div>`}
+ else{const [lb,cl]=BST[s.status];top=`<div class="card"><div class="tools"><span class="chip ${cl}">${lb}</span><span class="mut">${esc(BMODE[s.mode])} · ${esc(s.project)} · ${esc(s.label)} · ${new Date(s.at).toLocaleString("vi")}</span></div>${s.reason?`<p class="${s.status=="failed"?"bad":"warn"}" style="margin:10px 0 0">${esc(s.reason)}</p>`:""}</div>`}
+ el.innerHTML=top+(!run&&s.health?bHealthCard(s.health):"")+(sum.n?bCards(sum,mode):"")+bTable(rows)+bNotes(mode)}
+
+/* ---------- lịch sử, so sánh, xuất ---------- */
+function bCsv(){
+ const cols=["at","mode","site","label","parallel","connection","requests","mb","avg_mbps","peak_mbps","mbps_p50","mbps_p95","ttfb_p50_ms","ttfb_p95_ms","error_rate","status","version"];
+ const q=v=>{v=v==null?"":String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+ return"﻿"+[cols.join(","),...B.hist.map(h=>[h.at,h.mode,h.project,h.label,h.cfg.par,h.ctx.conn,h.sum.n,(h.sum.bytes/1e6).toFixed(3),h.sum.avg==null?"":h.sum.avg.toFixed(2),h.sum.peak==null?"":h.sum.peak.toFixed(2),h.sum.mbP50==null?"":h.sum.mbP50.toFixed(2),h.sum.mbP95==null?"":h.sum.mbP95.toFixed(2),h.sum.tfP50==null?"":h.sum.tfP50.toFixed(1),h.sum.tfP95==null?"":h.sum.tfP95.toFixed(1),h.sum.errRate==null?"":h.sum.errRate.toFixed(3),h.status,h.v].map(q).join(","))].join("\n")}
+function bDl(name,mime,text){const u=URL.createObjectURL(new Blob([text],{type:mime})),a=document.createElement("a");a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1e4)}
+function bCompare(a,b){
+ const w=[],d=(k,l,x,y)=>{if(String(x??"")!=String(y??""))w.push(l)};
+ d(0,"chế độ đo",a.mode,b.mode);d(0,"cỡ file / video / rendition",a.label,b.label);d(0,"số luồng song song",a.cfg.par,b.cfg.par);d(0,"loại kết nối",a.ctx.conn,b.ctx.conn);d(0,"trình duyệt hoặc thiết bị",a.ctx.ua,b.ctx.ua);d(0,"phiên bản benchmark",a.v,b.v);
+ const R=(l,f)=>`<tr><td>${l}</td><td>${f(a)}</td><td>${f(b)}</td></tr>`;
+ return`<div class="card"><h2>So sánh hai lần đo</h2>${w.length?`<p class="warn">Hai lần đo khác nhau về: ${w.join(", ")}. Không nên so sánh trực tiếp.</p>`:'<p class="ok">Cấu hình giống nhau, so sánh được.</p>'}
+ <div class="bw"><table class="bt"><thead><tr><th style="text-align:left">Chỉ số</th><th>Lần A</th><th>Lần B</th></tr></thead><tbody>
+ ${R("Thời điểm",h=>new Date(h.at).toLocaleString("vi"))}${R("Site",h=>esc(h.project))}${R("Chế độ · nhãn",h=>esc(BMODE[h.mode]+" · "+h.label))}${R("Luồng · kết nối",h=>h.cfg.par+" · "+esc(BCONN[h.ctx.conn]||"Không nêu"))}
+ ${R("Average Mbps",h=>bN(h.sum.avg,1))}${R("Peak Mbps",h=>bN(h.sum.peak,1))}${R("Mbps p50 / p95",h=>bN(h.sum.mbP50,1)+" / "+bN(h.sum.mbP95,1))}${R("TTFB p50 / p95 ms",h=>bN(h.sum.tfP50,0)+" / "+bN(h.sum.tfP95,0))}
+ ${R("Tổng đã tải",h=>bB(h.sum.bytes))}${R("Lỗi",h=>h.sum.errRate==null?"N/A":NUM(100*h.sum.errRate,1)+"%")}</tbody></table></div></div>`}
+function bHist(){
+ const h=B.hist;if(!h.length)return'<div class="card"><p class="mut">Chưa có lần đo nào trên trình duyệt này. Lịch sử lưu cục bộ, chỉ chứa đường dẫn rút gọn, không có token hay URL đầy đủ.</p></div>';
+ const rows=h.map(x=>{const[lb,cl]=BST[x.status];return`<tr data-b="open" data-id="${x.id}" style="cursor:pointer"><td><input type="checkbox" data-b="pick" data-id="${x.id}" ${B.cmp.includes(x.id)?"checked":""} aria-label="Chọn để so sánh"></td><td>${new Date(x.at).toLocaleString("vi",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</td><td>${esc(BMODE[x.mode])}</td><td>${esc(x.project)}</td><td title="${esc(x.label)}">${esc(x.label.length>26?x.label.slice(0,25)+"…":x.label)}</td><td>${x.cfg.par}</td><td>${x.sum.n}</td><td>${bB(x.sum.bytes)}</td><td>${bN(x.sum.avg,1)}</td><td>${bN(x.sum.peak,1)}</td><td>${bN(x.sum.tfP50,0)}</td><td>${x.sum.errRate==null?"N/A":NUM(100*x.sum.errRate,0)+"%"}</td><td class="${cl}">${lb}${x.health?" · "+BHV[x.health.v][0]:""}</td></tr>`}).join("");
+ const o=B.open?h.find(x=>x.id==B.open):null,cmp=B.showCmp&&B.cmp.length==2?bCompare(h.find(x=>x.id==B.cmp[0]),h.find(x=>x.id==B.cmp[1])):"";
+ return`<div class="card"><div class="tools"><button class="btn" data-b="cmp"${B.cmp.length==2?"":" disabled"}>So sánh 2 lần đã chọn</button><button class="btn" data-b="json">Xuất JSON</button><button class="btn" data-b="csv">Xuất CSV</button><button class="btn bad" data-b="clear">Xóa lịch sử</button></div>
+ <p class="bnote" style="margin-top:10px">${h.length} lần đo, lưu trên trình duyệt này. Bấm một dòng để xem từng request.</p></div>
+ ${cmp}<div class="tbl bw"><table class="bt"><thead><tr><th></th><th style="text-align:left">Thời điểm</th><th style="text-align:left">Chế độ</th><th style="text-align:left">Site</th><th style="text-align:left">Nhãn</th><th>Luồng</th><th>Req</th><th>Tải</th><th>Avg Mbps</th><th>Peak</th><th>TTFB p50</th><th>Lỗi</th><th>Trạng thái</th></tr></thead><tbody>${rows}</tbody></table></div>
+ ${o?`<div class="card"><h2>Chi tiết lần đo ${esc(new Date(o.at).toLocaleString("vi"))}</h2><p class="bnote">${esc(BMODE[o.mode])} · ${esc(o.project)} · ${esc(o.label)} · kết nối: ${esc(BCONN[o.ctx.conn]||"Không nêu")}${o.ctx.net?" (trình duyệt báo "+esc(o.ctx.net)+")":""} · phiên bản ${esc(o.v)}<br>${esc(o.ctx.ua)}</p>${o.reason?`<p class="warn">${esc(o.reason)}</p>`:""}</div>${o.health?bHealthCard(o.health):""}${o.sum.n?bCards(o.sum,o.mode):""}${bTable(o.reqs)}`:""}`}
+
+/* ---------- trang và sự kiện ---------- */
+function pBench(){
+ bNorm();
+ $("#page").innerHTML=`<div class="head"><div><h1>CDN Speed Benchmark</h1><p>Đo trực tiếp từ trình duyệt này tới site Pages. Chỉ chạy khi bạn bấm Start.</p></div></div><div id="bcfg"></div><div id="bres"></div>`;
+ B.sig=bSig();bCfg();bRes();bNeedInfo()}
+const bSig=()=>S.sites.map(s=>s.site+":"+s.url+":"+s.movies).join()+"|"+S.films.map(f=>f.id+":"+f.site).join();
+function bSync(){const g=bSig();if(g!=B.sig&&!(B.run&&B.run.active)){B.sig=g;bCfg();bRes();bNeedInfo()}}
+document.addEventListener("click",e=>{const t=e.target.closest("[data-b]");if(!t||t.disabled)return;const a=t.dataset.b,id=t.dataset.id;
+ if(a=="mode"){B.mode=id;bPersist();bCfg();bRes();bNeedInfo()}
+ else if(a=="start")bStart();
+ else if(a=="stop"){if(B.run&&B.run.active)B.run.halt("Bạn đã dừng phép đo","user")}
+ else if(a=="open"){B.open=B.open==id?null:id;bRes()}
+ else if(a=="pick"){const i=B.cmp.indexOf(id);if(i>=0)B.cmp.splice(i,1);else{B.cmp.push(id);if(B.cmp.length>2)B.cmp.shift()}B.showCmp=false;e.stopPropagation();bRes()}
+ else if(a=="cmp"){B.showCmp=true;bRes()}
+ else if(a=="json")bDl("cdn-benchmark.json","application/json",JSON.stringify(B.hist,null,1));
+ else if(a=="csv")bDl("cdn-benchmark.csv","text/csv;charset=utf-8",bCsv());
+ else if(a=="clear"){if(confirm("Xóa toàn bộ lịch sử benchmark trên trình duyệt này?")){B.hist=[];B.cmp=[];B.open=null;bSave("hist",[]);bRes()}}});
+document.addEventListener("change",e=>{const t=e.target.closest("[data-bi]");if(!t)return;const k=t.dataset.bi,v=t.type=="checkbox"?t.checked:t.value;
+ if(k=="site"){const s=S.sites.find(x=>String(x.site)==v);B.site=s?s.site:B.site;B.vid="";B.rend=0;B.info=null}
+ else if(k=="vid"){B.vid=v;B.rend=0;B.info=null}
+ else if(k=="rend"){B.rend=+v;bPersist();bMediaInfo();return}
+ else if(k=="aud")B.aud=v;
+ else if(k=="conn")B.conn=v;
+ else B[k]=+v;
+ bNorm();bPersist();bCfg();bNeedInfo()});
 
 /* ---------- sự kiện ---------- */
 const later=()=>setTimeout(()=>refresh(),3500);
