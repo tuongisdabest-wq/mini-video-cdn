@@ -19,8 +19,6 @@ jobs:
     timeout-minutes: 20
     env:
       PIKPAK_TOKEN: ${{ secrets.PIKPAK_TOKEN }}
-      LINK: ${{ inputs.share_link }}
-      PASS: ${{ inputs.password }}
       CLEANUP: ${{ inputs.cleanup }}
     steps:
       - name: Cài PikPak CLI chính thức
@@ -34,6 +32,8 @@ jobs:
         run: |
           set +e
           export PATH="$HOME/.local/bin:$HOME/.pikpak/bin:$PATH"
+          inp() { python3 -c "import json,os,sys;print(json.load(open(os.environ['GITHUB_EVENT_PATH'])).get('inputs',{}).get(sys.argv[1]) or '')" "$1"; }
+          LINK=$(inp share_link); PASS=$(inp password)
           echo "::add-mask::$LINK"; [ -n "$PASS" ] && echo "::add-mask::$PASS"
           [ -n "$PIKPAK_TOKEN" ] || { echo "::error::Chưa có secret PIKPAK_TOKEN (Settings → Secrets and variables → Actions)"; exit 1; }
 
@@ -87,9 +87,11 @@ jobs:
           H() { python3 /tmp/h.py "$@"; }
           ls_items() { pikpak -F json ls ${1:+"$1"} -l 200 2>/dev/null | H items; }
 
-          ID=$(printf '%s' "$LINK" | sed -E 's#^.*/s/([^/?\#]+).*$#\1#')
+          # Chấp nhận cả khi dán nguyên đoạn "Copy link" của app (link + tên file + lời nhắn): chỉ lấy phần sau /s/
+          ID=$(printf '%s' "$LINK" | grep -oE '/s/[A-Za-z0-9_-]+' | head -1 | sed 's#^/s/##')
+          [ -n "$ID" ] || ID=${LINK%% *}
           echo "::add-mask::$ID"
-          echo "== shareID lấy từ link: dài ${#ID} ký tự (link gốc dài ${#LINK})"
+          echo "== shareID lấy từ link: dài ${#ID} ký tự (nội dung dán vào dài ${#LINK})"
           PARGS=(); [ -n "$PASS" ] && PARGS=(-p "$PASS")
 
           echo; echo "== 1. auth status (hình dạng)"
