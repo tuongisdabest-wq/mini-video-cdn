@@ -8,7 +8,7 @@ on:
         options: [add, delete, redeploy, relabel, backfill, repack]
         default: add
       source_url:
-        description: "add: link Google Drive / Yandex Disk công khai, M3U8 (VOD) hoặc link file trực tiếp. Bị 403 thì dán thêm link trang xem sau link, cách nhau dấu cách (dùng làm Referer)"
+        description: "add: link Google Drive / Yandex Disk công khai, M3U8 (VOD) hoặc link file trực tiếp. Bị 403 thì dán thêm link trang xem sau link, cách nhau dấu cách (dùng làm Referer). PikPak: dán link share của file (cần secret PIKPAK_TOKEN)"
       source_file:
         description: "add (tuỳ chọn, thay cho link): tên file trong release 'source', dưới 2GB"
       video_id:
@@ -111,6 +111,7 @@ jobs:
         if: inputs.action == 'add' && inputs.source_url != ''
         env:
           SOURCE_HEADERS: ${{ secrets.SOURCE_HEADERS }}
+          PIKPAK_TOKEN: ${{ secrets.PIKPAK_TOKEN }}
           MAX_SOURCE_BYTES: ${{ vars.MAX_SOURCE_BYTES }}
         run: python3 scripts/fetch.py
 

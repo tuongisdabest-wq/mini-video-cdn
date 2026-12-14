@@ -40,7 +40,7 @@ jobs:
           # Trình hỗ trợ JSON bằng python3 (có sẵn trên runner)
           cat > /tmp/h.py <<'PY'
           import json, sys
-          KEEP = {"usage", "limit", "used", "total", "quota", "size", "kind", "phase", "type", "status", "mime_type", "file_extension", "category", "medium_type"}
+          KEEP = {"usage", "limit", "used", "total", "in_trash", "restore_count_left", "files", "views", "expiration", "code", "message", "reason", "hint", "quota", "size", "kind", "phase", "type", "status", "mime_type", "file_extension", "category", "medium_type"}
           def load(t):
               try: return json.loads(t)
               except Exception: return None
@@ -49,11 +49,16 @@ jobs:
               if isinstance(o, list): return [shape(v, key) for v in o[:3]] + (["...(%d mục)" % len(o)] if len(o) > 3 else [])
               if isinstance(o, str) and key not in KEEP: return "<str:%d>" % len(o)
               return o
+          def psize(v):
+              import re
+              if isinstance(v, (int, float)): return int(v)
+              m = re.match(r"^\s*([0-9]*\.?[0-9]+)\s*([KMGT]?)I?B?\s*$", str(v or ""), re.I)
+              if not m: return 0
+              return int(float(m.group(1)) * (1024 ** ("KMGT".find(m.group(2).upper()) + 1) if m.group(2) else 1))
           def walk(o):
               if isinstance(o, dict):
                   if "id" in o and "name" in o:
-                      try: size = int(o.get("size") or 0)
-                      except Exception: size = 0
+                      size = psize(o.get("size"))
                       yield {"id": o["id"], "kind": o.get("kind") or "", "size": size}
                   for v in o.values(): yield from walk(v)
               elif isinstance(o, list):
@@ -97,19 +102,40 @@ jobs:
           echo; echo "== 1. auth status (hình dạng)"
           pikpak -F json auth status | shape 60
           echo; echo "== 2. share get (hình dạng)"
-          pikpak -F json share get "$ID" "${PARGS[@]}" | shape 80
+          SG=$(pikpak -F json share get "$ID" "${PARGS[@]}" 2>&1); shape 80 <<<"$SG"
+          SGITEMS=$(H items <<<"$SG")
+          FID=$(H folders <<<"$SGITEMS" | head -1)
+          if [ -n "$FID" ]; then
+            echo "::add-mask::$FID"
+            echo; echo "== 2b. share get --parent <thư mục đầu tiên> (hình dạng)"
+            pikpak -F json share get "$ID" --parent "$FID" "${PARGS[@]}" 2>&1 | shape 80
+          fi
 
           BEFORE=$(ls_items); echo; echo "== 3. thư mục gốc trước restore: $(H count <<<"${BEFORE:-[]}") mục"
           echo "== 4. share restore (hình dạng kết quả)"
-          pikpak -F json share restore "$ID" "${PARGS[@]}" | shape 80
-          sleep 5
-          AFTER=$(ls_items)
-          NEW=$(H new "${BEFORE:-[]}" <<<"${AFTER:-[]}")
-          echo "== 5. mục mới sau restore: $(H count <<<"$NEW") (kind/size):"
-          H describe <<<"$NEW"
+          RES=$(pikpak -F json share restore "$ID" "${PARGS[@]}" 2>&1); shape 40 <<<"$RES"
+          RESTORED=0; OWN=0; NEW="[]"
+          if grep -q '"error"' <<<"$RES"; then
+            grep -q FILE_RESTORE_OWN <<<"$RES" && OWN=1
+          else
+            RESTORED=1
+          fi
 
-          CAND="$NEW"
-          for fid in $(H folders <<<"$NEW"); do
+          CAND="[]"
+          if [ "$RESTORED" = 1 ]; then
+            sleep 5
+            AFTER=$(ls_items)
+            NEW=$(H new "${BEFORE:-[]}" <<<"${AFTER:-[]}")
+            echo "== 5. mục mới sau restore: $(H count <<<"$NEW") (kind/size):"
+            H describe <<<"$NEW"
+            CAND="$NEW"
+          elif [ "$OWN" = 1 ]; then
+            echo "== 5. đây là share của CHÍNH BẠN: không restore, không xoá gì; tải thử thẳng các file đã có trong drive"
+            CAND="$SGITEMS"
+          else
+            echo "== 5. restore lỗi: bỏ qua bước dọn (không xoá gì)"
+          fi
+          for fid in $(H folders <<<"$CAND"); do
             SUB=$(ls_items "$fid"); CAND=$(H concat "${SUB:-[]}" <<<"$CAND")
           done
           read -r FILE SIZE <<<"$(H pick <<<"$CAND")"
@@ -133,7 +159,7 @@ jobs:
             echo "== không tìm thấy file nào trong mục mới, bỏ qua bước 6-8"
           fi
 
-          if [ "$CLEANUP" = "true" ] && [ "$(H count <<<"$NEW")" -gt 0 ]; then
+          if [ "$CLEANUP" = "true" ] && [ "$RESTORED" = 1 ] && [ "$(H count <<<"$NEW")" -gt 0 ]; then
             echo; echo "== 9. dọn: rm các mục vừa restore (vào thùng rác)"
             pikpak rm $(H ids <<<"$NEW") 2>&1 | tail -3
           fi
