@@ -220,8 +220,8 @@ def check(info, max_height):
     codec, pix = v.get("codec_name"), v.get("pix_fmt")
     if not pix or not v.get("width") or not v.get("height"):
         raise BadInput("không đọc được thông số hình (file bị cắt cụt hoặc hỏng)")
-    if codec not in ("h264", "hevc"):
-        raise Unsuitable(f"hình là {codec}, chỉ copy được H.264 hoặc H.265")
+    if codec not in ("h264", "hevc", "av1"):
+        raise Unsuitable(f"hình là {codec}, chỉ copy được H.264, H.265 hoặc AV1")
     prof = v.get("profile")
     if codec == "h264":
         # yuvj420p = yuv420p dải full-range (cờ trong SPS giữ nguyên khi copy), trình phát đọc cờ này
@@ -229,6 +229,9 @@ def check(info, max_height):
             raise Unsuitable(f"định dạng điểm ảnh {pix} (H.264 cần yuv420p 8-bit)")
         if prof not in PROFILES:
             raise Unsuitable(f"profile H.264 '{prof}' trình phát không phát được")
+    elif codec == "av1":
+        if prof != "Main" or pix not in ("yuv420p", "yuv420p10le"):
+            raise Unsuitable(f"AV1 profile '{prof}' / điểm ảnh {pix} (chỉ copy Main 8 hoặc 10-bit 4:2:0)")
     else:
         if pix == "yuv420p" and prof == "Main":
             pass
@@ -388,7 +391,7 @@ def extract_subs(src, out, subs, delta, duration):
 
 # ----------------------------------------------------------------------------- master + codec
 def codec_of_init(path):
-    """Chuỗi CODECS thật, đọc từ avcC/hvcC trong init.mp4."""
+    """Chuỗi CODECS thật, đọc từ avcC/hvcC/av1C trong init.mp4."""
     data = Path(path).read_bytes()
     i = data.find(b"avcC")
     if i >= 0:
@@ -404,7 +407,13 @@ def codec_of_init(path):
             cons.pop()
         tail = "".join("." + f"{c:02X}" for c in cons) or ".B0"
         return f"hvc1.{'ABC'[space - 1] if space else ''}{idc}.{rev:X}.{'H' if tier else 'L'}{b[12]}{tail}"
-    raise Unsuitable("init.mp4 không chứa avcC/hvcC, không xác định được CODECS")
+    i = data.find(b"av1C")
+    if i >= 0:   # av01.<profile>.<level><tier>.<số bit>
+        b = data[i + 4:i + 8]
+        tier = "H" if b[2] & 0x80 else "M"
+        depth = 12 if b[2] & 0x20 else 10 if b[2] & 0x40 else 8
+        return f"av01.{b[1] >> 5}.{b[1] & 0x1F:02d}{tier}.{depth:02d}"
+    raise Unsuitable("init.mp4 không chứa avcC/hvcC/av1C, không xác định được CODECS")
 
 
 def stats(d):
