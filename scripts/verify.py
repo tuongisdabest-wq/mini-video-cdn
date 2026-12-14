@@ -228,6 +228,15 @@ def main():
         is_http, name, ff_in = True, master, master
     t0 = time.time()
     errs, warns, info, dur, pending = audit(master, is_http)
+    if not is_http and not errs:   # tiếng gộp trong mảnh hình: phải thật sự có luồng tiếng
+        text = Path(master_path).read_text()
+        if "mp4a" in text and "TYPE=AUDIO" not in text:
+            r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+                                "-of", "csv=p=0", ff_in], capture_output=True, text=True)
+            if not r.stdout.strip():
+                errs.append("master khai báo tiếng gộp trong mảnh hình nhưng mảnh không có luồng tiếng")
+            else:
+                info.append("- Tiếng: gộp trong mảnh hình")
     ok_decode = True
     if not is_http:
         ok_decode = False if errs else decode(ff_in, dur, full)

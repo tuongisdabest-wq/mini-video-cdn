@@ -18,6 +18,9 @@ from pathlib import Path
 
 AUDIO_KBPS = 192
 SEG_TRY = [6, 4, 3, 2]  # giây, thử từ dài đến ngắn
+# Mảnh nhắm tới dưới ~4 MB: Pages không có Range nên player phải tải trọn mảnh mới phát/tua được.
+SEG_TARGET = int(os.environ.get("SEG_TARGET_BYTES") or 4_000_000)
+MUX_AUDIO = os.environ.get("MUX_AUDIO", "1") != "0"   # phim chỉ 1 tiếng: gộp tiếng vào mảnh hình (đặt 0 để tắt)
 LIMIT = int(os.environ.get("FASTCUT_LIMIT_BYTES") or 24 * 1024 * 1024)  # dưới 25 MiB của Cloudflare Pages
 ALLOW_HEVC_10BIT = os.environ.get("HEVC_10BIT", "1") != "0"   # HEVC Main 10 (x265 10-bit rất phổ biến)
 DEFAULT_AUDIO_LANG = (os.environ.get("DEFAULT_AUDIO_LANG") or "ja").strip().lower()
@@ -39,6 +42,11 @@ VI_NAMES = {"ja": "Tiếng Nhật", "en": "Tiếng Anh", "vi": "Tiếng Việt",
             "ru": "Tiếng Nga", "it": "Tiếng Ý", "th": "Tiếng Thái", "id": "Tiếng Indonesia", "ms": "Tiếng Mã Lai",
             "ar": "Tiếng Ả Rập", "hi": "Tiếng Hindi", "tr": "Tiếng Thổ Nhĩ Kỳ", "pl": "Tiếng Ba Lan",
             "nl": "Tiếng Hà Lan", "sv": "Tiếng Thụy Điển"}
+
+
+def pick_seg(avg_bytes_per_s):
+    """Độ dài mảnh dài nhất (6, 4, 3, 2 giây) mà mảnh, ước tính gấp 1,5 lần mức trung bình, còn dưới SEG_TARGET."""
+    return next((x for x in SEG_TRY if avg_bytes_per_s * x * 1.5 <= SEG_TARGET), SEG_TRY[-1])
 
 
 class Unsuitable(Exception):
@@ -252,9 +260,11 @@ def run(cmd):
     subprocess.run(cmd, check=True)
 
 
-def hls_run(src, out, seg, videos, audio, filter_complex=None, extra=()):
+def hls_run(src, out, seg, videos, audio, filter_complex=None, extra=(), mux=False):
     """MỘT lần ffmpeg cho hình + mọi tiếng, cùng bộ ghép nên hình/tiếng không lệch nhau.
-    videos: [{'dir', 'map', 'opts': [(cờ, giá trị)]}]"""
+    videos: [{'dir', 'map', 'opts': [(cờ, giá trị)]}]
+    mux=True (chỉ khi 1 hình + 1 tiếng): tiếng nằm chung trong mảnh hình, không có luồng tiếng riêng."""
+    mux = mux and len(videos) == 1 and len(audio) == 1
     out = Path(out)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", str(src)]
     if filter_complex:
@@ -272,6 +282,8 @@ def hls_run(src, out, seg, videos, audio, filter_complex=None, extra=()):
         else:
             cmd += [f"-c:a:{j}", "aac", f"-b:a:{j}", f"{AUDIO_KBPS}k", f"-ac:a:{j}", "2", f"-ar:a:{j}", "48000"]
         vsm.append(f"a:{j},name:{a.dir}")
+    if mux:
+        vsm = [f"v:0,a:0,name:{videos[0]['dir']}"]
     cmd += ["-map_metadata", "-1", "-map_chapters", "-1", *extra,
             "-f", "hls", "-hls_time", str(seg), "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
             "-hls_flags", "independent_segments", "-hls_fmp4_init_filename", "init.mp4",
@@ -403,12 +415,14 @@ def stats(d):
             "biggest": max(s[2] for s in segs), "init": init}
 
 
-def write_master(out, renditions, audio, subs):
-    """renditions: [{'dir','w','h','fps','codec','peak','avg'}] mức cao nhất đứng đầu."""
+def write_master(out, renditions, audio, subs, muxed=False):
+    """renditions: [{'dir','w','h','fps','codec','peak','avg'}] mức cao nhất đứng đầu.
+    muxed: tiếng đã nằm trong mảnh hình, không ghi EXT-X-MEDIA cho tiếng (vẫn khai báo codec tiếng)."""
     out = Path(out)
     lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"]
-    ast = {t.dir: stats(out / t.dir) for t in audio}
-    for t in audio:
+    separate = [] if muxed else audio
+    ast = {t.dir: stats(out / t.dir) for t in separate}
+    for t in separate:
         a = [f'TYPE=AUDIO,GROUP-ID="audio",NAME="{t.name}"']
         if t.lang:
             a.append(f'LANGUAGE="{t.lang}"')
@@ -427,7 +441,7 @@ def write_master(out, renditions, audio, subs):
         attrs = [f"BANDWIDTH={math.ceil(r['peak'] + a_peak)}", f"AVERAGE-BANDWIDTH={math.ceil(r['avg'] + a_avg)}",
                  f"RESOLUTION={r['w']}x{r['h']}", f"FRAME-RATE={r['fps']:.3f}",
                  f'CODECS="{r["codec"]}{",mp4a.40.2" if audio else ""}"']
-        if audio:
+        if separate:
             attrs.append('AUDIO="audio"')
         if subs:
             attrs.append('SUBTITLES="subs"')
@@ -466,12 +480,13 @@ def dims(init):
     return int(w), int(h)
 
 
-def finalize(src, out, info, v, fps, vdirs, audio, subs, skipped, duration, meta_extra):
+def finalize(src, out, info, v, fps, vdirs, audio, subs, skipped, duration, meta_extra, muxed=False):
     """Sau khi ffmpeg chạy xong: sửa tên init, kiểm tra, làm phụ đề, ghi master.m3u8 và trả về meta.
     vdirs: các thư mục hình, mức cao nhất đứng đầu."""
     out = Path(out)
-    fix_inits(out, vdirs + [t.dir for t in audio])
-    for rel in vdirs + [t.dir for t in audio]:
+    adirs = [] if muxed else [t.dir for t in audio]
+    fix_inits(out, vdirs + adirs)
+    for rel in vdirs + adirs:
         if not read_playlist(out / rel)[1]:
             raise Unsuitable(f"{rel}: không cắt ra được mảnh nào")
     if not first_is_keyframe(out / vdirs[0] / "index.m3u8"):
@@ -482,8 +497,9 @@ def finalize(src, out, info, v, fps, vdirs, audio, subs, skipped, duration, meta
     for d in vdirs:
         w, h = dims(out / d / "init.mp4")
         rends.append(rendition_info(out, d, w, h, fps))
-    write_master(out, rends, audio, subs)
+    write_master(out, rends, audio, subs, muxed=muxed)
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
     meta = {"duration": round(duration, 2), "renditions": [f"{min(r['w'], r['h'])}p" for r in rends],
-            "bytes": size, "codec": rends[0]["codec"], **meta_extra, **meta_tracks(audio, subs, skipped)}
+            "bytes": size, "codec": rends[0]["codec"], "muxed": bool(muxed), **meta_extra,
+            **meta_tracks(audio, subs, skipped)}
     return meta, skipped

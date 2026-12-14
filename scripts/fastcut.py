@@ -3,12 +3,12 @@
 
 H.264 và H.265/HEVC được COPY (HEVC gắn thẻ hvc1). Mọi luồng tiếng được giữ (AAC LC stereo copy thẳng,
 còn lại đổi riêng luồng đó sang AAC), phụ đề chữ đổi sang WebVTT, phụ đề ảnh bị báo rõ là bỏ qua.
-Tự chọn độ dài mảnh (6, 4, 3 rồi 2 giây) sao cho mọi mảnh dưới giới hạn 25 MiB của Cloudflare Pages.
+Tự chọn độ dài mảnh (6, 4, 3 rồi 2 giây) nhắm mảnh vài MB (SEG_TARGET_BYTES), tuyệt đối dưới 25 MiB của Cloudflare Pages.\nPhim chỉ có 1 tiếng: tiếng được gộp vào mảnh hình (ít file, ít request); lỗi thì tự quay về cách tách riêng.
 Mã thoát: 0 = xong; 2 = hình không hợp để copy, hãy dùng transcode.py; 3 = file nguồn hỏng."""
 import argparse, json, shutil, subprocess, sys
 from pathlib import Path
-from hls import (LIMIT, PROFILES, SEG_TRY, BadInput, Unsuitable, Plan, check, describe, finalize,  # noqa: F401
-                 fix_inits, hls_run, probe, read_playlist, stats)
+from hls import (LIMIT, MUX_AUDIO, PROFILES, SEG_TRY, BadInput, Unsuitable, Plan, check, describe,  # noqa: F401
+                 finalize, fix_inits, hls_run, pick_seg, probe, read_playlist, stats)
 
 
 def decision_log(plan, copy_note):
@@ -17,6 +17,32 @@ def decision_log(plan, copy_note):
     print(f"  Hình: {plan.vcodec} {v.get('profile')} {v['width']}x{v['height']} {plan.fps:.3f}fps {v.get('pix_fmt')} "
           f"-> {copy_note}")
     describe(plan.audio, plan.subs, plan.skipped)
+
+
+def attempt(src, out, info, plan, mux):
+    """Cắt một lần (thử mảnh dài trước, ngắn dần cho tới khi mọi mảnh dưới LIMIT). Trả về meta."""
+    v = plan.v
+    avg = src.stat().st_size / max(plan.duration, 1)   # byte/giây, ước lượng độ dài mảnh ban đầu
+    start = pick_seg(avg)   # nhắm mảnh vài MB cho lên hình và tua nhanh; LIMIT chỉ là trần cứng
+    opts = [("c", "copy")] + ([("tag", "hvc1")] if plan.vcodec == "hevc" else [])
+    adirs = [] if mux else [t.dir for t in plan.audio]   # gộp tiếng thì không có thư mục tiếng riêng
+    for seg in SEG_TRY[SEG_TRY.index(start):]:
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir(parents=True)
+        hls_run(src, out, seg, [{"dir": "video", "map": f"0:{v['index']}", "opts": opts}], plan.audio, mux=mux)
+        fix_inits(out, ["video"] + adirs)
+        biggest = max(max(s[2] for s in read_playlist(out / d)[1] or [(0, 0, 0)]) for d in ["video"] + adirs)
+        print(f"Mảnh {seg} giây{' (đã gộp tiếng)' if mux else ''}: mảnh nặng nhất {biggest/1e6:.1f} MB", flush=True)
+        if biggest <= LIMIT:
+            break
+    else:
+        raise Unsuitable(f"bitrate quá cao, mảnh 2 giây vẫn nặng {biggest/1e6:.1f} MB")
+    meta, _ = finalize(src, out, info, v, plan.fps, ["video"], plan.audio, plan.subs, plan.skipped,
+                       plan.duration, {"mode": "fastcut", "segment": seg,
+                                       "video": {"codec": plan.vcodec, "action": "copy",
+                                                 "reason": "codec/container/profile tương thích HLS fMP4"}},
+                       muxed=mux)
+    return meta
 
 
 def main():
@@ -32,25 +58,15 @@ def main():
         v = plan.v
         copy_note = "COPY (không mã hóa lại)" + (", gắn thẻ hvc1" if plan.vcodec == "hevc" else "")
         decision_log(plan, copy_note)
-        avg = src.stat().st_size / max(plan.duration, 1)   # byte/giây, ước lượng độ dài mảnh ban đầu
-        start = next((s for s in SEG_TRY if avg * s * 1.5 <= LIMIT), SEG_TRY[-1])
-        opts = [("c", "copy")] + ([("tag", "hvc1")] if plan.vcodec == "hevc" else [])
-        for seg in SEG_TRY[SEG_TRY.index(start):]:
-            shutil.rmtree(out, ignore_errors=True)
-            out.mkdir(parents=True)
-            hls_run(src, out, seg, [{"dir": "video", "map": f"0:{v['index']}", "opts": opts}], plan.audio)
-            fix_inits(out, ["video"] + [t.dir for t in plan.audio])
-            biggest = max(max(s[2] for s in read_playlist(out / d)[1] or [(0, 0, 0)])
-                          for d in ["video"] + [t.dir for t in plan.audio])
-            print(f"Mảnh {seg} giây: mảnh nặng nhất {biggest/1e6:.1f} MB", flush=True)
-            if biggest <= LIMIT:
-                break
-        else:
-            raise Unsuitable(f"bitrate quá cao, mảnh 2 giây vẫn nặng {biggest/1e6:.1f} MB")
-        meta, _ = finalize(src, out, info, v, plan.fps, ["video"], plan.audio, plan.subs, plan.skipped,
-                           plan.duration, {"mode": "fastcut", "segment": seg,
-                                           "video": {"codec": plan.vcodec, "action": "copy",
-                                                     "reason": "codec/container/profile tương thích HLS fMP4"}})
+        # phim 1 tiếng: gộp tiếng vào mảnh hình; lỗi thì tự quay lại cách tách riêng như cũ
+        mux = MUX_AUDIO and len(plan.audio) == 1
+        try:
+            meta = attempt(src, out, info, plan, mux)
+        except (Unsuitable, subprocess.CalledProcessError, KeyError, ValueError) as e:
+            if not mux:
+                raise
+            print(f"::warning title=Gộp tiếng lỗi::{e}. Quay lại cách tách tiếng riêng.", flush=True)
+            meta = attempt(src, out, info, plan, False)
     except BadInput as e:
         shutil.rmtree(out, ignore_errors=True)
         (out.parent / "meta.json").unlink(missing_ok=True)

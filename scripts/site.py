@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""fetch: kiểm tra quá tải rồi tải kho gói. pack: đóng gói (tự chia phần). build: dựng site.
-publish: cập nhật kho gói sau khi deploy."""
+"""claim: gom các gói đã mã hóa xong thành một lô deploy. fetch: kiểm tra quá tải rồi tải kho gói.
+pack: đóng gói (tự chia phần). build: dựng site. publish: cập nhật kho gói sau khi deploy.
+plan-repack / repack-prepare: đóng gói lại phim cũ (gộp tiếng, mảnh nhỏ) không mã hóa lại."""
 import argparse, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.request
 from pathlib import Path
 import meta
 from fastcut import Unsuitable, check
-from hls import AUDIO_KBPS, LIMIT, SEG_TRY, BadInput, duration_of, main_video, tracks
+from hls import AUDIO_KBPS, LIMIT, MUX_AUDIO, SEG_TRY, BadInput, duration_of, main_video, pick_seg, tracks
 from transcode import pick, probe
 
 MAX_FILE = 25 * 1024 * 1024   # giới hạn Cloudflare Pages
@@ -30,8 +31,25 @@ def groups(names):
             best[vid] = (ver, [parts[i] for i in range(1, n + 1)])
     return best
 
+ADD_LIKE = ("add", "repack")   # hành động đưa gói mới vào site
+
 def gh(*args):
     return subprocess.check_output(["gh", "release", *args], text=True)
+
+def set_env(**kv):
+    """Ghi biến cho các bước sau của job (GITHUB_ENV) và cho chính tiến trình này."""
+    if env := os.environ.get("GITHUB_ENV"):
+        with open(env, "a") as f:
+            for k, v in kv.items():
+                f.write(f"{k}={v}\n")
+    os.environ.update({k: str(v) for k, v in kv.items()})
+
+def batch_ids():
+    return [i for i in (os.environ.get("BATCH_IDS") or "").split(",") if i]
+
+def read_batch():
+    f = Path("work/batch.json")
+    return json.loads(f.read_text()) if f.exists() else None
 
 def assets(tag):
     return {a["name"]: a["size"] for a in json.loads(gh("view", tag, "--json", "assets"))["assets"]}
@@ -145,16 +163,17 @@ def estimate_new():
             new = int(dur * (top[3] + AUDIO_KBPS * n_audio) * 1000 / 8 * 1.05)
         except BadInput as e:
             fail(f"File nguồn hỏng hoặc không đọc được: {e}")
-    seg_len, n_video = 6, 1   # auto chỉ tạo 1 mức hình
+    seg_len, n_video, muxed = 6, 1, False   # auto chỉ tạo 1 mức hình
     if os.environ.get("MODE") == "multi":
         n_video = len(ladder)
-    elif fast:   # cùng cách chọn độ dài mảnh như fastcut.py
+    elif fast:   # cùng cách chọn độ dài mảnh và gộp tiếng như fastcut.py
         avg = Path("work/input.mp4").stat().st_size / max(dur, 1)
-        seg_len = next((x for x in SEG_TRY if avg * x * 1.5 <= LIMIT), SEG_TRY[-1])
-    streams = n_video + n_audio
+        seg_len = pick_seg(avg)
+        muxed = MUX_AUDIO and len(t_audio) == 1
+    streams = n_video + (0 if muxed else n_audio)
     # phụ đề chỉ có 1 file .vtt + 1 playlist, không chia mảnh
     new_files = (int(dur / seg_len) + 4) * streams + 2 * n_sub + 10
-    print(f"Ước tính số file của video mới: {new_files} (mảnh {seg_len} giây)")
+    print(f"Ước tính số file của video mới: {new_files} (mảnh {seg_len} giây{', tiếng gộp vào hình' if muxed else ''})")
     return new, new_files, fast
 
 def fetch():
@@ -168,7 +187,12 @@ def fetch():
     new = new_files = 0
     fast = False   # cắt nhanh: file gốc bị xoá sau khi cắt, chỉ cần thêm 1 lần dung lượng
     staged = False   # gói đã được job mã hóa làm sẵn (work/store + work/estimate.json), máy này không có file gốc
-    if action == "add":
+    batch = read_batch() if action in ADD_LIKE else None   # nhiều phim gom một lần deploy
+    ids = {i["id"] for i in batch["items"]} if batch else {vid}
+    if batch:
+        new, new_files, fast, staged = int(batch["new"]), int(batch["new_files"]), True, True
+        print(f"Lô {len(ids)} phim: {gb(new)}, {new_files} file, site {batch['site']}")
+    elif action == "add":
         est = Path("work/estimate.json")
         if est.exists():
             d = json.loads(est.read_text())
@@ -178,7 +202,9 @@ def fetch():
             source()
             new, new_files, fast = estimate_new()
     cap = int(float(os.environ.get("MAX_SITE_MB") or 5000) * 1e6)   # trần MỖI site
-    if action == "add":
+    if batch:
+        n = int(batch["site"])
+    elif action == "add":
         n = choose(all_, vid, new, new_files, cap)
     elif action == "delete":
         n = next((s for s, h in all_.items() if vid in groups(h)), None)
@@ -188,7 +214,7 @@ def fetch():
         n = int(os.environ.get("SITE") or 1)
     have = select(n, all_)
     # không tải gói sắp xoá / sắp thay
-    keep = {k: v[1] for k, v in groups(have).items() if not (action != "redeploy" and k == vid)}
+    keep = {k: v[1] for k, v in groups(have).items() if not (action != "redeploy" and k in ids)}
     sizes = [sum(have[p] for p in parts) for parts in keep.values()]
     old, overlap = sum(sizes), min(max(sizes, default=0), PART)
     avail = free()
@@ -238,19 +264,23 @@ class Parts:
                 self.cur.unlink()
 
 def publish():
-    action, vid = os.environ["ACTION"], os.environ.get("VIDEO_ID", "")
+    action = os.environ["ACTION"]
+    ids = batch_ids() or [os.environ.get("VIDEO_ID", "")]
     tag = os.environ["STORE_TAG"]
-    old = [n for n in assets(tag) if NAME.match(n) and NAME.match(n)[1] == vid]
-    new = []
-    if action == "add":  # tải bản mới lên đủ rồi mới xoá bản cũ
-        new = sorted(p for p in Path("work/store").glob("*.tar") if NAME.match(p.name)[1] == vid)
-        for p in new:
-            gh("upload", tag, str(p), "--clobber")
-    for n in old:
-        if n not in {p.name for p in new}:
-            gh("delete-asset", tag, n, "-y")
+    have = assets(tag)
+    uploads, deletes = [], []
+    for vid in ids:
+        old = [n for n in have if NAME.match(n) and NAME.match(n)[1] == vid]
+        new = []
+        if action in ADD_LIKE:   # tải bản mới lên đủ rồi mới xoá bản cũ
+            new = sorted(p for p in Path("work/store").glob("*.tar") if NAME.match(p.name)[1] == vid)
+            uploads += new
+        deletes += [n for n in old if n not in {p.name for p in new}]
+    for i in range(0, len(uploads), 8):
+        gh("upload", tag, *[str(p) for p in uploads[i:i + 8]], "--clobber")
+    for n in deletes:
+        gh("delete-asset", tag, n, "-y")
     gh("upload", tag, "work/state.json", "--clobber")
-
 
 def pack(video_id, version, work, out):
     work = Path(work)
@@ -278,8 +308,9 @@ def build(store, web, site, max_bytes):
         tmp = site.parent / "unpack"
         shutil.rmtree(tmp, ignore_errors=True)
         # Trên CI: xoá phần đã đọc (trừ video mới vì còn phải upload)
+        keep_ids = set(batch_ids()) or {os.environ.get("VIDEO_ID")}
         delete = bool(os.environ.get("GITHUB_ACTIONS")) and not (
-            os.environ.get("ACTION") == "add" and vid == os.environ.get("VIDEO_ID"))
+            os.environ.get("ACTION") in ADD_LIKE and vid in keep_ids)
         with tarfile.open(fileobj=Parts([Path(store) / n for n in parts], delete), mode="r|") as t:
             t.extractall(tmp, filter="data")
         meta = json.loads((tmp / "meta.json").read_text())
@@ -288,7 +319,8 @@ def build(store, web, site, max_bytes):
         shutil.move(tmp / "hls", site / rel)
         own = [p for p in (site / rel).rglob("*") if p.is_file()]
         stats[meta["id"]] = {"files": len(own), "bytes": sum(p.stat().st_size for p in own),
-                             "version": meta["version"], "duration": meta["duration"], "renditions": meta["renditions"]}
+                             "version": meta["version"], "duration": meta["duration"], "renditions": meta["renditions"],
+                             "muxed": bool(meta.get("muxed")), "segment": meta.get("segment")}
         shutil.rmtree(tmp)
         videos[meta["id"]] = {"status": "ready", "master": f"{rel}/master.m3u8",
                               "duration": meta["duration"], "renditions": meta["renditions"]}
@@ -334,7 +366,7 @@ def catalog(sites=None):
                           "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
         for vid, v in items.items():
             videos[vid] = {"status": "ready", "site": n, "duration": v["duration"], "renditions": v["renditions"],
-                           "bytes": v.get("bytes"),
+                           "bytes": v.get("bytes"), "muxed": v.get("muxed"),
                            "master": f"https://{host}/videos/{vid}/{v['version']}/master.m3u8"}
     return videos
 
@@ -358,7 +390,7 @@ def hub():
         v.update({k: label[k] for k in ("group", "season", "episode", "cover") if k in label})
         if f"thumb-{vid}.jpg" in have:
             cached = Path("thumbcache") / f"{vid}.jpg"
-            if not cached.exists() or vid == os.environ.get("VIDEO_ID"):
+            if not cached.exists() or vid == os.environ.get("VIDEO_ID") or vid in batch_ids():
                 cached.parent.mkdir(exist_ok=True)
                 meta.gh("download", have[f"thumb-{vid}.jpg"], "-p", f"thumb-{vid}.jpg", "-O",
                         str(cached), "--clobber")
@@ -385,8 +417,32 @@ def thumb():
     info = probe("work/input.mp4")
     meta.capture("work/input.mp4", float(info["format"]["duration"]), "work/thumb.jpg")
 
+def label_batch(batch):
+    """Gắn nhãn và thumbnail cho cả lô: nhãn đọc từ file kèm của từng gói (ghi lúc mã hóa), lưu một lần."""
+    labels, changed = meta.load(), False
+    for it in batch["items"]:
+        side = Path(f"work/stage/{it['id']}.{it['ver']}.label.json")
+        if not side.exists():   # đóng gói lại: giữ nhãn cũ
+            continue
+        d = json.loads(side.read_text(encoding="utf-8"))
+        try:
+            opts = json.loads(d.get("album") or "{}")
+        except ValueError:
+            opts = {}
+        meta.apply(labels, it["id"], opts if isinstance(opts, dict) else {}, d.get("title", ""),
+                   d.get("category", ""), d.get("src_name", ""))
+        changed = True
+    if changed:
+        meta.save(labels)
+    for it in batch["items"]:
+        jpg = Path(f"work/stage/{it['id']}.{it['ver']}.thumb.jpg")
+        if jpg.exists():
+            meta.upload_thumb(it["id"], jpg)
+
 def label():
     action, vid = os.environ["ACTION"], os.environ["VIDEO_ID"]
+    if action in ADD_LIKE and (batch := read_batch()):
+        return label_batch(batch)
     if action == "delete":
         meta.remove(vid)
         return
@@ -426,10 +482,28 @@ def stage_up(vid, ver):
     if Path("work/thumb.jpg").exists():
         shutil.copy("work/thumb.jpg", thumb_out)
         gh("upload", STAGE, str(thumb_out), "--clobber")
+    if os.environ.get("ACTION") == "add":   # nhãn của phim này, job deploy gom lô sẽ áp dụng
+        label_out = Path(f"work/stage/{vid}.{ver}.label.json")
+        label_out.write_text(json.dumps({k: os.environ.get(v, "") for k, v in (
+            ("title", "TITLE"), ("category", "CATEGORY"), ("album", "ALBUM"), ("src_name", "SRC_NAME"))},
+            ensure_ascii=False), encoding="utf-8")
+        gh("upload", STAGE, str(label_out), "--clobber")
     gh("upload", STAGE, str(est_out), "--clobber")   # đẩy sau cùng: có file này nghĩa là gói đã đủ
     print(f"Đã đẩy {len(parts)} phần ({gb(sum(p.stat().st_size for p in parts))}) lên kho tạm")
 
 def stage_down(vid, ver):
+    batch = read_batch()
+    if batch:   # tải gói + file kèm của cả lô (estimate.json đã tải lúc claim)
+        Path("work/store").mkdir(parents=True, exist_ok=True)
+        Path("work/stage").mkdir(parents=True, exist_ok=True)
+        parts = [p for it in batch["items"] for p in it["parts"]]
+        side = [n for it in batch["items"] for n in it["side"] if not EST.match(n)]
+        for i in range(0, len(parts), 20):
+            gh("download", STAGE, *[x for p in parts[i:i + 20] for x in ("-p", p)], "-D", "work/store", "--clobber")
+        for i in range(0, len(side), 20):
+            gh("download", STAGE, *[x for n in side[i:i + 20] for x in ("-p", n)], "-D", "work/stage", "--clobber")
+        print(f"Đã tải lô {len(batch['items'])} phim, {len(parts)} phần từ kho tạm")
+        return
     have = assets(STAGE) if any(r["tagName"] == STAGE for r in json.loads(gh("list", "--limit", "1000", "--json", "tagName"))) else {}
     mine = {n: sz for n, sz in have.items() if n.startswith(f"{vid}.{ver}.")}
     est, thumb = f"{vid}.{ver}.estimate.json", f"{vid}.{ver}.thumb.jpg"
@@ -451,12 +525,175 @@ def stage_down(vid, ver):
     print(f"Đã tải {len(names)} phần ({gb(sum(mine[n] for n in names))}) từ kho tạm")
 
 def stage_clean(vid, ver):
-    """Dọn kho tạm; không bao giờ làm hỏng job."""
+    """Dọn kho tạm; không bao giờ làm hỏng job. Gói của phim khác trong lô mà CHƯA đăng thì giữ lại."""
     try:
-        for n in [n for n in assets(STAGE) if n.startswith(f"{vid}.{ver}.")]:
-            gh("delete-asset", STAGE, n, "-y")
+        vers = [tuple(x.split(":", 1)) for x in (os.environ.get("BATCH_VERS") or "").split(",") if ":" in x]
+        all_ = stores()
+        have = assets(STAGE)
+        for i, v in vers or [(vid, ver)]:
+            if (i, v) == (vid, ver) or is_published(i, v, all_):
+                for n in [n for n in have if n.startswith(f"{i}.{v}.")]:
+                    gh("delete-asset", STAGE, n, "-y")
     except Exception as e:   # noqa: BLE001
         print(f"::warning::Không dọn được kho tạm: {e}")
+
+# ----------------------------------------------------------------------------- gom lô: một lần deploy cho nhiều phim
+EST = re.compile(r"^([a-z0-9-]+)\.(\d+-\d+)\.estimate\.json$")
+BATCH_MAX = int(os.environ.get("BATCH_MAX") or 40)                  # tối đa số phim gom vào một lần deploy
+BATCH_BYTES = int(os.environ.get("BATCH_BYTES") or 8_000_000_000)   # tổng dung lượng gói gom mỗi lần (đĩa runner)
+
+def vt(ver):
+    a, b = ver.split("-")
+    return int(a), int(b)
+
+def stage_assets():
+    tags = {r["tagName"] for r in json.loads(gh("list", "--limit", "1000", "--json", "tagName"))}
+    return assets(STAGE) if STAGE in tags else {}
+
+def stage_entries(have):
+    """Gói trong kho tạm đã ĐỦ (có estimate.json và đủ các phần); mỗi phim chỉ lấy lần chạy mới nhất; theo thứ tự run."""
+    found = {}
+    for name in have:
+        m = EST.match(name)
+        if not m:
+            continue
+        vid, ver = m.groups()
+        mine = [n for n in have if n.startswith(f"{vid}.{ver}.")]
+        got = groups([n for n in mine if NAME.match(n)]).get(vid)
+        if not got or got[0] != vt(ver):
+            continue
+        e = {"id": vid, "ver": ver, "parts": got[1], "size": sum(have[p] for p in got[1]),
+             "side": [n for n in mine if not NAME.match(n)]}
+        if vid not in found or vt(ver) > vt(found[vid]["ver"]):
+            found[vid] = e
+    return sorted(found.values(), key=lambda e: (vt(e["ver"]), e["id"]))
+
+def is_published(vid, ver, all_):
+    return any(groups(h).get(vid, (None,))[0] == vt(ver) for h in all_.values())
+
+def noop(why):
+    print(f"::notice title=Không có gì để đăng::{why}")
+    set_env(NOOP="true")
+
+def claim(vid, ver):
+    """Chạy khi đã giữ khóa deploy. Gom MỌI gói đã mã hóa xong (không chỉ của run này) vào một lần deploy;
+    run nào xếp sau mà phim đã được đăng thì thoát ngay (NOOP)."""
+    action = os.environ["ACTION"]
+    all_ = stores()
+    entries = stage_entries(stage_assets())
+    pending = [e for e in entries if not is_published(e["id"], e["ver"], all_)]
+    owner = {i: s for s, h in all_.items() for i in groups(h)}
+    if action == "add":
+        leader = next((e for e in pending if e["id"] == vid), None)
+        if leader is None:
+            if is_published(vid, ver, all_) or any(vid in groups(h) for h in all_.values()):
+                return noop(f"'{vid}' đã được lần deploy trước đăng cùng lô")
+            fail(f"Kho tạm không có gói {vid}.{ver} (đã dọn hoặc job mã hóa chưa xong). "
+                 "Nếu chạy lại riêng job deploy thì hãy chạy lại cả workflow.")
+    else:   # repack: dựng lại các phim của một site
+        site = int(os.environ.get("SITE") or 1)
+        leader = next((e for e in pending if owner.get(e["id"]) == site), None)
+        if leader is None:
+            return noop(f"không còn phim nào chờ đăng ở site {site}")
+    Path("work/stage").mkdir(parents=True, exist_ok=True)
+    names = [f"{e['id']}.{e['ver']}.estimate.json" for e in pending]
+    for i in range(0, len(names), 20):
+        gh("download", STAGE, *[x for n in names[i:i + 20] for x in ("-p", n)], "-D", "work/stage", "--clobber")
+    est = {e["id"]: json.loads(Path(f"work/stage/{e['id']}.{e['ver']}.estimate.json").read_text()) for e in pending}
+    cap = int(float(os.environ.get("MAX_SITE_MB") or 5000) * 1e6)
+    off = {int(x) for x in re.findall(r"\d+", os.environ.get("DISABLED_SITES") or "")}
+    L = est[leader["id"]]
+    n = choose(all_, leader["id"], int(L["new"]), int(L["new_files"]), cap) if action == "add" else site
+    have_n = all_.get(n, {})
+    here = {e["id"] for e in pending if owner.get(e["id"]) == n}   # phim của site này sẽ được thay: không tính vào chỗ đã dùng
+    base_used = sum(have_n[x] for k, (_, ps) in groups(have_n).items() if k not in here for x in ps)
+    base_files = sum(v["files"] for k, v in (state(n, have_n) if have_n else {}).items() if k not in here)
+    batch, acc_new, acc_files, acc_bytes = [], 0, 0, 0
+    for e in [leader] + [e for e in pending if e is not leader]:
+        x = est[e["id"]]
+        new, nf = int(x["new"]), int(x["new_files"])
+        if e is not leader:
+            o = owner.get(e["id"])
+            if len(batch) >= BATCH_MAX or acc_bytes + e["size"] > BATCH_BYTES:
+                continue
+            if o is not None and o != n:
+                continue   # phim của site khác: để lần deploy khác
+            if o is None and n in off:
+                continue
+            if base_used + acc_new + new > cap or base_files + acc_files + nf > SITE_FILES:
+                print(f"Lô đầy: '{e['id']}' để lần deploy sau")
+                continue
+        batch.append({"id": e["id"], "ver": e["ver"], "new": new, "new_files": nf, "parts": e["parts"],
+                      "side": e["side"], "size": e["size"]})
+        acc_new, acc_files, acc_bytes = acc_new + new, acc_files + nf, acc_bytes + e["size"]
+    Path("work/batch.json").write_text(json.dumps({"site": n, "leader": leader["id"], "items": batch,
+                                                   "new": acc_new, "new_files": acc_files}))
+    set_env(NOOP="false", VIDEO_ID=leader["id"], BATCH_IDS=",".join(b["id"] for b in batch),
+            BATCH_VERS=",".join(f"{b['id']}:{b['ver']}" for b in batch))
+    print(f"Lô {len(batch)} phim vào site {n} ({gb(acc_bytes)}): " + ", ".join(b["id"] for b in batch[:12])
+          + ("..." if len(batch) > 12 else ""))
+
+# ----------------------------------------------------------------------------- đóng gói lại phim cũ (gộp tiếng, mảnh nhỏ)
+def plan_repack():
+    """Liệt kê phim của site SITE còn kiểu cũ (1 hình + 1 tiếng tách riêng), đọc master công khai nên không phải tải gói."""
+    site = int(os.environ.get("SITE") or 1)
+    only = os.environ.get("VIDEO_ID_INPUT") or ""
+    ids = []
+    for vid, v in catalog().items():
+        if v["site"] != site or (only and vid != only):
+            continue
+        try:
+            req = urllib.request.Request(v["master"], headers={"User-Agent": "vcdn-plan/1"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                text = r.read().decode(errors="replace")
+        except OSError as e:
+            print(f"::warning::Không đọc được master của {vid}: {e}")
+            continue
+        if text.count("TYPE=AUDIO") == 1 and text.count("#EXT-X-STREAM-INF") == 1:
+            ids.append(vid)
+    ids = ids[:250]   # giới hạn matrix của GitHub là 256
+    print(f"Site {site}: {len(ids)} phim cần đóng gói lại")
+    if out := os.environ.get("GITHUB_OUTPUT"):
+        with open(out, "a") as f:
+            f.write(f"ids={json.dumps(ids)}\n")
+
+def repack_prepare():
+    """Tải gói cũ của một phim, đóng gói lại (không mã hóa lại) vào work/hls + work/meta.json.
+    Không hợp thì ghi SKIP=true và giữ nguyên bản cũ."""
+    from repack import Skip, repack
+    vid = os.environ["VIDEO_ID"]
+    all_ = stores()
+    n = next((s for s, h in all_.items() if vid in groups(h)), None)
+    if n is None:
+        fail(f"Không thấy phim '{vid}' trong kho")
+    _, parts = groups(all_[n])[vid]
+    size = sum(all_[n][p] for p in parts)
+    if 3 * size + RESERVE > free():   # gói cũ + bản giải nén + bản mới
+        print(f"::notice title=Bỏ qua {vid}, giữ bản cũ::phim {gb(size)} quá lớn cho đĩa runner ({gb(free())} trống)")
+        set_env(SKIP="true")
+        return
+    dl, old = Path("work/dl"), Path("work/old")
+    shutil.rmtree(dl, ignore_errors=True)
+    shutil.rmtree(old, ignore_errors=True)
+    dl.mkdir(parents=True)
+    gh("download", tag_of(n), *[x for p in parts for x in ("-p", p)], "-D", str(dl), "--clobber")
+    with tarfile.open(fileobj=Parts([dl / p for p in parts], True), mode="r|") as t:
+        t.extractall(old, filter="data")
+    old_meta = json.loads((old / "meta.json").read_text())
+    try:
+        update = repack(old / "hls", Path("work/hls"), int(old_meta.get("segment") or 6))
+    except Skip as e:
+        print(f"::notice title=Bỏ qua {vid}, giữ bản cũ::{e}")
+        set_env(SKIP="true")
+        return
+    finally:
+        shutil.rmtree(old, ignore_errors=True)
+    Path("work/meta.json").write_text(json.dumps({**old_meta, **update}))
+    files = [p for p in Path("work/hls").rglob("*") if p.is_file()]
+    Path("work/estimate.json").write_text(json.dumps(
+        {"new": sum(p.stat().st_size for p in files), "new_files": len(files), "fast": True}))
+    print(f"Đã đóng gói lại {vid}: {len(files)} file ({gb(sum(p.stat().st_size for p in files))})")
+
 
 def estimate_cmd():
     source()
@@ -469,8 +706,12 @@ def main():
     p = sub.add_parser("pack")
     for n in ("video_id", "version", "work", "out"):
         p.add_argument(n)
-    for n in ("build", "fetch", "publish", "hub", "thumb", "label", "backfill", "estimate"):
+    for n in ("build", "fetch", "publish", "hub", "thumb", "label", "backfill", "estimate", "plan-repack",
+              "repack-prepare"):
         sub.add_parser(n)
+    c = sub.add_parser("claim")
+    c.add_argument("video_id")
+    c.add_argument("version")
     for n in ("stage-up", "stage-down", "stage-clean"):
         q = sub.add_parser(n)
         q.add_argument("video_id")
@@ -482,6 +723,12 @@ def main():
         fetch()
     elif a.cmd == "estimate":
         estimate_cmd()
+    elif a.cmd == "claim":
+        claim(a.video_id, a.version)
+    elif a.cmd == "plan-repack":
+        plan_repack()
+    elif a.cmd == "repack-prepare":
+        repack_prepare()
     elif a.cmd in ("stage-up", "stage-down", "stage-clean"):
         {"stage-up": stage_up, "stage-down": stage_down, "stage-clean": stage_clean}[a.cmd](a.video_id, a.version)
     elif a.cmd in ("hub", "thumb", "label", "backfill"):
