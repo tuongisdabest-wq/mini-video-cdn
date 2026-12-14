@@ -5,16 +5,16 @@ on:
     inputs:
       action:
         type: choice
-        options: [add, delete, redeploy, relabel, backfill]
+        options: [add, delete, redeploy, relabel, backfill, repack]
         default: add
       source_url:
         description: "add: link chia sẻ Google Drive (Bất kỳ ai có liên kết). Không giới hạn 2GB"
       source_file:
         description: "add (tuỳ chọn, thay cho link): tên file trong release 'source', dưới 2GB"
       video_id:
-        description: "add: để trống = tự đặt theo tên file | delete, relabel: mã video (a-z, 0-9, -)"
+        description: "add: để trống = tự đặt theo tên file | delete, relabel: mã video (a-z, 0-9, -) | repack: để trống = mọi phim kiểu cũ của site"
       site:
-        description: "redeploy: số site cần dựng lại"
+        description: "redeploy, repack: số site cần dựng lại / đóng gói lại"
         default: "1"
       title:
         description: "add, relabel: tên phim (để trống = giữ tên cũ hoặc dùng mã)"
@@ -46,6 +46,10 @@ env:
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
   PROJECT: ${{ vars.PAGES_PROJECT }}
   MAX_SITE_MB: ${{ vars.MAX_SITE_MB }}
+  MUX_AUDIO: ${{ vars.MUX_AUDIO }}              # 0 = tắt gộp tiếng vào mảnh hình (quay lại cách tách riêng)
+  SEG_TARGET_BYTES: ${{ vars.SEG_TARGET_BYTES }}  # dung lượng mảnh nhắm tới, mặc định 4000000
+  BATCH_MAX: ${{ vars.BATCH_MAX }}                # số phim tối đa gom vào một lần deploy, mặc định 40
+  BATCH_BYTES: ${{ vars.BATCH_BYTES }}            # tổng dung lượng gói gom mỗi lần, mặc định 8000000000
   DISABLED_SITES: ${{ vars.DISABLED_SITES }}
   ACTION: ${{ inputs.action }}
   SITE: ${{ inputs.site }}
@@ -160,10 +164,54 @@ jobs:
           python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
           python3 scripts/site.py stage-up "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
+  # Job lập kế hoạch cho action=repack: liệt kê phim kiểu cũ (1 hình + 1 tiếng tách riêng) của một site.
+  plan:
+    if: inputs.action == 'repack'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      ids: ${{ steps.plan.outputs.ids }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Liệt kê phim cần đóng gói lại
+        id: plan
+        run: python3 scripts/site.py plan-repack
+
+  # Đóng gói lại từng phim cũ (gộp tiếng, mảnh nhỏ) bằng -c copy, không mã hóa lại. Song song, không xếp hàng.
+  repack:
+    needs: plan
+    if: ${{ inputs.action == 'repack' && needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        id: ${{ fromJSON(needs.plan.outputs.ids) }}
+    env:
+      VIDEO_ID: ${{ matrix.id }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Cài FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Đóng gói lại (không mã hóa lại)
+        run: python3 scripts/site.py repack-prepare
+      - name: Kiểm tra bản mới
+        if: env.SKIP != 'true'
+        run: python3 scripts/verify.py --dir work/hls
+      - name: Đóng gói và đẩy lên kho tạm
+        if: env.SKIP != 'true'
+        run: |
+          VER="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          python3 scripts/site.py pack "$VIDEO_ID" "$VER" work "work/store/$VIDEO_ID.tar"
+          python3 scripts/site.py stage-up "$VIDEO_ID" "$VER"
+
   # Job 2: dựng site, deploy, ghi kho gói. Dùng chung trạng thái nên PHẢI xếp hàng từng cái một.
+  # Khi giữ được khóa, job gom MỌI gói đã mã hóa xong (của các run khác nữa) vào một lần deploy; run xếp sau
+  # mà phim đã được đăng thì thoát ngay (NOOP). Album 10 tập chỉ còn 1-2 lần deploy thay vì 10.
   deploy:
-    needs: encode
-    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped') }}
+    needs: [encode, plan, repack]
+    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped') && needs.plan.result != 'failure' && (inputs.action != 'repack' || (needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '')) }}
     concurrency:
       group: vcdn-deploy
       cancel-in-progress: false
@@ -172,18 +220,6 @@ jobs:
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-
-      - name: Dọn đĩa (gỡ công cụ không dùng)
-        if: env.SITE_JOB == 'true'
-        run: |
-          FREE=$(df --output=avail -BG . | tail -n 1 | tr -dc '0-9')
-          if [ "$FREE" -lt 60 ]; then
-            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          fi
-          df -h .
 
       - name: Kiểm tra đầu vào
         run: |
@@ -216,24 +252,50 @@ jobs:
           echo "VIDEO_ID=$ENC_VIDEO_ID" >> "$GITHUB_ENV"
           echo "SRC_NAME=$ENC_SRC_NAME" >> "$GITHUB_ENV"
 
+      # Gom lô: phim đã được lần deploy trước đăng rồi thì NOOP=true và mọi bước sau bị bỏ qua.
+      - name: Nhận lô phim cần đăng
+        if: inputs.action == 'add' || inputs.action == 'repack'
+        run: python3 scripts/site.py claim "${VIDEO_ID:-}" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+      - uses: actions/setup-node@v5
+        if: env.NOOP != 'true'
+        with:
+          node-version: 22
+
+      - uses: actions/cache@v4
+        if: env.NOOP != 'true'
+        with:
+          path: ~/.npm
+          key: npm-wrangler-4-${{ runner.os }}
+          restore-keys: npm-wrangler-4-
+
+      - name: Dọn đĩa (gỡ công cụ không dùng)
+        if: env.SITE_JOB == 'true' && env.NOOP != 'true'
+        run: |
+          FREE=$(df --output=avail -BG . | tail -n 1 | tr -dc '0-9')
+          if [ "$FREE" -lt 60 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          fi
+          df -h .
+
       - name: Cài FFmpeg
-        if: inputs.action != 'relabel' && inputs.action != 'add'
+        if: inputs.action != 'relabel' && inputs.action != 'add' && inputs.action != 'repack'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
       - name: Tải gói đã mã hóa từ kho tạm
-        if: inputs.action == 'add'
+        if: (inputs.action == 'add' || inputs.action == 'repack') && env.NOOP != 'true'
         run: python3 scripts/site.py stage-down "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
       - name: Kiểm tra quá tải và tải kho gói
-        if: env.SITE_JOB == 'true'
+        if: env.SITE_JOB == 'true' && env.NOOP != 'true'
         run: python3 scripts/site.py fetch
 
       - name: Dựng site và kiểm tra giới hạn
-        if: env.SITE_JOB == 'true'
+        if: env.SITE_JOB == 'true' && env.NOOP != 'true'
         run: python3 scripts/site.py build
 
       - name: Deploy Cloudflare Pages
-        if: env.SITE_JOB == 'true'
+        if: env.SITE_JOB == 'true' && env.NOOP != 'true'
         run: |
           if ! OUT=$(npx --yes wrangler@4 pages project create "$SITE_PROJECT" --production-branch=main 2>&1); then
             echo "$OUT"; echo "$OUT" | grep -qiE "already exists|8000002" || exit 1
@@ -242,11 +304,11 @@ jobs:
 
       # Chỉ lưu/xoá gói sau khi deploy thành công
       - name: Cập nhật kho gói
-        if: env.SITE_JOB == 'true'
+        if: env.SITE_JOB == 'true' && env.NOOP != 'true'
         run: python3 scripts/site.py publish
 
       - name: Lưu tên, loại, thumbnail
-        if: inputs.action == 'add' || inputs.action == 'delete' || inputs.action == 'relabel'
+        if: (inputs.action == 'add' || inputs.action == 'delete' || inputs.action == 'relabel' || inputs.action == 'repack') && env.NOOP != 'true'
         run: python3 scripts/site.py label
 
       - name: Chụp bù thumbnail
@@ -254,20 +316,27 @@ jobs:
         run: python3 scripts/site.py backfill
 
       - name: Chứng minh phát được từ URL công khai
-        if: env.SITE_JOB == 'true'
+        if: env.SITE_JOB == 'true' && env.NOOP != 'true'
         run: |
           SUB=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$SITE_PROJECT" | jq -r .result.subdomain)
-          ID=""; if [ "$ACTION" = add ]; then ID="$VIDEO_ID"; fi
-          python3 scripts/verify.py "https://$SUB" "$ID"
+          IDS="${BATCH_IDS//,/ }"
+          if [ -z "$IDS" ] && [ "$ACTION" = add ]; then IDS="$VIDEO_ID"; fi
+          if [ -z "$IDS" ]; then
+            python3 scripts/verify.py "https://$SUB" ""
+          else
+            for ID in $IDS; do python3 scripts/verify.py "https://$SUB" "$ID"; done
+          fi
 
       - uses: actions/cache@v4
+        if: env.NOOP != 'true'
         with:
           path: thumbcache
           key: thumbs-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: thumbs-
 
       - name: Cập nhật trang chính (danh sách gộp mọi site)
+        if: env.NOOP != 'true'
         run: |
           python3 scripts/site.py hub
           if ! OUT=$(npx --yes wrangler@4 pages project create "$PROJECT" --production-branch=main 2>&1); then
@@ -275,6 +344,7 @@ jobs:
           fi
           npx --yes wrangler@4 pages deploy hub --project-name="$PROJECT" --branch=main
 
+      # Gói của phim khác trong lô mà CHƯA đăng thì giữ lại cho lần deploy sau
       - name: Dọn kho tạm
-        if: ${{ always() && inputs.action == 'add' }}
+        if: ${{ always() && (inputs.action == 'add' || inputs.action == 'repack') && env.NOOP != 'true' }}
         run: python3 scripts/site.py stage-clean "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
