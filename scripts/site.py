@@ -121,7 +121,7 @@ def select(n, all_):
 
 def source():
     """Đưa file gốc về work/input.mp4 (đã tải từ Drive, hoặc lấy ở release 'source') và kiểm tra đĩa."""
-    if os.environ.get("SOURCE_URL"):   # file đã được tải sẵn từ Google Drive
+    if os.environ.get("HAS_SOURCE_URL") == "true":   # file đã được scripts/fetch.py tải sẵn
         if not Path("work/input.mp4").exists():
             fail("Chưa có work/input.mp4 (bước tải từ link bị lỗi?)")
         if RESERVE > free():
