@@ -5,6 +5,13 @@ const CATS = ["long", "normal", "sensitive"];
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const enc = new TextEncoder();
 const MAX_LINKS = 30;
+const HEIGHTS = ["720", "1080", "native"];            // native = giữ nguyên độ phân giải gốc
+const REENCODE = ["ask", "auto", "skip"];             // khi cắt nhanh không được: hỏi / tự mã hóa / bỏ qua
+const DECIDE_STEP = "Cần quyết định";                 // tên bước trong pipeline.yml, đồng thời là title của annotation
+const DECIDE_DAYS = 3;                                // file nguồn đã lưu bị dọn sau 3 ngày
+const firstLink = (s) => { const m = /https?:\/\/\S+/.exec(s); return m ? m[0].replace(/[.,;)]+$/, "") : s; };   // giống fetch.py: link http(s) đầu tiên, bỏ .,;) ở cuối
+const tagOf = (name) => (/\s\[([a-z0-9][a-z0-9-]*)\]$/.exec(name || "") || [])[1] || "";   // run-name dạng "add: tên [video_id]"
+const decisionCache = new Map();                      // run đã xong thì kết quả không đổi nữa
 // ID file Drive: link ?usp=sharing, ?usp=drive_link hay open?id= của cùng một file vẫn là một
 const driveId = (u) => ["drive.google.com", "docs.google.com"].includes(u.hostname)
   ? (/\/d\/([\w-]{10,})/.exec(u.pathname) || [])[1] || u.searchParams.get("id") || "" : "";
@@ -21,8 +28,8 @@ async function authed(req, env) {
   const m = /(?:^|; )s=(\d+)\.([^;]+)/.exec(req.headers.get("cookie") || "");
   return !!m && +m[1] > Date.now() && m[2] === (await sign(env, m[1]));
 }
-async function gh(env, path, body) {
-  const r = await fetch(`${env.GH_API || "https://api.github.com"}/repos/${env.GH_REPO}/actions/${path}`, {
+async function ghRepo(env, path, body) {
+  const r = await fetch(`${env.GH_API || "https://api.github.com"}/repos/${env.GH_REPO}/${path}`, {
     method: body ? "POST" : "GET",
     headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "vcdn-dash" },
     body: body && JSON.stringify(body),
@@ -31,9 +38,50 @@ async function gh(env, path, body) {
   if (!r.ok) throw new Error(`GitHub ${r.status}: ${text.slice(0, 200)}`);
   return text ? JSON.parse(text) : {};
 }
+const gh = (env, path, body) => ghRepo(env, `actions/${path}`, body);
 const run = (env, inputs) => gh(env, "workflows/pipeline.yml/dispatches", { ref: env.GH_REF || "main", inputs });
 const slug = (s) => s.toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/[̀-ͯ]/g, "")
   .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 55).replace(/-$/, "");
+
+// Thẻ "Cần quyết định": job dừng thành công, có bước DECIDE_STEP; lý do nằm ở annotation của job (cần quyền Checks: Read).
+// Mọi thứ đọc về từ annotation đều được kiểm tra lại trước khi dùng.
+async function readDecision(env, jobId) {
+  const list = await ghRepo(env, `check-runs/${jobId}/annotations?per_page=50`);
+  const a = (Array.isArray(list) ? list : []).find((x) => x.title === DECIDE_STEP);
+  if (!a) throw new Error("Không đọc được lý do dừng từ GitHub");
+  let p;
+  try { p = JSON.parse(a.message); } catch { throw new Error("Lý do dừng không đọc được"); }
+  const id = String(p.id || "");
+  const src = String(p.src || "");
+  if (!ID.test(id)) throw new Error("Mã video trong thẻ không hợp lệ");
+  const num0 = (v) => (Number.isFinite(+v) && +v > 0 ? +v : null);
+  return {
+    id, src,
+    keep: p.keep === true && (src === `${id}.mp4` || src === `${id}.part001`),   // tên file phải đúng quy ước lưu nguồn
+    est_min: num0(p.est_min), codec: String(p.codec || "").slice(0, 20), w: num0(p.w), h: num0(p.h), dur: num0(p.dur), bytes: num0(p.bytes),
+    reasons: (Array.isArray(p.reasons) ? p.reasons : []).slice(0, 5).map((r) => ({ code: String(r.code || "other").slice(0, 20), detail: String(r.detail || "").slice(0, 200) })),
+    title: String(p.title || "").slice(0, 150),
+    category: CATS.includes(p.category) ? p.category : "auto",
+    album: String(p.album || "").slice(0, 600),
+  };
+}
+async function decisionOf(env, r) {
+  if (decisionCache.has(r.id)) return decisionCache.get(r.id);
+  const jobs = (await gh(env, `runs/${r.id}/jobs`)).jobs || [];
+  const hit = jobs.find((j) => (j.steps || []).some((s) => s.name === DECIDE_STEP && s.conclusion === "success"));
+  let d = null;
+  if (hit) {
+    try { d = await readDecision(env, hit.id); }
+    catch (e) {   // lỗi không nhớ tạm: thêm quyền xong là đọc lại được ngay
+      return { error: /\b(403|404)\b/.test(e.message) ? "Token dashboard thiếu quyền Checks: Read nên không đọc được lý do" : e.message };
+    }
+  }
+  if (decisionCache.size > 300) decisionCache.clear();
+  decisionCache.set(r.id, d);
+  return d;
+}
+const supersededBy = (runs, r, id) => runs.some((o) => o.id !== r.id && o.created_at > r.created_at && tagOf(o.display_title) === id);
+const publicDecision = (d) => d && (d.error ? { error: d.error } : { id: d.id, keep: d.keep, est_min: d.est_min, codec: d.codec, w: d.w, h: d.h, dur: d.dur, bytes: d.bytes, reasons: d.reasons });
 
 async function api(req, env, path) {
   const method = req.method;
@@ -73,6 +121,7 @@ async function api(req, env, path) {
     if (jobsCache.data && Date.now() - jobsCache.at < 8000) return json(jobsCache.data);
     const { workflow_runs: runs } = await gh(env, "workflows/pipeline.yml/runs?per_page=15");
     let detail = 4;   // chỉ hỏi bước đang chạy của vài run đầu; album nhiều tập không làm hết hạn mức GitHub
+    let probe = 5;    // run "add" vừa xong thành công: xem có dừng chờ quyết định không (kết quả nhớ tạm, mỗi run hỏi một lần)
     const out = await Promise.all(runs.map(async (r) => {
       const job = { id: r.id, name: r.display_title, status: r.status, conclusion: r.conclusion, url: r.html_url, at: r.created_at, started: r.run_started_at, ended: r.updated_at };
       if (r.status === "in_progress" && detail-- > 0) {
@@ -80,6 +129,11 @@ async function api(req, env, path) {
         job.step = steps.find((s) => s.status === "in_progress")?.name;
         job.done = steps.filter((s) => s.status === "completed").length;
         job.total = steps.length;
+      }
+      if (r.status === "completed" && r.conclusion === "success" && /^add:/.test(r.display_title || "")
+        && Date.now() - new Date(r.created_at) < DECIDE_DAYS * 864e5 && (decisionCache.has(r.id) || probe-- > 0)) {
+        const d = await decisionOf(env, r).catch(() => null);
+        if (d && (d.error || !supersededBy(runs, r, d.id))) job.decision = publicDecision(d);
       }
       return job;
     }));
@@ -97,11 +151,29 @@ async function api(req, env, path) {
     await gh(env, `runs/${cancel[1]}/cancel`, {});
     return json({ ok: true });
   }
+  const keep = /^\/api\/jobs\/(\d+)\/keep$/.exec(path);
+  if (keep && method === "POST") {   // Giữ nguyên: chạy tiếp từ file đã lưu, cắt nhanh, không mã hóa. Không có endpoint mã hóa hay hủy.
+    const r = await gh(env, `runs/${keep[1]}`);
+    if (r.status !== "completed" || r.conclusion !== "success" || !/^add:/.test(r.display_title || "")) return json({ error: "Job này không chờ quyết định" }, 400);
+    const d = await decisionOf(env, r);
+    if (!d || d.error) return json({ error: d?.error || "Job này không chờ quyết định" }, 400);
+    if (!d.keep) return json({ error: "Không giữ nguyên được. Hãy gửi lại link với 'Tự mã hóa' nếu muốn mã hóa." }, 400);
+    const { workflow_runs: recent } = await gh(env, "workflows/pipeline.yml/runs?per_page=30");
+    if (supersededBy(recent, r, d.id)) return json({ error: "Phim này đã được chạy tiếp rồi" }, 409);
+    let album = "";
+    if (d.album) {   // chỉ nhận JSON đúng dạng do /api/movies tạo ra
+      try { const a = JSON.parse(d.album); if (!a || typeof a !== "object" || !["series", "album"].includes(a.type)) throw 0; album = JSON.stringify(a); }
+      catch { return json({ error: "Thông tin bộ phim không hợp lệ" }, 400); }
+    }
+    await run(env, { action: "add", source_file: d.src, video_id: d.id, title: d.title, category: d.category, max_height: "native", mode: "auto", on_reencode: "skip", album });
+    decisionCache.delete(r.id);   // đọc lại ở lần xem sau (thẻ ẩn nhờ run mới cùng mã video)
+    return json({ ok: true, id: d.id });
+  }
   if (path === "/api/movies" && method === "POST") {
     const type = body.type || "single";
     const title = String(body.title || "").trim().slice(0, 150);
     const name = String(body.name || "").trim().slice(0, 100);
-    const links = (Array.isArray(body.links) ? body.links : [body.drive_url]).map((s) => String(s || "").trim()).filter(Boolean);
+    const links = (Array.isArray(body.links) ? body.links : [body.drive_url]).map((s) => firstLink(String(s || "").trim())).filter(Boolean);
     if (!["single", "series", "album"].includes(type)) return json({ error: "Kiểu không hợp lệ" }, 400);
     if (!links.length || links.length > MAX_LINKS) return json({ error: `Cần từ 1 đến ${MAX_LINKS} link` }, 400);
     const seen = new Set(), unique = [];
@@ -117,13 +189,13 @@ async function api(req, env, path) {
       try { url = new URL(link); } catch { return json({ error: `Link không hợp lệ: ${link.slice(0, 80)}` }, 400); }
       if (!["https:", "http:"].includes(url.protocol) || url.username || link.length > 4000)
         return json({ error: `Link không được hỗ trợ: ${url.hostname}` }, 400);
-      if (/(^|\.)(mypikpak\.(com|net)|pikpak\.me)$/.test(url.hostname) && url.pathname.startsWith("/s/"))
-        return json({ error: "Chưa hỗ trợ link chia sẻ PikPak, hãy dán link tải trực tiếp" }, 400);
       if (driveId(url) === "" && ["drive.google.com", "docs.google.com"].includes(url.hostname) && url.pathname.includes("/folders/")) return json({ error: "Dán link từng file, chưa hỗ trợ link thư mục" }, 400);
     }
     if (type !== "single" && !slug(name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
-    if (!CATS.includes(body.category) || !["720", "1080"].includes(body.max_height) || !["auto", "multi"].includes(body.mode))
+    if (!CATS.includes(body.category) || !HEIGHTS.includes(body.max_height) || !["auto", "multi"].includes(body.mode))
       return json({ error: "Thiếu loại, chất lượng hoặc chế độ" }, 400);
+    const on_reencode = body.on_reencode === undefined ? "ask" : body.on_reencode;
+    if (!REENCODE.includes(on_reencode)) return json({ error: "Lựa chọn 'Khi phải mã hóa lại' không hợp lệ" }, 400);
     const season = num(body.season);
     const album = type === "single" ? "" : JSON.stringify({ type, name, ...(type === "series" && season ? { season } : {}) });
     const ids = [];
@@ -131,7 +203,7 @@ async function api(req, env, path) {
       // đuôi ngẫu nhiên: trùng tên không được đè phim cũ
       const video_id = `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
       try {
-        await run(env, { action: "add", source_url: link, video_id, title: links.length === 1 ? title : "", category: body.category, max_height: body.max_height, mode: body.mode, album });
+        await run(env, { action: "add", source_url: link, video_id, title: links.length === 1 ? title : "", category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album });
       } catch (e) {
         return json({ error: `Mới gửi được ${ids.length}/${links.length} link. ${e.message}` }, 502);
       }
