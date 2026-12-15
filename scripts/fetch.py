@@ -504,8 +504,58 @@ def pk_download(fid, meter, secrets):
     dst.replace(OUT)
 
 
+def dash_base():
+    """Địa chỉ Worker dashboard: biến DASH_URL, không có thì hỏi Cloudflare tên miền workers.dev của tài khoản."""
+    if os.environ.get("DASH_URL"):
+        return os.environ["DASH_URL"].rstrip("/")
+    acct, tok = os.environ.get("CLOUDFLARE_ACCOUNT_ID"), os.environ.get("CLOUDFLARE_API_TOKEN")
+    if not (acct and tok):
+        raise Fail("Không biết địa chỉ dashboard: đặt biến DASH_URL (Settings → Variables), ví dụ https://vcdn-dash.<tên>.workers.dev")
+    req = urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{acct}/workers/subdomain",
+                                 headers={"Authorization": f"Bearer {tok}"})
+    try:
+        sub = json.load(urllib.request.urlopen(req, timeout=30))["result"]["subdomain"]
+    except Exception:
+        raise Fail("Không tự tìm được địa chỉ dashboard: đặt biến DASH_URL (Settings → Variables)")
+    return f"https://vcdn-dash.{sub}.workers.dev"
+
+
+def use_pikpak_account():
+    """Có chọn tài khoản trên dashboard thì lấy token của tài khoản đó thay cho secret PIKPAK_TOKEN."""
+    name = (os.environ.get("PIKPAK_ACCOUNT") or "").strip()
+    if not name:
+        return
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", name):
+        raise Fail("Tên tài khoản PikPak không hợp lệ")
+    key = os.environ.get("DASH_PASSWORD")
+    if not key:
+        raise Fail("Thiếu secret DASH_PASSWORD để lấy token PikPak từ dashboard")
+    req = urllib.request.Request(f"{dash_base()}/api/runner/pikpak?account={name}",
+                                 headers={"Authorization": f"Bearer {key}", "User-Agent": "vcdn-runner"})
+    try:
+        data = json.load(urllib.request.urlopen(req, timeout=30))
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.load(e).get("error", "")
+        except Exception:
+            why = ""
+        raise Fail(f"Dashboard không đưa token PikPak (HTTP {e.code}): {why}")
+    except Exception as e:
+        raise Fail(f"Không gọi được dashboard để lấy token PikPak ({type(e).__name__})")
+    token = data.get("token") or ""
+    if not token:
+        raise Fail("Dashboard trả token rỗng")
+    print(f"::add-mask::{token}", flush=True)   # log của repo public ai cũng xem được
+    exp = data.get("exp")
+    if exp and exp < time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()):
+        raise Fail(f"Token PikPak của tài khoản \"{name}\" đã hết hạn ({exp[:10]}). Lấy token mới và đổi ở dashboard → Cài đặt")
+    os.environ["PIKPAK_TOKEN"] = token
+    print(f"PikPak: dùng tài khoản \"{name}\" từ dashboard", flush=True)
+
+
 def fetch_pikpak(url, password, meter):
     global STAGE
+    use_pikpak_account()
     if not os.environ.get("PIKPAK_TOKEN"):
         raise Fail("Cần secret PIKPAK_TOKEN (Settings → Secrets and variables → Actions)")
     m = re.search(r"/s/([A-Za-z0-9_-]+)", urlsplit(url).path)
