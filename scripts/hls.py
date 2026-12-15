@@ -25,6 +25,7 @@ LIMIT = int(os.environ.get("FASTCUT_LIMIT_BYTES") or 24 * 1024 * 1024)  # dướ
 ALLOW_HEVC_10BIT = os.environ.get("HEVC_10BIT", "1") != "0"   # HEVC Main 10 (x265 10-bit rất phổ biến)
 DEFAULT_AUDIO_LANG = (os.environ.get("DEFAULT_AUDIO_LANG") or "ja").strip().lower()
 MAX_FPS = 60.5
+NATIVE_HEIGHT = 4320   # max_height=native: không loại video vì chiều cao
 # profile H.264 mà trình phát phát được
 PROFILES = {"Constrained Baseline": "42c0", "Baseline": "4200", "Main": "4d00", "High": "6400"}
 
@@ -50,7 +51,12 @@ def pick_seg(avg_bytes_per_s):
 
 
 class Unsuitable(Exception):
-    """Video không hợp để cắt thẳng: hãy mã hóa lại (mã thoát 2)."""
+    """Video không hợp để cắt thẳng: hãy mã hóa lại (mã thoát 2).
+    code: mã lý do ngắn (height, profile, pixfmt, interlaced, rotation, fps, bitrate, codec, copy, other)."""
+
+    def __init__(self, msg="", code="other"):
+        super().__init__(msg)
+        self.code = code
 
 
 class BadInput(Exception):
@@ -213,46 +219,48 @@ class Plan:
 def check(info, max_height):
     """Hình có thể COPY vào HLS fMP4 không? Trả về Plan; ném Unsuitable (kèm lý do) nếu không;
     ném BadInput nếu file hỏng."""
+    if max_height in (None, 0, "native"):
+        max_height = NATIVE_HEIGHT
     v = main_video(info)
     if not v:
-        raise Unsuitable("file không có luồng video")
+        raise Unsuitable("file không có luồng video", "codec")
     duration = duration_of(info)
     codec, pix = v.get("codec_name"), v.get("pix_fmt")
     if not pix or not v.get("width") or not v.get("height"):
         raise BadInput("không đọc được thông số hình (file bị cắt cụt hoặc hỏng)")
     if codec not in ("h264", "hevc", "av1"):
-        raise Unsuitable(f"hình là {codec}, chỉ copy được H.264, H.265 hoặc AV1")
+        raise Unsuitable(f"hình là {codec}, chỉ copy được H.264, H.265 hoặc AV1", "codec")
     prof = v.get("profile")
     if codec == "h264":
         # yuvj420p = yuv420p dải full-range (cờ trong SPS giữ nguyên khi copy), trình phát đọc cờ này
         if pix not in ("yuv420p", "yuvj420p"):
-            raise Unsuitable(f"định dạng điểm ảnh {pix} (H.264 cần yuv420p 8-bit)")
+            raise Unsuitable(f"định dạng điểm ảnh {pix} (H.264 cần yuv420p 8-bit)", "pixfmt")
         if prof not in PROFILES:
-            raise Unsuitable(f"profile H.264 '{prof}' trình phát không phát được")
+            raise Unsuitable(f"profile H.264 '{prof}' trình phát không phát được", "profile")
     elif codec == "av1":
         if prof != "Main" or pix not in ("yuv420p", "yuv420p10le"):
-            raise Unsuitable(f"AV1 profile '{prof}' / điểm ảnh {pix} (chỉ copy Main 8 hoặc 10-bit 4:2:0)")
+            raise Unsuitable(f"AV1 profile '{prof}' / điểm ảnh {pix} (chỉ copy Main 8 hoặc 10-bit 4:2:0)", "profile")
     else:
         if pix == "yuv420p" and prof == "Main":
             pass
         elif pix == "yuv420p10le" and prof == "Main 10":
             if not ALLOW_HEVC_10BIT:
-                raise Unsuitable("HEVC 10-bit (Main 10) đang bị tắt bằng HEVC_10BIT=0")
+                raise Unsuitable("HEVC 10-bit (Main 10) đang bị tắt bằng HEVC_10BIT=0", "profile")
         else:
-            raise Unsuitable(f"HEVC profile '{prof}' / điểm ảnh {pix} không nằm trong Main hoặc Main 10")
+            raise Unsuitable(f"HEVC profile '{prof}' / điểm ảnh {pix} không nằm trong Main hoặc Main 10", "profile")
     if v.get("field_order") not in (None, "progressive", "unknown"):
-        raise Unsuitable(f"video xen kẽ ({v.get('field_order')}), HLS cần video tuần tự")
+        raise Unsuitable(f"video xen kẽ ({v.get('field_order')}), HLS cần video tuần tự", "interlaced")
     rot = [sd.get("rotation", 0) for sd in v.get("side_data_list", []) if "rotation" in sd]
     rot.append(float(v.get("tags", {}).get("rotate", 0) or 0))
     if any(int(r) % 360 for r in rot):
-        raise Unsuitable("video bị xoay bằng metadata, HLS sẽ mất thông tin xoay")
-    if min(v["width"], v["height"]) > max_height + 16:
-        raise Unsuitable(f"video {v['width']}x{v['height']} lớn hơn max_height={max_height}")
+        raise Unsuitable("video bị xoay bằng metadata, HLS sẽ mất thông tin xoay", "rotation")
+    if max_height < NATIVE_HEIGHT and min(v["width"], v["height"]) > max_height + 16:
+        raise Unsuitable(f"video {v['width']}x{v['height']} lớn hơn max_height={max_height}", "height")
     fps = fps_of(v)
     if not fps:
-        raise Unsuitable("không xác định được khung hình/giây")
+        raise Unsuitable("không xác định được khung hình/giây", "fps")
     if fps > MAX_FPS:
-        raise Unsuitable(f"{fps:.1f} khung/giây vượt giới hạn {MAX_FPS:g}")
+        raise Unsuitable(f"{fps:.1f} khung/giây vượt giới hạn {MAX_FPS:g}", "fps")
     audio, subs, skipped = tracks(info)
     return Plan(v, fps, duration, audio, subs, skipped)
 
