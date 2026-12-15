@@ -7,7 +7,8 @@ const enc = new TextEncoder();
 const MAX_LINKS = 30;
 const HEIGHTS = ["720", "1080", "native"];            // native = giữ nguyên độ phân giải gốc
 const REENCODE = ["ask", "auto", "skip"];             // khi cắt nhanh không được: hỏi / tự mã hóa / bỏ qua
-const DECIDE_STEP = "Cần quyết định";                 // tên bước trong pipeline.yml, đồng thời là title của annotation
+const DECIDE_STEP = "Cần quyết định";                 // tên bước trong pipeline.yml
+const DECIDE_MARK = "VCDN_DECISION";                  // tiền tố dòng log do scripts/stash.py in ra
 const DECIDE_DAYS = 3;                                // file nguồn đã lưu bị dọn sau 3 ngày
 const firstLink = (s) => { const m = /https?:\/\/\S+/.exec(s); return m ? m[0].replace(/[.,;)]+$/, "") : s; };   // giống fetch.py: link http(s) đầu tiên, bỏ .,;) ở cuối
 const tagOf = (name) => (/\s\[([a-z0-9][a-z0-9-]*)\]$/.exec(name || "") || [])[1] || "";   // run-name dạng "add: tên [video_id]"
@@ -28,7 +29,7 @@ async function authed(req, env) {
   const m = /(?:^|; )s=(\d+)\.([^;]+)/.exec(req.headers.get("cookie") || "");
   return !!m && +m[1] > Date.now() && m[2] === (await sign(env, m[1]));
 }
-async function ghRepo(env, path, body) {
+async function ghRepo(env, path, body, raw) {
   const r = await fetch(`${env.GH_API || "https://api.github.com"}/repos/${env.GH_REPO}/${path}`, {
     method: body ? "POST" : "GET",
     headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "vcdn-dash" },
@@ -36,6 +37,7 @@ async function ghRepo(env, path, body) {
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`GitHub ${r.status}: ${text.slice(0, 200)}`);
+  if (raw) return text;
   return text ? JSON.parse(text) : {};
 }
 const gh = (env, path, body) => ghRepo(env, `actions/${path}`, body);
@@ -43,14 +45,14 @@ const run = (env, inputs) => gh(env, "workflows/pipeline.yml/dispatches", { ref:
 const slug = (s) => s.toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/[̀-ͯ]/g, "")
   .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 55).replace(/-$/, "");
 
-// Thẻ "Cần quyết định": job dừng thành công, có bước DECIDE_STEP; lý do nằm ở annotation của job (cần quyền Checks: Read).
-// Mọi thứ đọc về từ annotation đều được kiểm tra lại trước khi dùng.
+// Thẻ "Cần quyết định": job dừng thành công, có bước DECIDE_STEP; lý do nằm ở một dòng log của job (đọc bằng quyền Actions: Read).
+// Mọi thứ đọc về từ log đều được kiểm tra lại trước khi dùng.
 async function readDecision(env, jobId) {
-  const list = await ghRepo(env, `check-runs/${jobId}/annotations?per_page=50`);
-  const a = (Array.isArray(list) ? list : []).find((x) => x.title === DECIDE_STEP);
-  if (!a) throw new Error("Không đọc được lý do dừng từ GitHub");
+  const log = await ghRepo(env, `actions/jobs/${jobId}/logs`, undefined, true);
+  const hits = [...log.matchAll(new RegExp(`${DECIDE_MARK} (\\{.*\\})\\s*$`, "gm"))];
+  if (!hits.length) throw new Error("Không đọc được lý do dừng từ log của job");
   let p;
-  try { p = JSON.parse(a.message); } catch { throw new Error("Lý do dừng không đọc được"); }
+  try { p = JSON.parse(hits.at(-1)[1]); } catch { throw new Error("Lý do dừng không đọc được"); }
   const id = String(p.id || "");
   const src = String(p.src || "");
   if (!ID.test(id)) throw new Error("Mã video trong thẻ không hợp lệ");
@@ -73,7 +75,7 @@ async function decisionOf(env, r) {
   if (hit) {
     try { d = await readDecision(env, hit.id); }
     catch (e) {   // lỗi không nhớ tạm: thêm quyền xong là đọc lại được ngay
-      return { error: /\b(403|404)\b/.test(e.message) ? "Token dashboard thiếu quyền Checks: Read nên không đọc được lý do" : e.message };
+      return { error: /\b(403|404|410)\b/.test(e.message) ? "Không đọc được log của job (token dashboard cần quyền Actions: Read, hoặc log đã hết hạn)" : e.message };
     }
   }
   if (decisionCache.size > 300) decisionCache.clear();
