@@ -17,3 +17,8 @@ namespace_id = "7301"
   [ratelimits.simple]
   limit = 5
   period = 60
+
+# kho token PikPak (nhiều tài khoản). Wrangler tự tạo namespace ở lần deploy đầu;
+# API token Cloudflare cần thêm quyền Account -> Workers KV Storage -> Edit
+[[kv_namespaces]]
+binding = "PIKPAK"

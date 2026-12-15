@@ -119,7 +119,10 @@ const mins=s=>{const m=Math.round(s/60);return m>=60?`${Math.floor(m/60)} giờ 
 const ago=t=>{const s=(Date.now()-new Date(t))/1e3;return s<60?"vừa xong":s<3600?Math.floor(s/60)+" phút trước":s<86400?Math.floor(s/3600)+" giờ trước":Math.floor(s/86400)+" ngày trước"};
 const hm=t=>new Date(t).toLocaleTimeString("vi",{hour:"numeric",minute:"2-digit",hour12:false});
 const slug=s=>s.toLowerCase().replace(/đ/g,"d").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,55).replace(/-$/,"");
-const S={films:[],jobs:[],sites:[],tab:"",sel:new Set(),flt:"all",q:"",sort:"new",view:"list",cat:"normal",jf:"all",sheet:null,ok:true,menu:false,runD:null,gh:"",group:"",kind:"single",pre:null};
+const S={films:[],jobs:[],sites:[],tab:"",sel:new Set(),flt:"all",q:"",sort:"new",view:"list",cat:"normal",jf:"all",sheet:null,ok:true,menu:false,runD:null,gh:"",group:"",kind:"single",pre:null,pk:[]};
+const pkDays=a=>a.exp?Math.ceil((new Date(a.exp)-Date.now())/864e5):null;
+const pkLeft=a=>{const d=pkDays(a);return d==null?'<span class="mut">không rõ hạn</span>':d<0?'<span class="bad">đã hết hạn</span>':`<span class="${d<=14?"warn":"ok"}">còn ${d} ngày</span>`};
+const pkOpts=sel=>'<option value="">Mặc định (secret PIKPAK_TOKEN)</option>'+S.pk.map(a=>`<option value="${esc(a.id)}"${a.id==sel?" selected":""}>${esc(a.label)}${pkDays(a)!=null&&pkDays(a)<0?" (hết hạn)":""}</option>`).join("");
 const KIND={single:"Phim lẻ",series:"Phim bộ",album:"Album video"};
 const epSort=(a,b)=>(a.season||0)-(b.season||0)||(a.episode||0)-(b.episode||0)||a.title.localeCompare(b.title,"vi",{numeric:true});
 function groups(){const m=new Map();for(const f of S.films){if(!f.group)continue;const g=m.get(f.group.id)||{...f.group,items:[]};g.items.push(f);m.set(g.id,g)}
@@ -227,7 +230,7 @@ function parseLinks(text){const raw=String(text||"").match(/https?:\/\/.+?(?=htt
  for(let u of raw){u=u.replace(/[.,;)]+$/,"");const k=driveId(u)||u;if(seen.has(k)){dup++;continue}seen.add(k);list.push(u)}
  return{list,dup}}
 const links=()=>parseLinks($("#u")?.value).list;
-const draft=()=>({kind:S.kind,name:$("#gn").value,season:$("#gsn").value,title:$("#t").value,url:$("#u").value,cat:S.cat,h:$("#h").value,re:$("#re").value,mode:$("#md").value});
+const draft=()=>({kind:S.kind,name:$("#gn").value,season:$("#gsn").value,title:$("#t").value,url:$("#u").value,cat:S.cat,h:$("#h").value,re:$("#re").value,mode:$("#md").value,pk:$("#pk")?.value||""});
 const defH=()=>S.cat=="long"?"1080":"720",okUrl=u=>{try{const x=new URL(u);return/^https?:$/.test(x.protocol)&&!x.username&&!x.pathname.includes("/folders/")}catch{return false}};
 const srcOf=u=>{try{const x=new URL(u),h=x.hostname;return/^(drive|docs)\.google\.com$/.test(h)?"Drive":/(^|\.)(mypikpak\.(com|net)|pikpak\.me)$/.test(h)?"PikPak":h=="yadi.sk"||/^disk\.(360\.)?yandex\./.test(h)?"Yandex Disk":/\.m3u8$/i.test(x.pathname)?"M3U8":"Link trực tiếp"}catch{return"?"}};
 function pAdd(first){
@@ -240,12 +243,13 @@ function pAdd(first){
   <div class="fld" id="fs"><label for="gsn">Season</label><input class="in" id="gsn" type="number" inputmode="numeric" min="1" max="99" placeholder="Để trống: đọc từ tên file, không có thì là 1"></div>
   <div class="fld" id="ft"><label for="t">Tên phim</label><input class="in" id="t" maxlength="150" placeholder="Để trống: lấy tên file"></div>
   <div class="fld"><label for="u">Link nguồn, mỗi dòng một link</label><textarea class="in" id="u" required placeholder="https://…"></textarea><small id="um"></small></div>
+  <div class="fld" id="fpk" hidden><label for="pk">Tài khoản PikPak</label><select class="in" id="pk"></select><small id="pkh"></small></div>
   <div class="fld" style="margin:0"><label>Loại phim</label><div class="seg" id="cs">${Object.entries(CATS).map(([k,v])=>`<button type="button" data-a="cat" data-id="${k}">${v}</button>`).join("")}</div><small id="ch"></small></div></div>
   <div class="card sum"><h2>Tóm tắt</h2><div class="r"><span>Cách xử lý</span><select id="md" aria-label="Cách xử lý"><option value="auto">Cắt nhanh</option><option value="multi">Mã hóa 720p + 1080p</option></select></div>
   <div class="r"><span>Chất lượng tối đa</span><select id="h" aria-label="Chất lượng tối đa"><option value="720">720p</option><option value="1080">1080p</option><option value="native">Giữ nguyên độ phân giải</option></select></div>
   <div class="r"><span>Khi phải mã hóa lại</span><select id="re" aria-label="Khi phải mã hóa lại"><option value="ask">Hỏi tôi</option><option value="auto">Tự mã hóa</option><option value="skip">Bỏ qua</option></select></div>
   <div class="r"><span>Hàng đợi</span><b id="qq"></b></div><button class="btn pri" style="min-height:48px">Bắt đầu xử lý</button><button class="btn" type="button" data-a="draft" style="min-height:48px">Lưu nháp</button></div></form>`;
-  $("#gn").value=d.name||"";$("#gsn").value=d.season||"";$("#t").value=d.title||"";$("#u").value=d.url||"";$("#h").value=d.h||defH();$("#re").value=d.re||"ask";$("#md").value=d.mode||"auto"}
+  $("#gn").value=d.name||"";$("#gsn").value=d.season||"";$("#t").value=d.title||"";$("#u").value=d.url||"";$("#h").value=d.h||defH();$("#re").value=d.re||"ask";$("#md").value=d.mode||"auto";$("#pk").innerHTML=pkOpts("");let lp="";try{lp=localStorage.getItem("cdnmini.pk")||""}catch{}$("#pk").value=d.pk||lp}
  if(!$("#t"))return;
  const l=links(),k=S.kind;
  $$("#cs button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.id==S.cat));$("#ch").textContent=HINT[S.cat];
@@ -257,7 +261,10 @@ function pAdd(first){
  $("#gnh").textContent=hit?`Thêm vào ${k=="series"?"bộ":"album"} đã có (${hit.items.length} video)`:"";
  const bad=l.filter(x=>!okUrl(x)).length;
  $("#um").textContent=!l.length?"":bad?`${bad} link chưa hỗ trợ (thư mục hoặc sai định dạng)`:l.length>30?"Tối đa 30 link một lần":`${l.length} link (${[...new Set(l.map(srcOf))].join(", ")})${S.dup?`, đã bỏ ${S.dup} link trùng`:""}. Link Drive/Yandex phải chia sẻ công khai`;$("#um").className=!l.length?"":bad||l.length>30?"bad":"ok";
- const n=pending();$("#qq").textContent=n?"xếp sau "+n+" job":"chạy ngay"}
+ const usePk=l.some(x=>srcOf(x)=="PikPak");$("#fpk").hidden=!usePk;
+  const cur=$("#pk").value,po=pkOpts(cur);if($("#pk").innerHTML!=po){$("#pk").innerHTML=po;$("#pk").value=cur}
+  const pa=S.pk.find(a=>a.id==$("#pk").value);$("#pkh").innerHTML=!S.pk.length?'Chưa có tài khoản nào. Thêm ở <a href="#cai-dat">Cài đặt</a>':pa?pkLeft(pa):"Dùng token trong secret của GitHub";
+  const n=pending();$("#qq").textContent=n?"xếp sau "+n+" job":"chạy ngay"}
 
 /* ---------- cài đặt ---------- */
 const SX={active:"Còn chỗ",near_limit:"Gần đầy",full:"Đầy",disabled:"Đã tắt"};
@@ -265,7 +272,12 @@ function pSet(){const th=localStorage.getItem("cdnmini.theme")||"auto";
  $("#page").innerHTML=`<div class="head"><div><h1>Cài đặt</h1></div></div>
  <div class="card"><h2>Giao diện</h2><div class="seg" style="margin-top:14px">${[["auto","Tự động"],["light","Sáng"],["dark","Tối"]].map(([k,v])=>`<button data-a="theme" data-id="${k}" aria-pressed="${th==k}">${v}</button>`).join("")}</div></div>
  <div class="card"><h2>Site</h2>${S.sites.length?`<p class="mut">${S.sites.length} site, ${S.sites.reduce((a,s)=>a+s.movies,0)} phim, ${gb(S.sites.reduce((a,s)=>a+s.bytes,0))}</p>`+S.sites.map(s=>`<div style="margin-top:16px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(s.project)}</b><span class="${s.status=="active"?"ok":s.status=="near_limit"?"warn":"bad"}">${SX[s.status]||esc(s.status)}</span></div><div class="bar" style="margin:8px 0"><i style="width:${Math.min(100,100*s.bytes/s.cap)}%"></i></div><small>${gb(s.bytes)} / ${gb(s.cap)}, ${s.files} file HLS, ${s.movies} phim. Cập nhật ${ago(s.checked_at)}. ${s.url?`<a href="${esc(s.url)}" target="_blank" rel="noreferrer">Mở site</a>`:""}</small></div>`).join(""):'<p class="mut">Chưa có số liệu. Số liệu xuất hiện sau job đầu tiên.</p>'}</div>
- <div class="card"><h2>Tốc độ CDN</h2><p class="mut">Đo tốc độ tải, TTFB và kiểm tra tình trạng từng site ngay trên thiết bị này.</p><a class="btn" href="#toc-do-cdn">${ic("gauge")}Mở CDN Speed Benchmark</a></div>
+ <div class="card"><h2>Tài khoản PikPak</h2>${S.pk.length?S.pk.map(a=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:14px"><div><b>${esc(a.label)}</b><br><small>${esc(a.hint)}, ${pkLeft(a)}</small></div><div style="display:flex;gap:6px"><button class="btn" data-a="pkedit" data-id="${esc(a.id)}">Đổi token</button><button class="btn" data-a="pkdel" data-id="${esc(a.id)}">Xóa</button></div></div>`).join(""):'<p class="mut">Chưa có tài khoản. Chưa chọn tài khoản thì link PikPak dùng secret PIKPAK_TOKEN của GitHub.</p>'}
+  <form id="pkf" style="margin-top:18px"><div class="fld"><label for="pkn">Tên tài khoản</label><input class="in" id="pkn" maxlength="40" required placeholder="vd: acc1"></div>
+  <div class="fld"><label for="pkt">Token</label><input class="in" id="pkt" type="password" autocomplete="off" required placeholder="Dán token PikPak"></div>
+  <div class="fld"><label for="pkd">Hạn dùng của token</label><select class="in" id="pkd"><option value="365">1 năm</option><option value="180">6 tháng</option><option value="90">3 tháng</option><option value="30">1 tháng</option><option value="0">Không rõ</option></select><small>Chọn đúng hạn bạn đã đặt lúc lấy token để dashboard báo trước khi hết.</small></div>
+  <button class="btn pri">Lưu tài khoản</button></form></div>
+  <div class="card"><h2>Tốc độ CDN</h2><p class="mut">Đo tốc độ tải, TTFB và kiểm tra tình trạng từng site ngay trên thiết bị này.</p><a class="btn" href="#toc-do-cdn">${ic("gauge")}Mở CDN Speed Benchmark</a></div>
  <div class="card"><h2>Ảnh bìa</h2><p class="mut">${S.films.filter(f=>!f.thumb).length} phim chưa có ảnh.</p><button class="btn" data-a="backfill" ${S.films.some(f=>!f.thumb)?"":"disabled"}>${ic("refresh")}Chụp ảnh còn thiếu</button></div>
  <div class="card"><h2>Phim cũ</h2><p class="mut">${S.films.filter(f=>f.muxed===false).length} phim kiểu cũ (hình và tiếng tách riêng)${S.films.some(f=>f.muxed==null)?`, ${S.films.filter(f=>f.muxed==null).length} phim chưa rõ`:""}. Đóng gói lại để ít file hơn, mở nhanh hơn. Không mã hóa lại nên chất lượng giữ nguyên; phim nhiều tiếng được bỏ qua.</p><button class="btn" data-a="repack">${ic("refresh")}Đóng gói lại phim cũ</button></div>`}
 
@@ -297,9 +309,10 @@ function nav(){const t=S.tab,c={"hang-doi":S.jobs.filter(j=>st(j)=="run"||st(j)=
  const p=$("#pill");p.className="pill"+(S.ok?"":" off");p.lastElementChild.textContent=S.ok?"GitHub Actions bình thường":"Không kết nối được GitHub";
  if(S.gh){const g=$("#ghl");g.href=S.gh+"/actions";g.innerHTML=ic("git")+"GitHub Actions"}else $("#ghl").innerHTML=ic("git")+"GitHub Actions"}
 function route(){const p=location.hash.slice(1);S.tab=PAGES[p]?p:"tong-quan";S.menu=false;nav();PAGES[S.tab](true);bulk();scrollTo(0,0)}
-function paint(){nav();if(S.tab=="thu-vien")drawLib();else if(["tong-quan","hang-doi","cai-dat"].includes(S.tab))PAGES[S.tab]();else if(S.tab=="them-phim")pAdd();else if(S.tab=="toc-do-cdn")bSync();drawSheet()}
+function paint(){nav();if(S.tab=="thu-vien")drawLib();else if(S.tab=="cai-dat"){if(!$("#pkf")?.contains(document.activeElement)&&!$("#pkt")?.value)pSet()}else if(["tong-quan","hang-doi"].includes(S.tab))PAGES[S.tab]();else if(S.tab=="them-phim")pAdd();else if(S.tab=="toc-do-cdn")bSync();drawSheet()}
 async function refresh(first){
- const [l,j,s]=await Promise.allSettled([call("/api/library"),call("/api/jobs"),call("/api/sites")]);
+ const [l,j,s,k]=await Promise.allSettled([call("/api/library"),call("/api/jobs"),call("/api/sites"),call("/api/pikpak")]);
+ if(k.status=="fulfilled")S.pk=k.value.accounts||[];
  if(l.status=="fulfilled")S.films=Object.entries(l.value.videos||{}).map(([id,v])=>({id,...v,title:v.title||id,category:v.category||"normal"}));
  S.ok=j.status=="fulfilled";
  if(S.ok){S.jobs=j.value;S.gh=(S.jobs[0]?.url||"").replace(/\/actions\/runs\/.*/,"");const r=S.jobs.find(x=>st(x)=="run");S.runD=r?await call("/api/jobs/"+r.id).catch(()=>null):null}
@@ -760,6 +773,8 @@ document.addEventListener("click",async e=>{const t=e.target.closest("[data-a]")
  else if(a=="cat"){S.cat=id;$("#h").value=defH();pAdd()}
  else if(a=="draft"){try{localStorage.setItem("cdnmini.draft",JSON.stringify(draft()));say("Đã lưu nháp trên máy này")}catch{say("Không lưu được nháp")}}
  else if(a=="theme"){localStorage.setItem("cdnmini.theme",id);document.documentElement.dataset.theme=id=="auto"?(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):id;pSet()}
+ else if(a=="pkedit"){const x=S.pk.find(v=>v.id==id);if(x){$("#pkn").value=x.label;$("#pkt").focus();$("#pkf").scrollIntoView({block:"center"})}}
+ else if(a=="pkdel"){if(confirm("Xóa tài khoản PikPak này khỏi dashboard?"))act(async()=>{await call("/api/pikpak/"+id,"DELETE");await refresh()},"Đã xóa tài khoản.")}
  else if(a=="backfill")act(()=>call("/api/backfill","POST",{}),"Đã gửi lệnh chụp ảnh.");
  else if(a=="repack"&&confirm("Đóng gói lại mọi phim kiểu cũ? Link master cũ đã chép sẽ không còn dùng được."))act(()=>call("/api/repack","POST",{}),"Đã gửi lệnh đóng gói lại. Xem tiến độ ở Hàng đợi.")});
 document.addEventListener("change",e=>{const t=e.target;
@@ -774,12 +789,14 @@ document.addEventListener("paste",e=>{if(e.target.id!="u")return;setTimeout(()=>
 $("#gs").addEventListener("keydown",e=>{if(e.key=="Enter"){S.q=e.target.value;if(location.hash=="#thu-vien"){$("#lq").value=S.q;drawLib()}else location.hash="#thu-vien"}});
 document.addEventListener("submit",async e=>{e.preventDefault();
  if(e.target.id=="lf"){try{await call("/api/login","POST",{password:$("#pw").value});$("#pw").value="";say("");start()}catch(x){say(x.message)}return}
- if(e.target.id=="f"){const d=draft(),l=links();
+ if(e.target.id=="pkf"){const b=e.submitter;b.disabled=true;
+   await act(async()=>{await call("/api/pikpak","POST",{label:$("#pkn").value,token:$("#pkt").value,days:+$("#pkd").value});$("#pkt").value="";await refresh();pSet()},"Đã lưu tài khoản PikPak.");b.disabled=false;return}
+  if(e.target.id=="f"){const d=draft(),l=links();
   if(!l.length||l.some(x=>!okUrl(x)))return say("Cần link hợp lệ, mỗi dòng một link");
   if(l.length>30)return say("Tối đa 30 link một lần");
   if(d.kind!="single"&&!d.name.trim())return say(d.kind=="series"?"Cần tên bộ phim":"Cần tên album");
   const b=e.submitter;b.disabled=true;
-  await act(async()=>{await call("/api/movies","POST",{type:d.kind,name:d.name.trim(),season:d.season,title:l.length==1?d.title.trim():"",links:l,category:d.cat,max_height:d.h,on_reencode:d.re,mode:d.mode});try{localStorage.removeItem("cdnmini.draft")}catch{}location.hash="#hang-doi";later()},`Đã gửi ${l.length} link. Job hiện trong Hàng đợi sau vài giây.`);b.disabled=false}});
+  await act(async()=>{await call("/api/movies","POST",{type:d.kind,name:d.name.trim(),season:d.season,title:l.length==1?d.title.trim():"",links:l,category:d.cat,max_height:d.h,on_reencode:d.re,mode:d.mode,pikpak:l.some(x=>srcOf(x)=="PikPak")?d.pk:""});try{localStorage.removeItem("cdnmini.draft");localStorage.setItem("cdnmini.pk",d.pk)}catch{}location.hash="#hang-doi";later()},`Đã gửi ${l.length} link. Job hiện trong Hàng đợi sau vài giây.`);b.disabled=false}});
 addEventListener("hashchange",()=>{if(!$("#shell").hidden)route()});
 document.addEventListener("keydown",e=>{if(e.key=="Escape"){if(!$("#pl").hidden)stopPl();else if(S.sheet){S.sheet=null;drawSheet()}}});
 matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>{if((localStorage.getItem("cdnmini.theme")||"auto")=="auto")document.documentElement.dataset.theme=matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"});

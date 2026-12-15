@@ -17,6 +17,13 @@ const decisionCache = new Map();                      // run đã xong thì kế
 const driveId = (u) => ["drive.google.com", "docs.google.com"].includes(u.hostname)
   ? (/\/d\/([\w-]{10,})/.exec(u.pathname) || [])[1] || u.searchParams.get("id") || "" : "";
 let jobsCache = { at: 0, data: null };   // nhớ tạm danh sách job: mỗi lần hỏi chi tiết là một request GitHub (hạn mức 5.000/giờ)
+const PK_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const PK_MAX = 20;
+const pkMask = (t) => (t.length > 12 ? `${t.slice(0, 4)}…${t.slice(-4)}` : "••••");
+async function pkLoad(env) {   // tất cả tài khoản nằm trong một khóa KV: mỗi lần làm mới dashboard chỉ tốn một lượt đọc
+  if (!env.PIKPAK) throw new Error("Chưa gắn KV PIKPAK. Thêm quyền Workers KV Storage: Edit cho API token Cloudflare rồi chạy lại workflow Deploy dashboard");
+  try { return JSON.parse((await env.PIKPAK.get("accounts")) || "{}"); } catch { return {}; }
+}
 const num = (v) => (Number.isInteger(+v) && +v > 0 && +v < 10000 ? +v : 0);
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
@@ -100,7 +107,44 @@ async function api(req, env, path) {
     const exp = String(Date.now() + 7 * 864e5);
     return json({ ok: true }, 200, { "set-cookie": `s=${exp}.${await sign(env, exp)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800` });
   }
+  if (path === "/api/runner/pikpak" && method === "GET") {   // runner GitHub lấy token; xác thực bằng mật khẩu dashboard
+    const key = (/^Bearer (.+)$/.exec(req.headers.get("authorization") || "") || [])[1] || "";
+    if ((await sign(env, "p" + key)) !== (await sign(env, "p" + env.ADMIN_PASSWORD))) {
+      if (env.LIMITER && !(await env.LIMITER.limit({ key: "r" + (req.headers.get("cf-connecting-ip") || "?") })).success) return json({ error: "Thử quá nhiều lần" }, 429);
+      return json({ error: "Sai khóa" }, 401);
+    }
+    const id = new URL(req.url).searchParams.get("account") || "";
+    const a = PK_ID.test(id) ? (await pkLoad(env))[id] : null;
+    if (!a) return json({ error: `Không có tài khoản PikPak "${id.slice(0, 32)}" trong dashboard` }, 404);
+    return json({ token: a.token, exp: a.exp || null, label: a.label });
+  }
   if (!(await authed(req, env))) return json({ error: "Cần đăng nhập" }, 401);
+
+  if (path === "/api/pikpak" && method === "GET") {   // không bao giờ trả token đầy đủ về trình duyệt
+    const all = await pkLoad(env);
+    return json({ accounts: Object.entries(all).map(([id, a]) => ({ id, label: a.label, hint: pkMask(a.token), exp: a.exp || null, added: a.added })).sort((x, y) => x.label.localeCompare(y.label, "vi")) });
+  }
+  if (path === "/api/pikpak" && method === "POST") {
+    const label = String(body.label || "").trim().slice(0, 40);
+    const id = slug(label).slice(0, 32).replace(/-$/, "");
+    const token = String(body.token || "").replace(/\s+/g, "");
+    const days = Number.isInteger(+body.days) && +body.days >= 0 && +body.days <= 365 ? +body.days : -1;
+    if (!PK_ID.test(id)) return json({ error: "Cần tên tài khoản (chữ, số, gạch ngang)" }, 400);
+    if (token.length < 20 || token.length > 4000) return json({ error: "Token không đúng độ dài" }, 400);
+    if (days < 0) return json({ error: "Hạn dùng không hợp lệ" }, 400);
+    const all = await pkLoad(env);
+    if (!all[id] && Object.keys(all).length >= PK_MAX) return json({ error: `Tối đa ${PK_MAX} tài khoản` }, 400);
+    all[id] = { label, token, exp: days ? new Date(Date.now() + days * 864e5).toISOString() : null, added: new Date().toISOString() };
+    await env.PIKPAK.put("accounts", JSON.stringify(all));
+    return json({ ok: true, id });
+  }
+  const pkDel = /^\/api\/pikpak\/([^/]+)$/.exec(path);
+  if (pkDel && method === "DELETE" && PK_ID.test(pkDel[1])) {
+    const all = await pkLoad(env);
+    delete all[pkDel[1]];
+    await env.PIKPAK.put("accounts", JSON.stringify(all));
+    return json({ ok: true });
+  }
 
   if (path === "/api/library" && method === "GET") {
     const r = await fetch(`${env.HUB_URL}/catalog/index.json?t=${Date.now()}`);
@@ -199,13 +243,15 @@ async function api(req, env, path) {
     const on_reencode = body.on_reencode === undefined ? "ask" : body.on_reencode;
     if (!REENCODE.includes(on_reencode)) return json({ error: "Lựa chọn 'Khi phải mã hóa lại' không hợp lệ" }, 400);
     const season = num(body.season);
+    const pikpak = String(body.pikpak || "");
+    if (pikpak && (!PK_ID.test(pikpak) || !(await pkLoad(env))[pikpak])) return json({ error: "Tài khoản PikPak không tồn tại, hãy thêm ở Cài đặt" }, 400);
     const album = type === "single" ? "" : JSON.stringify({ type, name, ...(type === "series" && season ? { season } : {}) });
     const ids = [];
     for (const link of links) {   // gửi lần lượt để hàng đợi giữ đúng thứ tự dán
       // đuôi ngẫu nhiên: trùng tên không được đè phim cũ
       const video_id = `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
       try {
-        await run(env, { action: "add", source_url: link, video_id, title: links.length === 1 ? title : "", category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album });
+        await run(env, { action: "add", source_url: link, video_id, title: links.length === 1 ? title : "", category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album, ...(pikpak ? { pikpak_account: pikpak } : {}) });
       } catch (e) {
         return json({ error: `Mới gửi được ${ids.length}/${links.length} link. ${e.message}` }, 502);
       }
