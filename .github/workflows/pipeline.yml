@@ -35,6 +35,8 @@ on:
         type: choice
         options: [ask, auto, skip]
         default: ask
+      pikpak_account:
+        description: "add: tên tài khoản PikPak đã lưu ở dashboard (Cài đặt). Để trống = dùng secret PIKPAK_TOKEN"
       mode:
         description: "auto: cắt nhanh không mã hóa lại nếu video hợp (rất nhanh), không thì mã hóa 1 mức cao nhất | multi: luôn mã hóa 720p+1080p"
         type: choice
@@ -120,6 +122,9 @@ jobs:
         env:
           SOURCE_HEADERS: ${{ secrets.SOURCE_HEADERS }}
           PIKPAK_TOKEN: ${{ secrets.PIKPAK_TOKEN }}
+          PIKPAK_ACCOUNT: ${{ inputs.pikpak_account }}
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+          DASH_URL: ${{ vars.DASH_URL }}
           MAX_SOURCE_BYTES: ${{ vars.MAX_SOURCE_BYTES }}
         run: python3 scripts/fetch.py
 
