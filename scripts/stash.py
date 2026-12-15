@@ -218,6 +218,7 @@ def notice(skip=False):
         "pix_fmt": d.get("pix_fmt"), "w": d.get("width"), "h": d.get("height"), "dur": d.get("duration"),
         "bytes": d.get("bytes"), "title": os.environ.get("TITLE", ""), "category": os.environ.get("CATEGORY", "auto"),
         "album": os.environ.get("ALBUM", ""),
+        "no_subs": os.environ.get("NO_SUBS") == "true", "sub_ops": os.environ.get("SUB_OPS", ""),
     }
     print("== Cần quyết định ==")
     print(f"  Không cắt nhanh được: {reason_text(d)}")

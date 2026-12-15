@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """claim: gom các gói đã mã hóa xong thành một lô deploy. fetch: kiểm tra quá tải rồi tải kho gói.
 pack: đóng gói (tự chia phần). build: dựng site. publish: cập nhật kho gói sau khi deploy.
-plan-repack / repack-prepare: đóng gói lại phim cũ (gộp tiếng, mảnh nhỏ) không mã hóa lại."""
+plan-repack / repack-prepare: đóng gói lại phim cũ (gộp tiếng, mảnh nhỏ) không mã hóa lại.
+Cùng đường đi đó, khi có SUB_OPS thì xóa/thêm phụ đề của phim (scripts/subedit.py)."""
 import argparse, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.request
 from pathlib import Path
 import meta
@@ -32,6 +33,7 @@ def groups(names):
     return best
 
 ADD_LIKE = ("add", "repack")   # hành động đưa gói mới vào site
+SUB_OPS = os.environ.get("SUB_OPS") or ""   # repack kiểu "sửa phụ đề" (xóa/thêm sub từ dashboard), xem scripts/subedit.py
 
 def gh(*args):
     return subprocess.check_output(["gh", "release", *args], text=True)
@@ -642,6 +644,9 @@ def plan_repack():
     for vid, v in catalog().items():
         if v["site"] != site or (only and vid != only):
             continue
+        if SUB_OPS:   # sửa sub: worker đã kiểm tra phim, nhận thẳng phim được chọn
+            ids.append(vid)
+            continue
         try:
             req = urllib.request.Request(v["master"], headers={"User-Agent": "vcdn-plan/1"})
             with urllib.request.urlopen(req, timeout=30) as r:
@@ -652,7 +657,7 @@ def plan_repack():
         if text.count("TYPE=AUDIO") == 1 and text.count("#EXT-X-STREAM-INF") == 1:
             ids.append(vid)
     ids = ids[:250]   # giới hạn matrix của GitHub là 256
-    print(f"Site {site}: {len(ids)} phim cần đóng gói lại")
+    print(f"Site {site}: {len(ids)} phim cần " + ("sửa phụ đề" if SUB_OPS else "đóng gói lại"))
     if out := os.environ.get("GITHUB_OUTPUT"):
         with open(out, "a") as f:
             f.write(f"ids={json.dumps(ids)}\n")
@@ -661,6 +666,7 @@ def repack_prepare():
     """Tải gói cũ của một phim, đóng gói lại (không mã hóa lại) vào work/hls + work/meta.json.
     Không hợp thì ghi SKIP=true và giữ nguyên bản cũ."""
     from repack import Skip, repack
+    import subedit
     vid = os.environ["VIDEO_ID"]
     all_ = stores()
     n = next((s for s, h in all_.items() if vid in groups(h)), None)
@@ -681,18 +687,27 @@ def repack_prepare():
         t.extractall(old, filter="data")
     old_meta = json.loads((old / "meta.json").read_text())
     try:
-        update = repack(old / "hls", Path("work/hls"), int(old_meta.get("segment") or 6))
-    except Skip as e:
+        if SUB_OPS:   # đổi chỗ cây HLS (không chép, đỡ đĩa), sửa tại chỗ
+            ops = subedit.check_ops(json.loads(SUB_OPS))
+            shutil.rmtree("work/hls", ignore_errors=True)
+            shutil.move(str(old / "hls"), "work/hls")
+            update = subedit.edit_subs(Path("work/hls"), ops, subedit.fetch_files(ops), old_meta)
+        else:
+            update = repack(old / "hls", Path("work/hls"), int(old_meta.get("segment") or 6))
+    except (Skip, subedit.Nothing) as e:
         print(f"::notice title=Bỏ qua {vid}, giữ bản cũ::{e}")
         set_env(SKIP="true")
+        shutil.rmtree("work/hls", ignore_errors=True)
         return
+    except (subedit.BadSub, ValueError) as e:
+        fail(f"Sửa sub '{vid}' không được: {e}")
     finally:
         shutil.rmtree(old, ignore_errors=True)
     Path("work/meta.json").write_text(json.dumps({**old_meta, **update}))
     files = [p for p in Path("work/hls").rglob("*") if p.is_file()]
     Path("work/estimate.json").write_text(json.dumps(
         {"new": sum(p.stat().st_size for p in files), "new_files": len(files), "fast": True}))
-    print(f"Đã đóng gói lại {vid}: {len(files)} file ({gb(sum(p.stat().st_size for p in files))})")
+    print(f"Đã {'sửa phụ đề' if SUB_OPS else 'đóng gói lại'} {vid}: {len(files)} file ({gb(sum(p.stat().st_size for p in files))})")
 
 
 def estimate_cmd():

@@ -172,6 +172,8 @@ def tracks(info):
             group, n = "audio", na
         else:
             ns += 1
+            if os.environ.get("NO_SUBS") == "true":   # dashboard: "Bỏ sub có sẵn trong file"
+                continue
             if codec in IMAGE_SUBS:
                 skipped.append(f"phụ đề #{ns} ({IMAGE_SUBS[codec]}, {lang or 'không rõ ngôn ngữ'}): "
                                "phụ đề dạng ảnh, KHÔNG chuyển được sang WebVTT nên bị bỏ")
@@ -517,6 +519,6 @@ def finalize(src, out, info, v, fps, vdirs, audio, subs, skipped, duration, meta
     write_master(out, rends, audio, subs, muxed=muxed)
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
     meta = {"duration": round(duration, 2), "renditions": [f"{min(r['w'], r['h'])}p" for r in rends],
-            "bytes": size, "codec": rends[0]["codec"], "muxed": bool(muxed), **meta_extra,
+            "bytes": size, "codec": rends[0]["codec"], "muxed": bool(muxed), "ts_delta": round(delta, 6), **meta_extra,
             **meta_tracks(audio, subs, skipped)}
     return meta, skipped
