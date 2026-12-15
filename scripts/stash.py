@@ -3,7 +3,7 @@
 
 save    đẩy work/input.mp4 lên release 'source' (tên <video_id>.mp4; từ ~1,9 GB trở lên chia <video_id>.part001, .part002...).
 join    ghép <video_id>.part001... về work/input.mp4 (sao chép byte, không mã hóa), mỗi phần xong là xóa ngay khỏi đĩa.
-notice  đọc work/decision.json, in thẻ "Cần quyết định" (annotation ::notice) cho dashboard; --skip: in lỗi "bỏ qua phim".
+notice  đọc work/decision.json, in dòng VCDN_DECISION {json} (dashboard đọc từ log job) và thẻ ::notice; --skip: in lỗi "bỏ qua phim".
 clean   xóa file đã lưu của video này sau khi job tiếp theo thành công.
 sweep   xóa file đã lưu quá STASH_DAYS ngày (mặc định 3) mà không ai bấm tiếp.
 
@@ -19,6 +19,7 @@ ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 # quy ước tên dùng cho dọn tự động: mã video (đuôi 6 ký tự hex do dashboard thêm) + .mp4 hoặc .partNNN
 SWEEP = re.compile(r"^[a-z0-9][a-z0-9-]*-[0-9a-f]{6}\.(?:mp4|part\d{3})$")
 TITLE = "Cần quyết định"
+MARK = "VCDN_DECISION"   # tiền tố dòng log chứa quyết định (worker.js tìm đúng chuỗi này)
 ENCODE_X = 4.4
 
 REASON_VI = {
@@ -224,7 +225,9 @@ def notice(skip=False):
     print("  Giữ nguyên khả thi: " + ("có, bấm Giữ nguyên trên dashboard" if payload["keep"]
                                        else "không, gửi lại link với 'Tự mã hóa' nếu muốn mã hóa"))
     print(f"  File nguồn đã lưu: {st.get('src') or '(chưa lưu)'}")
-    print(f"::notice title={TITLE}::" + esc_cmd(json.dumps(payload, ensure_ascii=False, separators=(",", ":"))))
+    line = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    print(f"{MARK} {line}")   # dashboard đọc dòng này từ log của job (chỉ cần quyền Actions: Read)
+    print(f"::notice title={TITLE}::" + esc_cmd(line))   # thẻ hiện trên trang GitHub Actions cho người xem trực tiếp
 
 
 # ----------------------------------------------------------------------------- clean / sweep
