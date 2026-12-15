@@ -1,5 +1,5 @@
 name: Video pipeline
-run-name: "${{ inputs.action }}: ${{ inputs.title || inputs.video_id || 'video' }}"
+run-name: "${{ inputs.action }}: ${{ inputs.title || inputs.video_id || 'video' }}${{ inputs.video_id != '' && format(' [{0}]', inputs.video_id) || '' }}"
 on:
   workflow_dispatch:
     inputs:
@@ -10,7 +10,7 @@ on:
       source_url:
         description: "add: link Google Drive / Yandex Disk công khai, M3U8 (VOD) hoặc link file trực tiếp. Bị 403 thì dán thêm link trang xem sau link, cách nhau dấu cách (dùng làm Referer). PikPak: dán link share của file (cần secret PIKPAK_TOKEN)"
       source_file:
-        description: "add (tuỳ chọn, thay cho link): tên file trong release 'source', dưới 2GB"
+        description: "add (tuỳ chọn, thay cho link): tên file trong release 'source', dưới 2GB. File chia phần: ghi <mã>.part001, các phần sau tự ghép"
       video_id:
         description: "add: để trống = tự đặt theo tên file | delete, relabel: mã video (a-z, 0-9, -) | repack: để trống = mọi phim kiểu cũ của site"
       site:
@@ -26,10 +26,15 @@ on:
       album:
         description: 'add, relabel: phim bộ/album, dạng JSON, vd {"type":"series","name":"Ten phim","season":1}'
       max_height:
-        description: "auto: long = 1080, còn lại = 720"
+        description: "auto: long = 1080, còn lại = 720 | native: giữ nguyên độ phân giải gốc (cắt nhanh được thì không bị ép xuống 720p)"
         type: choice
-        options: [auto, "720", "1080"]
+        options: [auto, "720", "1080", native]
         default: auto
+      on_reencode:
+        description: "add: khi cắt nhanh không được. ask = dừng, lưu file gốc, chờ bạn quyết định trên dashboard | auto = tự mã hóa lại | skip = bỏ qua phim này"
+        type: choice
+        options: [ask, auto, skip]
+        default: ask
       mode:
         description: "auto: cắt nhanh không mã hóa lại nếu video hợp (rất nhanh), không thì mã hóa 1 mức cao nhất | multi: luôn mã hóa 720p+1080p"
         type: choice
@@ -57,6 +62,7 @@ env:
   SOURCE_FILE: ${{ inputs.source_file }}
   VIDEO_ID_INPUT: ${{ inputs.video_id }}
   MAX_HEIGHT_INPUT: ${{ inputs.max_height }}
+  ON_REENCODE: ${{ inputs.on_reencode }}
   TITLE: ${{ inputs.title }}
   CATEGORY: ${{ inputs.category }}
   ALBUM: ${{ inputs.album }}
@@ -72,6 +78,7 @@ jobs:
     outputs:
       video_id: ${{ steps.ids.outputs.video_id }}
       src_name: ${{ steps.ids.outputs.src_name }}
+      needs_decision: ${{ steps.enc.outputs.needs_decision }}
     steps:
       - uses: actions/checkout@v5
 
@@ -102,6 +109,7 @@ jobs:
           echo "SRC_NAME=$SOURCE_FILE" >> "$GITHUB_ENV"
           H="$MAX_HEIGHT_INPUT"
           if [ "$H" = auto ]; then H=720; if [ "$CATEGORY" = long ]; then H=1080; fi; fi
+          if [ "$H" = native ]; then H=4320; fi   # không loại video vì chiều cao
           echo "MAX_HEIGHT=$H" >> "$GITHUB_ENV"
 
       - name: Cài FFmpeg
@@ -121,14 +129,24 @@ jobs:
           echo "video_id=$VIDEO_ID" >> "$GITHUB_OUTPUT"
           printf 'src_name=%s\n' "$SRC_NAME" | tr -d '\r' >> "$GITHUB_OUTPUT"
 
+      # Nguồn đã lưu nhiều phần (<mã>.part001...): ghép về work/input.mp4, sao chép byte, không mã hóa.
+      - name: Ghép nguồn đã lưu
+        id: stash
+        if: inputs.action == 'add' && inputs.source_url == '' && endsWith(inputs.source_file, '.part001')
+        run: python3 scripts/stash.py join "$SOURCE_FILE"
+
       - name: Kiểm tra file gốc và ước tính dung lượng
+        env:
+          HAS_SOURCE_URL: ${{ inputs.source_url != '' || steps.stash.outputs.joined == 'true' }}   # đã ghép = coi như đã tải sẵn
         run: python3 scripts/site.py estimate
 
       - name: Chụp thumbnail
         run: python3 scripts/site.py thumb
 
       - name: Chuyển mã video mới
+        id: enc
         run: |
+          rm -f work/decision.json
           if [ "$MODE" = multi ]; then
             python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT"
           else
@@ -137,14 +155,43 @@ jobs:
             if [ "$RC" -eq 0 ]; then
               rm -f work/input.mp4   # đã cắt xong, giải phóng đĩa
             elif [ "$RC" -eq 2 ]; then
-              python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT" --single --preset veryfast
+              # fastcut không copy được hình: làm theo lựa chọn "Khi phải mã hóa lại"
+              case "$ON_REENCODE" in
+                auto)
+                  rm -f work/decision.json
+                  python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT" --single --preset veryfast
+                  ;;
+                skip)
+                  python3 scripts/stash.py notice --skip
+                  exit 1
+                  ;;
+                *)
+                  # ask: không mã hóa. Dừng ở đây, job vẫn xanh; các bước sau lưu nguồn và báo cho dashboard.
+                  echo "needs_decision=true" >> "$GITHUB_OUTPUT"
+                  echo "Cần mã hóa lại nhưng đang ở chế độ Hỏi tôi: dừng trước bước mã hóa."
+                  ;;
+              esac
             else
               exit "$RC"
             fi
           fi
+
+      - name: Chuyển mã, kiểm tra và đóng gói
+        if: steps.enc.outputs.needs_decision != 'true'
+        run: |
           python3 scripts/verify.py --dir work/hls   # lỗi thì dừng trước khi deploy
           python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
           python3 scripts/site.py stage-up "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+      # Chỉ chạy khi job dừng chờ quyết định: lưu file đã tải để bấm Giữ nguyên không phải tải lại.
+      - name: Lưu nguồn để chạy tiếp
+        if: steps.enc.outputs.needs_decision == 'true'
+        run: python3 scripts/stash.py save
+
+      # Tên bước này cố định: dashboard nhận ra thẻ "Cần quyết định" từ tên bước và đọc lý do ở annotation.
+      - name: Cần quyết định
+        if: steps.enc.outputs.needs_decision == 'true'
+        run: python3 scripts/stash.py notice
 
   # Job lập kế hoạch cho action=repack: liệt kê phim kiểu cũ (1 hình + 1 tiếng tách riêng) của một site.
   plan:
@@ -193,7 +240,7 @@ jobs:
   # mà phim đã được đăng thì thoát ngay (NOOP). Album 10 tập chỉ còn 1-2 lần deploy thay vì 10.
   deploy:
     needs: [encode, plan, repack]
-    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped') && needs.plan.result != 'failure' && (inputs.action != 'repack' || (needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '')) }}
+    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped') && needs.encode.outputs.needs_decision != 'true' && needs.plan.result != 'failure' && (inputs.action != 'repack' || (needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '')) }}
     concurrency:
       group: vcdn-deploy
       cancel-in-progress: false
@@ -222,6 +269,7 @@ jobs:
           echo "SRC_NAME=$SOURCE_FILE" >> "$GITHUB_ENV"
           H="$MAX_HEIGHT_INPUT"
           if [ "$H" = auto ]; then H=720; if [ "$CATEGORY" = long ]; then H=1080; fi; fi
+          if [ "$H" = native ]; then H=4320; fi   # không loại video vì chiều cao
           echo "MAX_HEIGHT=$H" >> "$GITHUB_ENV"
 
       - name: Lấy mã video từ job mã hóa
@@ -330,3 +378,10 @@ jobs:
       - name: Dọn kho tạm
         if: ${{ always() && (inputs.action == 'add' || inputs.action == 'repack') && env.NOOP != 'true' }}
         run: python3 scripts/site.py stage-clean "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+      # Nguồn do dashboard lưu để chờ quyết định: đã deploy xong thì xóa khỏi release 'source'.
+      - name: Xóa nguồn đã lưu
+        if: ${{ success() && inputs.action == 'add' && inputs.source_file != '' }}
+        env:
+          VIDEO_ID: ${{ needs.encode.outputs.video_id }}   # không dùng VIDEO_ID chung: bước gom lô có thể đổi sang phim khác
+        run: python3 scripts/stash.py clean

@@ -1,0 +1,25 @@
+name: Stash clean
+run-name: "Dọn nguồn đã lưu quá hạn"
+# Dọn file nguồn do dashboard lưu (release 'source') mà không ai bấm "Giữ nguyên" sau STASH_DAYS ngày (mặc định 3).
+# Chỉ xóa file đặt theo quy ước <mã video>-<6 ký tự hex>.mp4 hoặc .partNNN, không đụng file tự up tay.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  STASH_DAYS: ${{ vars.STASH_DAYS }}
+
+jobs:
+  sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Xóa file nguồn quá hạn
+        run: python3 scripts/stash.py sweep
