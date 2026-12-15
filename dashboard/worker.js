@@ -24,6 +24,46 @@ async function pkLoad(env) {   // tất cả tài khoản nằm trong một khó
   if (!env.PIKPAK) throw new Error("Chưa gắn KV PIKPAK. Thêm quyền Workers KV Storage: Edit cho API token Cloudflare rồi chạy lại workflow Deploy dashboard");
   try { return JSON.parse((await env.PIKPAK.get("accounts")) || "{}"); } catch { return {}; }
 }
+// ---- phụ đề: file sub gửi từ dashboard nằm tạm ở KV (7 ngày), job GitHub lấy về bằng mật khẩu dashboard
+const SUB_KEY = /^[a-f0-9]{32}$/;
+const SUB_DIR = /^subtitles\/[A-Za-z0-9_-]{1,40}$/;
+const SUB_LANG = /^[a-zA-Z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
+const SUB_EXT = /\.(srt|vtt|ass|ssa)$/i;
+const SUB_MAX_B64 = 2_800_000;   // ~2 MB sau khi giải mã base64
+const subName = (v) => String(v || "").replace(/["\r\n\\]/g, " ").trim().slice(0, 60);
+function subOps(o) {   // kiểm tra và chuẩn hóa; giống check_ops trong scripts/subedit.py
+  if (!o || typeof o !== "object") throw new Error("Thiếu thông tin sub");
+  const out = {};
+  if (o.remove !== undefined) {
+    if (o.remove === "all") out.remove = "all";
+    else if (Array.isArray(o.remove) && o.remove.length <= 30 && o.remove.every((d) => typeof d === "string" && SUB_DIR.test(d))) out.remove = [...new Set(o.remove)].sort();
+    else throw new Error("Danh sách sub cần xóa không hợp lệ");
+  }
+  if (o.add !== undefined) {
+    if (!Array.isArray(o.add) || o.add.length > 5) throw new Error("Tối đa 5 sub mới một lần");
+    out.add = o.add.map((a) => {
+      if (!a || !SUB_KEY.test(String(a.key))) throw new Error("File sub chưa được tải lên");
+      const off = a.offset === undefined || a.offset === "" ? 0 : +a.offset;
+      if (!Number.isFinite(off) || Math.abs(off) > 600) throw new Error("Lệch giờ phải trong khoảng ±600 giây");
+      const lang = String(a.lang || "");
+      return { key: a.key, name: subName(a.name) || "Phụ đề", lang: SUB_LANG.test(lang) ? lang.toLowerCase() : "", offset: Math.round(off * 1000) / 1000, default: !!a.default };
+    });
+  }
+  if (!(out.remove && out.remove.length) && !(out.add && out.add.length)) throw new Error("Chưa có thay đổi nào");
+  return out;
+}
+async function subFileOk(env, ops) {   // file sub phải còn trong KV (hết hạn sau 7 ngày)
+  if (!env.PIKPAK) throw new Error("Chưa gắn KV PIKPAK. Thêm quyền Workers KV Storage: Edit cho API token Cloudflare rồi chạy lại workflow Deploy dashboard");
+  for (const a of ops.add || []) if (!(await env.PIKPAK.get("subfile:" + a.key))) throw new Error("File sub đã hết hạn hoặc chưa tải lên, hãy chọn lại file");
+}
+async function masterSubs(env, v) {   // đọc master công khai của phim: danh sách sub hiện có
+  const m = await fetch(v.master);
+  if (!m.ok) throw new Error(`Không đọc được master: HTTP ${m.status}`);
+  const text = await m.text();
+  const attr = (l, k) => { const r = new RegExp(`(?<![-A-Z])${k}=("[^"]*"|[^,]*)`).exec(l); return r ? r[1].replace(/^"|"$/g, "") : ""; };
+  return text.split(/\r?\n/).filter((l) => l.startsWith("#EXT-X-MEDIA:") && l.includes("TYPE=SUBTITLES"))
+    .map((l) => ({ dir: attr(l, "URI").replace(/\/[^/]*$/, ""), name: attr(l, "NAME"), lang: attr(l, "LANGUAGE"), default: attr(l, "DEFAULT") === "YES" }));
+}
 const num = (v) => (Number.isInteger(+v) && +v > 0 && +v < 10000 ? +v : 0);
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
@@ -72,6 +112,8 @@ async function readDecision(env, jobId) {
     title: String(p.title || "").slice(0, 150),
     category: CATS.includes(p.category) ? p.category : "auto",
     album: String(p.album || "").slice(0, 600),
+    no_subs: p.no_subs === true,
+    sub_ops: (() => { try { return p.sub_ops ? JSON.stringify(subOps(JSON.parse(p.sub_ops))) : ""; } catch { return ""; } })(),   // đọc từ log: kiểm tra lại
   };
 }
 async function decisionOf(env, r) {
@@ -107,12 +149,19 @@ async function api(req, env, path) {
     const exp = String(Date.now() + 7 * 864e5);
     return json({ ok: true }, 200, { "set-cookie": `s=${exp}.${await sign(env, exp)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800` });
   }
-  if (path === "/api/runner/pikpak" && method === "GET") {   // runner GitHub lấy token; xác thực bằng mật khẩu dashboard
+  if (path.startsWith("/api/runner/") && method === "GET") {   // runner GitHub xác thực bằng mật khẩu dashboard
     const key = (/^Bearer (.+)$/.exec(req.headers.get("authorization") || "") || [])[1] || "";
     if ((await sign(env, "p" + key)) !== (await sign(env, "p" + env.ADMIN_PASSWORD))) {
       if (env.LIMITER && !(await env.LIMITER.limit({ key: "r" + (req.headers.get("cf-connecting-ip") || "?") })).success) return json({ error: "Thử quá nhiều lần" }, 429);
       return json({ error: "Sai khóa" }, 401);
     }
+    if (path === "/api/runner/subfile") {
+      const k = new URL(req.url).searchParams.get("key") || "";
+      const raw = SUB_KEY.test(k) && env.PIKPAK ? await env.PIKPAK.get("subfile:" + k) : null;
+      if (!raw) return json({ error: "Không có file sub (đã hết hạn 7 ngày?)" }, 404);
+      return json(JSON.parse(raw));
+    }
+    if (path !== "/api/runner/pikpak") return json({ error: "Không tìm thấy" }, 404);
     const id = new URL(req.url).searchParams.get("account") || "";
     const a = PK_ID.test(id) ? (await pkLoad(env))[id] : null;
     if (!a) return json({ error: `Không có tài khoản PikPak "${id.slice(0, 32)}" trong dashboard` }, 404);
@@ -211,7 +260,7 @@ async function api(req, env, path) {
       try { const a = JSON.parse(d.album); if (!a || typeof a !== "object" || !["series", "album"].includes(a.type)) throw 0; album = JSON.stringify(a); }
       catch { return json({ error: "Thông tin bộ phim không hợp lệ" }, 400); }
     }
-    await run(env, { action: "add", source_file: d.src, video_id: d.id, title: d.title, category: d.category, max_height: "native", mode: "auto", on_reencode: "skip", album });
+    await run(env, { action: "add", source_file: d.src, video_id: d.id, title: d.title, category: d.category, max_height: "native", mode: "auto", on_reencode: "skip", album, ...(d.no_subs ? { no_subs: "true" } : {}), ...(d.sub_ops ? { sub_ops: d.sub_ops } : {}) });
     decisionCache.delete(r.id);   // đọc lại ở lần xem sau (thẻ ẩn nhờ run mới cùng mã video)
     return json({ ok: true, id: d.id });
   }
@@ -246,12 +295,19 @@ async function api(req, env, path) {
     const pikpak = String(body.pikpak || "");
     if (pikpak && (!PK_ID.test(pikpak) || !(await pkLoad(env))[pikpak])) return json({ error: "Tài khoản PikPak không tồn tại, hãy thêm ở Cài đặt" }, 400);
     const album = type === "single" ? "" : JSON.stringify({ type, name, ...(type === "series" && season ? { season } : {}) });
+    const no_subs = body.no_subs === true;   // bỏ sub có sẵn trong file (áp dụng cho mọi link)
+    let sub_ops = "";
+    if (body.subfile) {   // sub mới chỉ gắn cho phim lẻ một link
+      if (type !== "single" || links.length !== 1) return json({ error: "Sub mới chỉ gắn lúc thêm phim lẻ một link. Phim bộ/album: gắn sau ở Thư viện" }, 400);
+      try { const ops = subOps({ add: [body.subfile] }); await subFileOk(env, ops); sub_ops = JSON.stringify(ops); }
+      catch (e) { return json({ error: e.message }, 400); }
+    }
     const ids = [];
     for (const link of links) {   // gửi lần lượt để hàng đợi giữ đúng thứ tự dán
       // đuôi ngẫu nhiên: trùng tên không được đè phim cũ
       const video_id = `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
       try {
-        await run(env, { action: "add", source_url: link, video_id, title: links.length === 1 ? title : "", category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album, ...(pikpak ? { pikpak_account: pikpak } : {}) });
+        await run(env, { action: "add", source_url: link, video_id, title: links.length === 1 ? title : "", category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}) });
       } catch (e) {
         return json({ error: `Mới gửi được ${ids.length}/${links.length} link. ${e.message}` }, 502);
       }
@@ -266,6 +322,62 @@ async function api(req, env, path) {
     if (!sites.length) return json({ error: "Chưa có phim nào" }, 400);
     for (const s of sites) await run(env, { action: "repack", site: String(s.site) });
     return json({ sites: sites.map((s) => s.site) });
+  }
+  if (path === "/api/subfile" && method === "POST") {   // tải file sub lên KV; trả mã để gắn vào phim
+    if (!env.PIKPAK) throw new Error("Chưa gắn KV PIKPAK. Thêm quyền Workers KV Storage: Edit cho API token Cloudflare rồi chạy lại workflow Deploy dashboard");
+    const name = String(body.name || "").slice(0, 120);
+    const data = String(body.data || "");
+    if (!SUB_EXT.test(name)) return json({ error: "Chỉ nhận file .srt, .vtt, .ass, .ssa" }, 400);
+    if (!data || data.length > SUB_MAX_B64) return json({ error: "File sub rỗng hoặc quá lớn (tối đa khoảng 2 MB)" }, 400);
+    try { atob(data); } catch { return json({ error: "File sub không đọc được" }, 400); }
+    const key = crypto.randomUUID().replace(/-/g, "");
+    await env.PIKPAK.put("subfile:" + key, JSON.stringify({ name, data }), { expirationTtl: 7 * 86400 });
+    return json({ key });
+  }
+  const subList = /^\/api\/subs\/([^/]+)$/.exec(path);
+  if (subList && method === "GET" && ID.test(subList[1])) {   // danh sách sub hiện có của một phim
+    const r = await fetch(`${env.HUB_URL}/catalog/index.json?t=${Date.now()}`);
+    if (!r.ok) throw new Error(`Không đọc được catalog: HTTP ${r.status}`);
+    const v = ((await r.json()).videos || {})[subList[1]];
+    if (!v || !v.master) return json({ error: "Không tìm thấy phim" }, 404);
+    return json({ subs: await masterSubs(env, v) });
+  }
+  if (path === "/api/subedit" && method === "POST") {   // xóa chọn lọc / thêm sub cho một phim đã đăng (không mã hóa lại)
+    if (!ID.test(body.id)) return json({ error: "Mã phim không hợp lệ" }, 400);
+    let ops;
+    try { ops = subOps({ ...(body.remove !== undefined ? { remove: body.remove } : {}), ...(body.add !== undefined ? { add: body.add } : {}) }); }
+    catch (e) { return json({ error: e.message }, 400); }
+    await subFileOk(env, ops);
+    const r = await fetch(`${env.HUB_URL}/catalog/index.json?t=${Date.now()}`);
+    if (!r.ok) throw new Error(`Không đọc được catalog: HTTP ${r.status}`);
+    const v = ((await r.json()).videos || {})[body.id];
+    if (!v || !Number.isInteger(+v.site)) return json({ error: "Không tìm thấy phim" }, 404);
+    if (ops.remove && !ops.add) {   // chỉ xóa: báo ngay nếu phim không có sub để xóa
+      const have = (await masterSubs(env, v)).map((x) => x.dir);
+      if (!have.length) return json({ error: "Phim này không có phụ đề" }, 400);
+      if (ops.remove !== "all" && !ops.remove.some((d) => have.includes(d))) return json({ error: "Các sub đã chọn không còn trong phim" }, 400);
+    }
+    await run(env, { action: "repack", sub_ops: JSON.stringify(ops), site: String(v.site), video_id: body.id });
+    return json({ ok: true });
+  }
+  if (path === "/api/nosub" && method === "POST") {   // xóa toàn bộ sub của nhiều phim; báo phim nào không có sub
+    const ids = Array.isArray(body.ids) ? [...new Set(body.ids)] : [];
+    if (!ids.length || ids.length > 50 || !ids.every((i) => ID.test(i))) return json({ error: "Chọn từ 1 đến 50 video" }, 400);
+    const r = await fetch(`${env.HUB_URL}/catalog/index.json?t=${Date.now()}`);
+    if (!r.ok) throw new Error(`Không đọc được catalog: HTTP ${r.status}`);
+    const videos = (await r.json()).videos || {};
+    const started = [], none = [], missing = [];
+    for (const id of ids) {
+      const v = videos[id];
+      if (!v || !v.master || !Number.isInteger(+v.site)) { missing.push(id); continue; }
+      let has;
+      try { has = (await masterSubs(env, v)).length > 0; } catch (e) { return json({ error: `Không đọc được master của ${id}: ${e.message}`, started, none, missing }, 502); }
+      if (!has) { none.push(id); continue; }
+      try { await run(env, { action: "repack", sub_ops: JSON.stringify({ remove: "all" }), site: String(v.site), video_id: id }); }
+      catch (e) { return json({ error: `Mới gửi được ${started.length}/${ids.length} phim. ${e.message}`, started, none, missing }, 502); }
+      started.push(id);
+    }
+    return json({ started, none, missing });
   }
   if (path === "/api/group" && method === "POST") {
     const ids = Array.isArray(body.ids) ? body.ids : [];

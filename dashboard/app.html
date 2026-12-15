@@ -102,6 +102,7 @@ textarea.in{min-height:130px;resize:vertical;font:inherit;padding-top:12px;white
 <nav class="tabbar" id="tabbar" hidden></nav>
 <div class="bulk" id="bulk" hidden></div>
 <div class="sheet" id="sheet" hidden><div></div></div>
+<div class="sheet" id="subm" hidden><div></div></div>
 <div class="pl" id="pl" hidden><b id="plt"></b><video id="plv" controls playsinline></video><button class="btn" data-a="closepl">Đóng</button></div>
 <div id="toast" role="status" hidden></div>
 <script>
@@ -111,7 +112,7 @@ const ic=n=>`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColo
 const esc=s=>String(s??"").replace(/[&<>"']/g,m=>"&#"+m.charCodeAt(0)+";");
 const TOTAL=2000e9,CATS={long:"Phim dài",normal:"Thường",sensitive:"Nhạy cảm"},PAL=["#c0328c","#1f9d73","#8b5cd6","#d9722b","#5c7aa3","#3b78e0"];
 const HINT={long:"Phim dài mặc định xử lý ở 1080p",normal:"Phim thường mặc định xử lý ở 720p",sensitive:"Phim nhạy cảm mặc định xử lý ở 720p"};
-const K={add:"Thêm phim",delete:"Xóa phim",redeploy:"Dựng lại site",relabel:"Sửa nhãn",backfill:"Chụp ảnh",repack:"Đóng gói lại"};
+const K={add:"Thêm phim",delete:"Xóa phim",redeploy:"Dựng lại site",relabel:"Sửa nhãn",backfill:"Chụp ảnh",repack:"Đóng gói lại",sub:"Sửa sub"};
 const NUM=(n,d=1)=>n.toLocaleString("vi-VN",{minimumFractionDigits:d,maximumFractionDigits:d});
 const gb=n=>NUM(n/1e9)+" GB";
 const dur=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;return h?`${h} giờ ${String(m).padStart(2,"0")} phút`:m?`${m} phút${r?" "+r+" giây":""}`:r+" giây"};
@@ -219,7 +220,7 @@ function bulk(){const e=$("#bulk"),n=S.sel.size;e.hidden=S.tab!="thu-vien"||!n;i
  const pop=S.menu=="cat"?Object.entries(CATS).map(([k,v])=>`<button data-a="bset" data-id="${k}">${v}</button>`).join("")
  :S.menu=="grp"?`<button data-a="gset" data-id="series">Gắn vào phim bộ</button><button data-a="gset" data-id="album">Gắn vào album</button>${[...S.sel].some(i=>S.films.find(f=>f.id==i)?.group)?'<button data-a="gset" data-id="none">Gỡ khỏi nhóm</button>':""}${one?.group?.type=="series"?'<button data-a="gep">Sửa số tập</button>':""}${one?.group?'<button data-a="gcover">Đặt làm ảnh bìa</button>':""}`:"";
  e.innerHTML=`<b>Đã chọn ${n} video</b>${pop?`<div class="pop">${pop}</div>`:""}
- <button data-a="bgrp">${ic("grid")}Nhóm</button><button data-a="bcat">${ic("tag")}Đổi loại</button><button data-a="bcopy">${ic("copy")}Chép link</button><button class="mb" data-a="bplay">${ic("play")}Phát</button><button class="del" data-a="bdel">${ic("trash")}Xóa</button>`}
+ <button data-a="bgrp">${ic("grid")}Nhóm</button><button data-a="bcat">${ic("tag")}Đổi loại</button><button data-a="bcopy">${ic("copy")}Chép link</button>${one?`<button data-a="bsub">${ic("tag")}Sửa sub</button>`:""}<button class="del" data-a="bnosub">${ic("trash")}Xóa sub</button><button class="mb" data-a="bplay">${ic("play")}Phát</button><button class="del" data-a="bdel">${ic("trash")}Xóa</button>`}
 function sendGroup(extra,msg){const ids=S.films.filter(f=>S.sel.has(f.id)).sort((a,b)=>a.title.localeCompare(b.title,"vi",{numeric:true})).map(f=>f.id);
  if(!ids.length)return;S.menu=false;S.sel.clear();drawLib();act(()=>call("/api/group","POST",{ids,...extra}),msg+" Vài phút nữa sẽ cập nhật.").then(later)}
 
@@ -243,6 +244,8 @@ function pAdd(first){
   <div class="fld" id="fs"><label for="gsn">Season</label><input class="in" id="gsn" type="number" inputmode="numeric" min="1" max="99" placeholder="Để trống: đọc từ tên file, không có thì là 1"></div>
   <div class="fld" id="ft"><label for="t">Tên phim</label><input class="in" id="t" maxlength="150" placeholder="Để trống: lấy tên file"></div>
   <div class="fld"><label for="u">Link nguồn, mỗi dòng một link</label><textarea class="in" id="u" required placeholder="https://…"></textarea><small id="um"></small></div>
+  <div class="fld"><label style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="ns"> Bỏ sub có sẵn trong file</label><small>Phim vào là sạch sub, khỏi phải xóa sau (áp dụng cho mọi link dán ở trên)</small></div>
+  <div class="fld" id="fsub"><label for="af">Sub mới (tùy chọn, chỉ phim lẻ một link)</label><input class="in" id="af" type="file" accept=".srt,.vtt,.ass,.ssa"><div id="sfo" hidden style="display:grid;gap:12px;margin-top:12px">${subForm("a")}</div><small>.srt, .vtt, .ass, .ssa. Phim bộ/album: gắn sub sau ở Thư viện</small></div>
   <div class="fld" id="fpk" hidden><label for="pk">Tài khoản PikPak</label><select class="in" id="pk"></select><small id="pkh"></small></div>
   <div class="fld" style="margin:0"><label>Loại phim</label><div class="seg" id="cs">${Object.entries(CATS).map(([k,v])=>`<button type="button" data-a="cat" data-id="${k}">${v}</button>`).join("")}</div><small id="ch"></small></div></div>
   <div class="card sum"><h2>Tóm tắt</h2><div class="r"><span>Cách xử lý</span><select id="md" aria-label="Cách xử lý"><option value="auto">Cắt nhanh</option><option value="multi">Mã hóa 720p + 1080p</option></select></div>
@@ -261,7 +264,7 @@ function pAdd(first){
  $("#gnh").textContent=hit?`Thêm vào ${k=="series"?"bộ":"album"} đã có (${hit.items.length} video)`:"";
  const bad=l.filter(x=>!okUrl(x)).length;
  $("#um").textContent=!l.length?"":bad?`${bad} link chưa hỗ trợ (thư mục hoặc sai định dạng)`:l.length>30?"Tối đa 30 link một lần":`${l.length} link (${[...new Set(l.map(srcOf))].join(", ")})${S.dup?`, đã bỏ ${S.dup} link trùng`:""}. Link Drive/Yandex phải chia sẻ công khai`;$("#um").className=!l.length?"":bad||l.length>30?"bad":"ok";
- const usePk=l.some(x=>srcOf(x)=="PikPak");$("#fpk").hidden=!usePk;
+ const usePk=l.some(x=>srcOf(x)=="PikPak");$("#fpk").hidden=!usePk;$("#fsub").hidden=!(k=="single"&&l.length<=1);$("#sfo").hidden=!$("#af").files.length;
   const cur=$("#pk").value,po=pkOpts(cur);if($("#pk").innerHTML!=po){$("#pk").innerHTML=po;$("#pk").value=cur}
   const pa=S.pk.find(a=>a.id==$("#pk").value);$("#pkh").innerHTML=!S.pk.length?'Chưa có tài khoản nào. Thêm ở <a href="#cai-dat">Cài đặt</a>':pa?pkLeft(pa):"Dùng token trong secret của GitHub";
   const n=pending();$("#qq").textContent=n?"xếp sau "+n+" job":"chạy ngay"}
@@ -739,6 +742,28 @@ async function play(id){const f=S.films.find(x=>x.id==id);if(!f)return;$("#pl").
  try{await loadHls();if(Hls.isSupported()){S.hls=new Hls();S.hls.loadSource(f.master);S.hls.attachMedia(v)}else v.src=f.master}catch{v.src=f.master}v.play().catch(()=>{})}
 function stopPl(){const v=$("#plv");v.pause();v.removeAttribute("src");v.load();if(S.hls){S.hls.destroy();S.hls=null}$("#pl").hidden=true}
 const copy=(t,ok)=>navigator.clipboard.writeText(t).then(()=>say(ok),()=>say(t));
+/* ---------- phụ đề ---------- */
+const SLANG={vi:"Tiếng Việt",en:"English",zh:"中文",ko:"한국어",ja:"日本語",th:"ไทย",fr:"Français"};
+const subForm=p=>`<div class="fld" style="margin:0"><label for="${p}l">Ngôn ngữ</label><select class="in" id="${p}l">${Object.entries(SLANG).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select></div>
+<div class="fld" style="margin:0"><label for="${p}n">Tên hiện trong player</label><input class="in" id="${p}n" maxlength="60" placeholder="Để trống: theo ngôn ngữ"></div>
+<div class="fld" style="margin:0"><label for="${p}o">Lệch giờ (giây)</label><input class="in" id="${p}o" type="number" step="0.1" min="-600" max="600" placeholder="0"><small>Dương: sub hiện muộn hơn. Âm: sub hiện sớm hơn</small></div>
+<label style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="${p}d"> Bật sub này mặc định</label>`;
+async function subPick(p,ok){const f=$("#"+p+"f")?.files[0];if(!f||!ok)return undefined;
+ if(!/\.(srt|vtt|ass|ssa)$/i.test(f.name))throw new Error("Chỉ nhận file .srt, .vtt, .ass, .ssa");
+ if(f.size>2e6)throw new Error("File sub quá lớn (tối đa 2 MB)");
+ const buf=new Uint8Array(await f.arrayBuffer());let bin="";for(let i=0;i<buf.length;i+=0x8000)bin+=String.fromCharCode(...buf.subarray(i,i+0x8000));
+ const {key}=await call("/api/subfile","POST",{name:f.name,data:btoa(bin)}),lang=$("#"+p+"l").value;
+ return{key,lang,name:$("#"+p+"n").value.trim()||SLANG[lang],offset:+($("#"+p+"o").value||0),default:$("#"+p+"d").checked}}
+async function subOpen(id){const f=S.films.find(x=>x.id==id);if(!f)return;S.subm={id,title:f.title,subs:null};drawSub();
+ try{const r=await call("/api/subs/"+id);if(S.subm?.id==id){S.subm.subs=r.subs;drawSub()}}catch(e){S.subm=null;drawSub();say(e.message)}}
+function drawSub(){const el=$("#subm"),m=S.subm;el.hidden=!m;if(!m)return;
+ const list=!m.subs?"<p class=\"mut\">Đang đọc danh sách sub…</p>":!m.subs.length?"<p class=\"mut\">Phim này chưa có sub.</p>"
+  :m.subs.map(x=>`<label style="display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)"><input type="checkbox" data-sdir="${esc(x.dir)}"><span><b>${esc(x.name||x.dir)}</b> <small>${esc(x.lang||"không rõ ngôn ngữ")}${x.default?" · mặc định":""}</small></span></label>`).join("");
+ el.firstElementChild.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2 style="word-break:break-word">Sub: ${esc(m.title)}</h2><button class="btn" data-a="subclose">Đóng</button></div>
+ <div class="card"><h2>Sub hiện có</h2><small>Tick sub nào sai hoặc không cần để xóa</small>${list}${m.subs&&m.subs.length?'<button class="btn" style="margin-top:12px" data-a="suball">Chọn hết</button>':""}</div>
+ <div class="card" style="display:grid;gap:12px"><h2>Thêm sub mới</h2><input class="in" id="xf" type="file" accept=".srt,.vtt,.ass,.ssa">${subForm("x")}<small>.srt, .vtt, .ass, .ssa. Sub dạng ảnh (PGS, VobSub) không dùng được.</small></div>
+ <small>Mỗi lần lưu, link master của phim đổi (chép lại link mới sau khi xong). Không mã hóa lại.</small>
+ <button class="btn pri" style="min-height:48px" data-a="subsave"${m.subs?"":" disabled"}>Lưu thay đổi</button>`}
 const act=async(fn,ok)=>{say("Đang gửi…");try{await fn();say(ok)}catch(e){say(e.message)}};
 document.addEventListener("click",async e=>{const t=e.target.closest("[data-a]");if(!t){if(S.menu&&!e.target.closest(".pop")){S.menu=false;bulk()}return}
  const a=t.dataset.a,id=t.dataset.id;
@@ -764,6 +789,13 @@ document.addEventListener("click",async e=>{const t=e.target.closest("[data-a]")
  else if(a=="kind"){S.kind=id;pAdd()}
  else if(a=="bcat"){S.menu=S.menu=="cat"?false:"cat";bulk()}
  else if(a=="bset"){const ids=[...S.sel];S.menu=false;S.sel.clear();drawLib();act(async()=>{for(const i of ids)await call("/api/relabel","POST",{id:i,category:id})},`Đã gửi ${ids.length} lệnh đổi loại. Vài phút nữa phim sẽ cập nhật.`).then(later)}
+ else if(a=="bsub")subOpen([...S.sel][0]);
+ else if(a=="subclose"){S.subm=null;drawSub()}
+ else if(a=="suball")$$("#subm [data-sdir]").forEach(x=>x.checked=true);
+ else if(a=="subsave"){const m=S.subm;if(!m||!m.subs)return;const rm=$$("#subm [data-sdir]:checked").map(x=>x.dataset.sdir);t.disabled=true;
+  await act(async()=>{const add=await subPick("x",true);if(!rm.length&&!add)throw new Error("Chưa chọn sub nào để xóa hoặc thêm");
+   const body={id:m.id};if(rm.length)body.remove=rm;if(add)body.add=[add];await call("/api/subedit","POST",body);S.subm=null;drawSub();later()},"Đã gửi lệnh sửa sub. Xem Hàng đợi.");t.disabled=false}
+ else if(a=="bnosub"){const ids=[...S.sel];if(confirm(`Xóa TOÀN BỘ phụ đề của ${ids.length} phim? Không hoàn tác được. Link master của phim sẽ đổi, chép lại link mới sau khi xong. Hình và tiếng giữ nguyên, không mã hóa lại.`)){S.sel.clear();drawLib();say("Đang gửi…");try{const r=await call("/api/nosub","POST",{ids});const p=[];if(r.started.length)p.push(`Đã gửi xóa sub ${r.started.length} phim, xem Hàng đợi`);if(r.none.length)p.push(`${r.none.length} phim không có sub: ${r.none.join(", ")}`);if(r.missing.length)p.push(`${r.missing.length} phim không tìm thấy: ${r.missing.join(", ")}`);say(p.join(". ")+".")}catch(e){say(e.message)}later()}}
  else if(a=="bcopy"){const u=[...S.sel].map(i=>S.films.find(f=>f.id==i)?.master).filter(Boolean);copy(u.join("\n"),`Đã chép ${u.length} link`)}
  else if(a=="bplay")play([...S.sel][0]);
  else if(a=="bdel"){const ids=[...S.sel];if(confirm(`Xóa ${ids.length} phim? Không hoàn tác được.`)){S.sel.clear();drawLib();act(async()=>{for(const i of ids)await call("/api/movies/"+i,"DELETE")},`Đã gửi lệnh xóa ${ids.length} phim. Xem Hàng đợi.`).then(later)}}
@@ -796,9 +828,9 @@ document.addEventListener("submit",async e=>{e.preventDefault();
   if(l.length>30)return say("Tối đa 30 link một lần");
   if(d.kind!="single"&&!d.name.trim())return say(d.kind=="series"?"Cần tên bộ phim":"Cần tên album");
   const b=e.submitter;b.disabled=true;
-  await act(async()=>{await call("/api/movies","POST",{type:d.kind,name:d.name.trim(),season:d.season,title:l.length==1?d.title.trim():"",links:l,category:d.cat,max_height:d.h,on_reencode:d.re,mode:d.mode,pikpak:l.some(x=>srcOf(x)=="PikPak")?d.pk:""});try{localStorage.removeItem("cdnmini.draft");localStorage.setItem("cdnmini.pk",d.pk)}catch{}location.hash="#hang-doi";later()},`Đã gửi ${l.length} link. Job hiện trong Hàng đợi sau vài giây.`);b.disabled=false}});
+  await act(async()=>{const subfile=await subPick("a",d.kind=="single"&&l.length==1);await call("/api/movies","POST",{no_subs:$("#ns").checked,subfile,type:d.kind,name:d.name.trim(),season:d.season,title:l.length==1?d.title.trim():"",links:l,category:d.cat,max_height:d.h,on_reencode:d.re,mode:d.mode,pikpak:l.some(x=>srcOf(x)=="PikPak")?d.pk:""});try{localStorage.removeItem("cdnmini.draft");localStorage.setItem("cdnmini.pk",d.pk)}catch{}location.hash="#hang-doi";later()},`Đã gửi ${l.length} link. Job hiện trong Hàng đợi sau vài giây.`);b.disabled=false}});
 addEventListener("hashchange",()=>{if(!$("#shell").hidden)route()});
-document.addEventListener("keydown",e=>{if(e.key=="Escape"){if(!$("#pl").hidden)stopPl();else if(S.sheet){S.sheet=null;drawSheet()}}});
+document.addEventListener("keydown",e=>{if(e.key=="Escape"){if(!$("#pl").hidden)stopPl();else if(S.subm){S.subm=null;drawSub()}else if(S.sheet){S.sheet=null;drawSheet()}}});
 matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>{if((localStorage.getItem("cdnmini.theme")||"auto")=="auto")document.documentElement.dataset.theme=matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"});
 setInterval(()=>$$("[data-since]").forEach(e=>e.textContent=dur((Date.now()-new Date(e.dataset.since))/1e3)),1000);
 setInterval(()=>{if(!document.hidden&&!$("#shell").hidden)refresh()},10000);
