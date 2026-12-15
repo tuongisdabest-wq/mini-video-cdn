@@ -1,5 +1,5 @@
 name: Video pipeline
-run-name: "${{ inputs.action }}: ${{ inputs.title || inputs.video_id || 'video' }}${{ inputs.video_id != '' && format(' [{0}]', inputs.video_id) || '' }}"
+run-name: "${{ inputs.action == 'repack' && inputs.sub_ops != '' && 'sub' || inputs.action }}: ${{ inputs.title || inputs.video_id || 'video' }}${{ inputs.video_id != '' && format(' [{0}]', inputs.video_id) || '' }}"
 on:
   workflow_dispatch:
     inputs:
@@ -35,6 +35,12 @@ on:
         type: choice
         options: [ask, auto, skip]
         default: ask
+      sub_ops:
+        description: 'repack: sửa phụ đề của phim video_id (dashboard), JSON {"remove":"all"|["subtitles/vi"],"add":[{"key","name","lang","offset","default"}]}. add: chỉ {"add":[...]} gắn sub mới vào phim vừa cắt'
+      no_subs:
+        description: "add: bỏ phụ đề có sẵn trong file nguồn (dashboard: Bỏ sub có sẵn trong file)"
+        type: boolean
+        default: false
       pikpak_account:
         description: "add: tên tài khoản PikPak đã lưu ở dashboard (Cài đặt). Để trống = dùng secret PIKPAK_TOKEN"
       mode:
@@ -59,6 +65,8 @@ env:
   BATCH_BYTES: ${{ vars.BATCH_BYTES }}            # tổng dung lượng gói gom mỗi lần, mặc định 8000000000
   DISABLED_SITES: ${{ vars.DISABLED_SITES }}
   ACTION: ${{ inputs.action }}
+  SUB_OPS: ${{ inputs.sub_ops }}
+  NO_SUBS: ${{ inputs.no_subs }}
   SITE: ${{ inputs.site }}
   HAS_SOURCE_URL: ${{ inputs.source_url != '' }}
   SOURCE_FILE: ${{ inputs.source_file }}
@@ -181,6 +189,14 @@ jobs:
             fi
           fi
 
+      # Phim lẻ kèm file sub từ dashboard: gắn sau khi cắt xong. Sub lỗi chỉ bị bỏ kèm cảnh báo, phim vẫn được đăng.
+      - name: Gắn sub mới
+        if: steps.enc.outputs.needs_decision != 'true' && inputs.sub_ops != ''
+        env:
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+          DASH_URL: ${{ vars.DASH_URL }}
+        run: python3 scripts/subedit.py apply work/hls work/meta.json
+
       - name: Chuyển mã, kiểm tra và đóng gói
         if: steps.enc.outputs.needs_decision != 'true'
         run: |
@@ -228,7 +244,10 @@ jobs:
       - uses: actions/checkout@v5
       - name: Cài FFmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - name: Đóng gói lại (không mã hóa lại)
+      - name: Đóng gói lại / sửa phụ đề (không mã hóa lại)
+        env:
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+          DASH_URL: ${{ vars.DASH_URL }}
         run: python3 scripts/site.py repack-prepare
       - name: Kiểm tra bản mới
         if: env.SKIP != 'true'
