@@ -35,6 +35,25 @@ def t(seconds):
 
 def emit(mark, obj):
     print(f"{mark} {json.dumps(obj, ensure_ascii=False, separators=(',', ':'))}", flush=True)
+    if mark == PROGRESS_MARK:
+        push(obj)
+
+
+_pushed = ["", 0.0]   # giai đoạn và lúc gửi gần nhất
+
+
+def push(obj):
+    """Gửi tiến độ về dashboard (tối đa 1 lần/phút mỗi giai đoạn, vì KV miễn phí giới hạn lượt ghi). Lỗi thì bỏ qua."""
+    url, key, vid = (os.environ.get(k) or "" for k in ("DASH_URL", "DASH_PASSWORD", "VIDEO_ID"))
+    stage = obj.get("stage", "")
+    if not (url and key and vid) or (stage == _pushed[0] and time.time() - _pushed[1] < 60):
+        return
+    _pushed[:] = [stage, time.time()]
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"{url.rstrip('/')}/api/runner/progress?id={vid}", headers={
+            "authorization": f"Bearer {key}", "user-agent": "vcdn-runner", "x-progress": json.dumps(obj)}), timeout=10).close()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def is_magnet(s):
