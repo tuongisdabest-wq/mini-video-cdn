@@ -71,7 +71,7 @@ aside small{padding:18px 14px 4px}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:110px;background:var(--dark);color:#fff;padding:12px 18px;border-radius:12px;z-index:50;max-width:90vw;text-align:center}
 #login{min-height:100vh;display:grid;place-items:center;padding:20px}#login form{width:min(380px,100%);display:flex;flex-direction:column;gap:14px}
 .tabbar{display:none;position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));justify-content:space-around;align-items:center;z-index:10}
-.tabbar a{display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--mut);text-decoration:none;font-size:12.5px;font-weight:500;min-width:62px}.tabbar a.on{color:var(--acc)}.tabbar a.plus{background:var(--acc);color:#fff;width:64px;min-width:0;height:52px;border-radius:14px;justify-content:center}
+.tabbar a{display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--mut);text-decoration:none;font-size:12.5px;font-weight:500;min-width:50px}.tabbar a.on{color:var(--acc)}.tabbar a.plus{background:var(--acc);color:#fff;width:64px;min-width:0;height:52px;border-radius:14px;justify-content:center}
 @media(max-width:899px){
 .shell{grid-template-columns:minmax(0,1fr)}.main{min-width:0}aside,.top,.hd{display:none}#ls{width:100%!important;margin:0!important}.tools .srch{flex-basis:100%;max-width:none}.tabbar{display:flex}
 .main{padding:20px 16px calc(110px + env(safe-area-inset-bottom,0px));gap:14px}h1{font-size:34px}
@@ -91,11 +91,19 @@ textarea.in{min-height:130px;resize:vertical;font:inherit;padding-top:12px;white
 #bcfg{display:flex;flex-direction:column;gap:20px}#bres{display:flex;flex-direction:column;gap:16px}
 .bw{overflow-x:auto}.bt{width:100%;border-collapse:collapse;font-size:13.5px}.bt th,.bt td{padding:9px 12px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}.bt th{color:var(--mut);font-weight:500;border-top:0}.bt td:nth-child(2),.bt td:nth-child(3),.bt th:nth-child(2),.bt th:nth-child(3){text-align:left}.bt tr.x td{color:var(--mut)}.bt tbody tr:hover{background:var(--chip)}
 .bnote{font-size:13px;color:var(--mut);margin:0;line-height:1.5}.bnote p{margin:8px 0}code{background:var(--chip);border-radius:6px;padding:1px 6px;font-size:12.5px}
+
+.mg{display:grid;gap:14px;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start}@media(max-width:900px){.mg{grid-template-columns:minmax(0,1fr)}}
+.mgc{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px;overflow-wrap:anywhere}
+.mgc input:not([type=radio]),.mgc select{width:100%;padding:10px;margin:6px 0;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit;font:inherit}
+.mgf{display:flex;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}.mgf span{flex:1;min-width:0}
+.mgs{display:flex;gap:4px;margin:12px 0;font-size:12px;color:var(--mut)}.mgs i{flex:1;font-style:normal;border-top:3px solid var(--line);padding-top:4px}.mgs i.on{border-color:var(--acc);color:var(--acc)}
+.mgn{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.mgn div{border:1px solid var(--line);border-radius:8px;padding:8px;color:var(--mut)}.mgn b{display:block;font-size:22px;color:var(--fg,inherit)}
+.mgc progress{width:100%;accent-color:var(--acc)}
 </style></head><body>
 <div id="login" hidden><form id="lf" class="card"><div class="brand"><span class="logo" id="lg"></span>CDN Mini</div><input class="in" id="pw" type="password" autocomplete="current-password" placeholder="Mật khẩu" aria-label="Mật khẩu" required><button class="btn pri">Đăng nhập</button></form></div>
 <div class="shell" id="shell" hidden>
 <aside><div class="brand"><span class="logo" id="lg2"></span>CDN Mini</div>
-<a class="ni" data-n="tong-quan" href="#tong-quan"></a><a class="ni" data-n="hang-doi" href="#hang-doi"></a><a class="ni" data-n="thu-vien" href="#thu-vien"></a>
+<a class="ni" data-n="tong-quan" href="#tong-quan"></a><a class="ni" data-n="magnet" href="#magnet"></a><a class="ni" data-n="hang-doi" href="#hang-doi"></a><a class="ni" data-n="thu-vien" href="#thu-vien"></a>
 <small>Hệ thống</small><a class="ni" data-n="toc-do-cdn" href="#toc-do-cdn"></a><a class="ni" id="ghl" href="https://github.com" target="_blank" rel="noreferrer"></a><a class="ni" data-n="cai-dat" href="#cai-dat"></a></aside>
 <div><div class="top"><span class="crumb" id="crumb"></span><div class="srch"><span id="si"></span><input class="in" id="gs" placeholder="Tìm phim, job" aria-label="Tìm phim, job"></div><span class="pill" id="pill"><i></i><span></span></span><a class="btn pri hd" id="addb" href="#them-phim"></a></div>
 <div class="main" id="page"></div></div></div>
@@ -107,7 +115,7 @@ textarea.in{min-height:130px;resize:vertical;font:inherit;padding-top:12px;white
 <div id="toast" role="status" hidden></div>
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-const IC={home:"M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",list:"M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",rows:"M3 6h18M3 12h18M3 18h18",film:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 12h18M3 16h4M17 8h4M17 16h4"/>',git:"M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4M9 18c-4.51 2-5-2-7-2",gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9L7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>',plus:"M12 5v14M5 12h14",search:'<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',link:"M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7",copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',trash:"M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6",tag:"M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01",play:"M7 4l13 8-13 8z",x:"M18 6L6 18M6 6l12 12",refresh:"M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5",grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',hdd:'<path d="M22 12H2M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/><path d="M6 16h.01M10 16h.01"/>',check:"M20 6L9 17l-5-5",gauge:"M12 14l4-4M3.3 17a10 10 0 1 1 17.4 0"};
+const IC={magnet:"M6 3v9a6 6 0 0 0 12 0V3h-4v9a2 2 0 0 1-4 0V3zM6 7h4M14 7h4",home:"M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",list:"M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",rows:"M3 6h18M3 12h18M3 18h18",film:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 12h18M3 16h4M17 8h4M17 16h4"/>',git:"M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4M9 18c-4.51 2-5-2-7-2",gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9L7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>',plus:"M12 5v14M5 12h14",search:'<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',link:"M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7",copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',trash:"M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6",tag:"M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01",play:"M7 4l13 8-13 8z",x:"M18 6L6 18M6 6l12 12",refresh:"M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5",grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',hdd:'<path d="M22 12H2M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/><path d="M6 16h.01M10 16h.01"/>',check:"M20 6L9 17l-5-5",gauge:"M12 14l4-4M3.3 17a10 10 0 1 1 17.4 0"};
 const ic=n=>`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC[n][0]=="<"?IC[n]:`<path d="${IC[n]}"/>`}</svg>`;
 const esc=s=>String(s??"").replace(/[&<>"']/g,m=>"&#"+m.charCodeAt(0)+";");
 const TOTAL=2000e9,CATS={long:"Phim dài",normal:"Thường",sensitive:"Nhạy cảm"},PAL=["#c0328c","#1f9d73","#8b5cd6","#d9722b","#5c7aa3","#3b78e0"];
@@ -302,17 +310,63 @@ function drawSheet(){const el=$("#sheet"),b=el.firstElementChild;el.hidden=!S.sh
 async function loadSheet(){const id=S.sheet?.id;if(!id)return;try{const d=await call("/api/jobs/"+id);if(S.sheet?.id==id)S.sheet={id,d};}catch(e){if(S.sheet?.id==id&&!S.sheet.d)S.sheet={id,err:e.message}}drawSheet()}
 
 /* ---------- khung, định tuyến ---------- */
-const NAV=[["tong-quan","home","Tổng quan"],["hang-doi","list","Hàng đợi"],["thu-vien","film","Thư viện"],["toc-do-cdn","gauge","Tốc độ CDN"]],PAGES={"toc-do-cdn":pBench,"tong-quan":pOver,"hang-doi":pQueue,"thu-vien":pLib,"them-phim":pAdd,"cai-dat":pSet};
-const TITLE={"tong-quan":"Tổng quan","hang-doi":"Hàng đợi","thu-vien":"Thư viện","them-phim":"Thư viện › Thêm phim","cai-dat":"Cài đặt","toc-do-cdn":"Tốc độ CDN"};
+/* ---- Magnet ---- */
+const MG={url:"",req:"",list:null,pick:0,title:"",cat:"normal",h:"720",re:"ask",msg:"",prog:{}};
+const mb=n=>n>=1e9?(n/1e9).toFixed(1)+" GB":Math.round(n/1e6)+" MB";
+const mgOpt=(o,v)=>o.map(([k,n])=>`<option value="${k}"${k==v?" selected":""}>${n}</option>`).join("");
+function pMagnet(first){
+ if(first||!$("#mgj")){$("#page").innerHTML=`<div class="head"><div><h1>Magnet</h1><p>Chỉ dùng torrent bạn có quyền tải và phân phối.</p></div></div>
+ <div class="mgc"><input id="mgu" placeholder="Dán magnet:?xt=urn:btih:…" value="${esc(MG.url)}"><button class="btn pri" data-mg="list">Lấy danh sách file</button></div>
+ <div id="mgl"></div><div class="mg"><div id="mgj"></div><div id="mgr"></div></div>`;mgList()}
+ mgJobs();mgProg()}
+function mgList(){const e=$("#mgl");if(!e)return;const l=MG.list;
+ if(!l){e.innerHTML=MG.msg?`<div class="mgc">${esc(MG.msg)}</div>`:"";return}
+ e.innerHTML=`<div class="mgc"><b>${esc(l.name)}</b><div>${l.count} file, ${mb(l.total)}</div>
+ ${l.files.map(f=>`<label class="mgf"><input type="radio" name="mgp" value="${f.i}"${f.video?"":" disabled"}${f.i==MG.pick?" checked":""}><span>${esc(f.path)}</span>${mb(f.size)}</label>`).join("")}
+ <input id="mgt" placeholder="Tên phim" value="${esc(MG.title)}">
+ <select id="mgc">${mgOpt([["long","Loại: long"],["normal","Loại: normal"],["sensitive","Loại: sensitive"]],MG.cat)}</select>
+ <select id="mgh">${mgOpt([["720","720p"],["1080","1080p"],["native","Giữ độ phân giải gốc"]],MG.h)}</select>
+ <select id="mgre">${mgOpt([["ask","Khi phải mã hóa lại: hỏi tôi"],["auto","Tự mã hóa"],["skip","Bỏ qua"]],MG.re)}</select>
+ <button class="btn pri" data-mg="add">Thêm vào hàng đợi</button></div>`}
+const mgName=p=>p.split("/").pop().replace(/\.[^.]+$/,"").replace(/[._]+/g," ");
+async function mgWait(req,n=0){if(req!=MG.req)return;
+ try{const d=await call("/api/magnet/list?req="+req);
+  if(req!=MG.req)return;
+  if(d.list){const v=d.list.files.filter(f=>f.video).sort((a,b)=>b.size-a.size)[0];MG.list=d.list;MG.pick=v?v.i:0;MG.title=v?mgName(v.path):"";MG.msg="";return mgList()}
+  if(n>180){MG.msg="Quá 15 phút chưa có kết quả, xem job magnet-list trên GitHub.";return mgList()}
+ }catch(x){MG.msg=x.message;return mgList()}
+ setTimeout(()=>mgWait(req,n+1),5000)}
+function mgCard(j,p){
+ const step=st(j)=="ok"?5:p.stage=="done"?(/deploy|pages|site/i.test(j.step||"")?4:3):p.stage=="download"?2:p.stage=="peers"?1:0;
+ const box=(v,n)=>`<div><b>${v}</b>${n}</div>`;
+ return `<div class="mgc"><b>${esc(ttl(j))}</b>
+ <div class="mgs">${["Metadata","Tìm peer","Đang tải","Cắt HLS","Deploy"].map((n,i)=>`<i class="${i<=step?"on":""}">${n}</i>`).join("")}</div>
+ ${p.total&&p.done!=null?`<progress max="${p.total}" value="${p.done}"></progress><div>${mb(p.done)} / ${mb(p.total)}${p.eta?`, còn khoảng ${Math.ceil(p.eta/60)} phút`:""}</div>`:""}
+ ${p.stage=="download"||p.stage=="peers"?`<div class="mgn">${box((p.speed/1e6).toFixed(1),"MB/giây")}${box(p.seeds+" / "+p.conns,"seed / kết nối")}${box(mb(p.free),"đĩa trống")}${box(dur(p.elapsed),"đã tải")}</div><p>Số liệu cập nhật mỗi phút.</p>`:""}
+ <button class="btn" data-mg="cancel" data-id="${j.id}">Hủy job</button></div>`}
+function mgJobs(){if(!$("#mgj"))return;
+ const all=S.jobs.filter(j=>MG.prog[vid(j)]&&kind(j)=="add"),run=all.filter(j=>st(j)=="run"||st(j)=="wait");
+ $("#mgj").innerHTML=run.map(j=>mgCard(j,MG.prog[vid(j)])).join("")||'<div class="mgc">Chưa có job magnet nào đang chạy.</div>';
+ $("#mgr").innerHTML='<div class="mgc"><b>Gần đây</b>'+(all.filter(j=>!run.includes(j)).map(j=>`<div class="mgf"><span>${esc(ttl(j))}<br>${st(j)=="ok"?'<span class="ok">Hoàn tất</span>':st(j)=="ask"?'<a href="#hang-doi">Cần quyết định</a>':st(j)=="cancel"?"Đã hủy":`<a class="bad" href="${esc(j.url)}" target="_blank" rel="noopener">Lỗi: ${esc(MG.prog[vid(j)].reason||"xem log")}</a>`}</span></div>`).join("")||"<p>Chưa có.</p>")+"</div>"}
+async function mgProg(){const ids=S.jobs.filter(j=>kind(j)=="add").map(vid).filter(Boolean);
+ if(!ids.length)return;try{MG.prog=await call("/api/magnet/progress?ids="+ids.join(","));mgJobs()}catch{}}
+document.addEventListener("input",e=>{const k={mgu:"url",mgt:"title",mgc:"cat",mgh:"h",mgre:"re"}[e.target.id];if(k)MG[k]=e.target.value;if(e.target.name=="mgp"){MG.pick=+e.target.value;MG.title=mgName(MG.list.files.find(f=>f.i==MG.pick).path);$("#mgt").value=MG.title}});
+document.addEventListener("click",async e=>{const t=e.target.closest("[data-mg]");if(!t)return;const a=t.dataset.mg;t.disabled=true;
+ if(a=="cancel")await act(async()=>{await call(`/api/jobs/${t.dataset.id}/cancel`,"POST");later()},"Đã gửi lệnh hủy.");
+ else if(a=="list")await act(async()=>{const u=MG.url.trim(),d=await call("/api/magnet/list","POST",{url:u});Object.assign(MG,{req:d.req,src:u,list:null,msg:"Đang lấy danh sách file, thường mất 1 đến 6 phút…"});mgList();mgWait(d.req)},"Đã gửi yêu cầu.");
+ else await act(async()=>{if(!MG.pick)throw new Error("Chọn một file video");await call("/api/movies","POST",{type:"single",links:[MG.src],magnet_files:String(MG.pick),title:MG.title.trim(),category:MG.cat,max_height:MG.h,on_reencode:MG.re,mode:"auto"});MG.list=null;mgList();later()},"Đã thêm vào hàng đợi.");
+ t.disabled=false});
+const NAV=[["tong-quan","home","Tổng quan"],["magnet","magnet","Magnet"],["hang-doi","list","Hàng đợi"],["thu-vien","film","Thư viện"],["toc-do-cdn","gauge","Tốc độ CDN"]],PAGES={"toc-do-cdn":pBench,"tong-quan":pOver,"hang-doi":pQueue,"thu-vien":pLib,"them-phim":pAdd,"cai-dat":pSet,magnet:pMagnet};
+const TITLE={magnet:"Magnet","tong-quan":"Tổng quan","hang-doi":"Hàng đợi","thu-vien":"Thư viện","them-phim":"Thư viện › Thêm phim","cai-dat":"Cài đặt","toc-do-cdn":"Tốc độ CDN"};
 function nav(){const t=S.tab,c={"hang-doi":S.jobs.filter(j=>st(j)=="run"||st(j)=="wait"||st(j)=="ask").length,"thu-vien":S.films.length};
  $$("aside .ni[data-n]").forEach(a=>{const [k,i,n]=NAV.find(x=>x[0]==a.dataset.n)||["cai-dat","gear","Cài đặt"];a.className="ni"+(t==k||(k=="thu-vien"&&t=="them-phim")?" on":"");a.innerHTML=ic(i)+n+(c[k]!=null?`<b>${c[k]}</b>`:"")});
- const tb=[["tong-quan","home","Tổng quan"],["hang-doi","list","Hàng đợi"],["them-phim","plus",""],["thu-vien","film","Thư viện"],["cai-dat","gear","Cài đặt"]];
+ const tb=[["tong-quan","home","Tổng quan"],["magnet","magnet","Magnet"],["hang-doi","list","Hàng đợi"],["them-phim","plus",""],["thu-vien","film","Thư viện"],["cai-dat","gear","Cài đặt"]];
  $("#tabbar").innerHTML=tb.map(([k,i,n])=>`<a href="#${k}" class="${k=="them-phim"?"plus":t==k?"on":""}" ${k=="them-phim"?'aria-label="Thêm phim"':""}>${ic(i)}${n}</a>`).join("");
  $("#crumb").textContent=TITLE[t]||"";$("#addb").innerHTML=ic("plus")+"Thêm phim";$("#addb").hidden=t=="them-phim";
  const p=$("#pill");p.className="pill"+(S.ok?"":" off");p.lastElementChild.textContent=S.ok?"GitHub Actions bình thường":"Không kết nối được GitHub";
  if(S.gh){const g=$("#ghl");g.href=S.gh+"/actions";g.innerHTML=ic("git")+"GitHub Actions"}else $("#ghl").innerHTML=ic("git")+"GitHub Actions"}
 function route(){const p=location.hash.slice(1);S.tab=PAGES[p]?p:"tong-quan";S.menu=false;nav();PAGES[S.tab](true);bulk();scrollTo(0,0)}
-function paint(){nav();if(S.tab=="thu-vien")drawLib();else if(S.tab=="cai-dat"){if(!$("#pkf")?.contains(document.activeElement)&&!$("#pkt")?.value)pSet()}else if(["tong-quan","hang-doi"].includes(S.tab))PAGES[S.tab]();else if(S.tab=="them-phim")pAdd();else if(S.tab=="toc-do-cdn")bSync();drawSheet()}
+function paint(){nav();if(S.tab=="thu-vien")drawLib();else if(S.tab=="cai-dat"){if(!$("#pkf")?.contains(document.activeElement)&&!$("#pkt")?.value)pSet()}else if(["tong-quan","hang-doi","magnet"].includes(S.tab))PAGES[S.tab]();else if(S.tab=="them-phim")pAdd();else if(S.tab=="toc-do-cdn")bSync();drawSheet()}
 async function refresh(first){
  const [l,j,s,k]=await Promise.allSettled([call("/api/library"),call("/api/jobs"),call("/api/sites"),call("/api/pikpak")]);
  if(k.status=="fulfilled")S.pk=k.value.accounts||[];

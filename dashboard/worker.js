@@ -162,6 +162,13 @@ async function api(req, env, path) {
       if (!raw) return json({ error: "Không có file sub (đã hết hạn 7 ngày?)" }, 404);
       return json(JSON.parse(raw));
     }
+    if (path === "/api/runner/progress") {
+      const id = new URL(req.url).searchParams.get("id") || "", raw = req.headers.get("x-progress") || "";
+      if (!ID.test(id) || !env.PIKPAK || raw.length > 1000) return json({ error: "Dữ liệu không hợp lệ" }, 400);
+      let p; try { p = JSON.parse(raw); } catch { return json({ error: "Dữ liệu không hợp lệ" }, 400); }
+      await env.PIKPAK.put("mprog:" + id, JSON.stringify(p), { expirationTtl: 86400 });
+      return json({ ok: true });
+    }
     if (path !== "/api/runner/pikpak") return json({ error: "Không tìm thấy" }, 404);
     const id = new URL(req.url).searchParams.get("account") || "";
     const a = PK_ID.test(id) ? (await pkLoad(env))[id] : null;
@@ -265,6 +272,29 @@ async function api(req, env, path) {
     decisionCache.delete(r.id);   // đọc lại ở lần xem sau (thẻ ẩn nhờ run mới cùng mã video)
     return json({ ok: true, id: d.id });
   }
+  if (path === "/api/magnet/list" && method === "POST") {
+    const url = String(body.url || "").trim();
+    if (!MAGNET.test(url) || url.length > 4000) return json({ error: "Magnet không hợp lệ (cần magnet:?xt=urn:btih:...)" }, 400);
+    const id = crypto.randomUUID().slice(0, 8);
+    await gh(env, "workflows/magnet-list.yml/dispatches", { ref: env.GH_REF || "main", inputs: { source_url: url, req: id } });
+    return json({ req: id });
+  }
+  if (path === "/api/magnet/list" && method === "GET") {
+    const id = new URL(req.url).searchParams.get("req") || "";
+    const r = ((await gh(env, "workflows/magnet-list.yml/runs?per_page=15")).workflow_runs || []).find((x) => x.display_title === `magnet-list [${id}]`);
+    if (!r || r.status !== "completed") return json({ status: r ? r.status : "queued" });
+    const job = ((await gh(env, `runs/${r.id}/jobs`)).jobs || [])[0];
+    const log = job ? await ghRepo(env, `actions/jobs/${job.id}/logs`, undefined, true) : "";
+    const hit = [...log.matchAll(/VCDN_MAGNET_FILES (\{.*\})\s*$/gm)].at(-1);
+    if (!hit) return json({ error: "Không lấy được danh sách file (không có peer?). Xem log job magnet-list trên GitHub" }, 422);
+    return json({ status: "completed", list: JSON.parse(hit[1]) });
+  }
+  if (path === "/api/magnet/progress" && method === "GET") {
+    const ids = (new URL(req.url).searchParams.get("ids") || "").split(",").filter((i) => ID.test(i)).slice(0, 15);
+    const out = {};
+    if (env.PIKPAK) await Promise.all(ids.map(async (i) => { const v = await env.PIKPAK.get("mprog:" + i); if (v) out[i] = JSON.parse(v); }));
+    return json(out);
+  }
   if (path === "/api/movies" && method === "POST") {
     const type = body.type || "single";
     const title = String(body.title || "").trim().slice(0, 150);
@@ -319,6 +349,7 @@ async function api(req, env, path) {
       } catch (e) {
         return json({ error: `Mới gửi được ${ids.length}/${links.length} link. ${e.message}` }, 502);
       }
+      if (/^magnet:/i.test(link) && env.PIKPAK) await env.PIKPAK.put("mprog:" + video_id, '{"stage":"queued"}', { expirationTtl: 86400 }).catch(() => {});
       ids.push(video_id);
     }
     return json({ ids, skipped });
