@@ -200,11 +200,11 @@ def delta_of(hls, meta):
     return float(got) if got is not None and abs(got) < 5 else 0.0
 
 
-def edit_subs(hls, ops, files, meta, strict=True):
+def edit_subs(hls, ops, files, meta, strict=True, checked=False):
     """Sửa TẠI CHỖ cây HLS `hls`. files: {key: (tên file, bytes)}. Trả dict cập nhật cho meta.json.
     strict=False: sub mới lỗi thì bỏ qua (có cảnh báo) thay vì ném BadSub. Ném Nothing nếu không đổi gì."""
     hls = Path(hls)
-    ops = check_ops(ops)
+    ops = ops if checked else check_ops(ops)   # checked: sub từ dashboard đã kiểm tra, sub torrent nằm sẵn trên máy
     lines = (hls / "master.m3u8").read_text().splitlines()
     old_subs = sub_lines(lines)
     rm = ops.get("remove")
@@ -339,18 +339,45 @@ def fetch_files(ops):
     return files
 
 
+def guess_lang(path):
+    """(mã ngôn ngữ, tên hiển thị) đoán từ đường dẫn file sub trong torrent."""
+    words = re.split(r"[^a-zà-ỹ]+", unicodedata.normalize("NFC", Path(path).stem).lower())
+    table = (("vi", "Tiếng Việt", {"vi", "vie", "viet", "vietnamese", "vietsub", "việt"}),
+             ("en", "Tiếng Anh", {"en", "eng", "english"}), ("ja", "Tiếng Nhật", {"ja", "jpn", "japanese"}),
+             ("zh", "Tiếng Trung", {"zh", "chi", "zho", "chinese", "chs", "cht"}),
+             ("ko", "Tiếng Hàn", {"ko", "kor", "korean"}))
+    for code, name, keys in table:
+        if keys & set(words[-4:]):
+            return code, name
+    return "", Path(path).stem[-40:]
+
+
+def local_subs(folder=Path("work/extsubs")):
+    """Sub rời tải kèm từ torrent: (ops add, files)."""
+    items, files = [], {}
+    for n in sorted(folder.glob("*.name")) if folder.is_dir() else []:
+        src = n.read_text(encoding="utf-8")
+        data = folder / (n.stem + Path(src).suffix.lower())
+        lang, name = guess_lang(src)
+        files[n.stem] = (data.name, data.read_bytes())
+        items.append({"key": n.stem, "name": name, "lang": lang, "offset": 0.0,
+                      "default": lang == "vi" and not any(i["default"] for i in items)})
+    return items, files
+
+
 def apply_cmd(hls, meta_path):
     """Dùng trong job add: gắn sub mới vào work/hls vừa cắt xong, cập nhật work/meta.json."""
     raw = os.environ.get("SUB_OPS") or ""
-    if not raw:
-        return
-    ops = check_ops(json.loads(raw))
-    if not ops.get("add"):
+    add, files = local_subs()
+    if raw:
+        ops = check_ops(json.loads(raw))
+        add += ops.get("add") or []
+        files.update(fetch_files(ops))
+    if not add:
         return
     meta = json.loads(Path(meta_path).read_text())
-    files = fetch_files(ops)
     try:
-        update = edit_subs(hls, {"add": ops.get("add")}, files, meta, strict=False)
+        update = edit_subs(hls, {"add": add}, files, meta, strict=False, checked=True)
     except Nothing as e:
         print(f"::warning title=Không gắn được sub mới::{e}")
         return

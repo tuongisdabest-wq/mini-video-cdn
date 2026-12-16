@@ -20,6 +20,8 @@ TRACKERS = ",".join([
     "udp://tracker.openbittorrent.com:6969/announce", "udp://open.stealth.si:80/announce",
     "udp://exodus.desync.com:6969/announce", "udp://tracker.torrent.eu.org:451/announce",
     "udp://explodie.org:6969/announce"])
+SUBS = WORK / "extsubs"
+SUB_EXT = (".srt", ".vtt", ".ass", ".ssa")
 DISK_X = 2.1               # đỉnh dùng đĩa khi cắt nhanh + đóng gói: khoảng 2,1 lần dung lượng file
 DISK_RESERVE = 5_000_000_000
 SCALE = max(1.0, float(os.environ.get("MAGNET_TIME_SCALE") or 1))   # chỉ để test: chia nhỏ mọi mốc thời gian
@@ -229,7 +231,7 @@ def locate(d, rel, size):
     return hits[0] if hits else None
 
 
-def download(torrent, f, budget):
+def download(torrent, f, budget, extra=()):
     d = WORK / "bt"
     shutil.rmtree(d, ignore_errors=True)
     d.mkdir(parents=True)
@@ -238,11 +240,11 @@ def download(torrent, f, budget):
            "--check-integrity=true", "--bt-stop-timeout=300", "--bt-max-peers=100", f"--bt-tracker={TRACKERS}",
            "--enable-dht=true", "--enable-peer-exchange=true", "--auto-file-renaming=false", "--allow-overwrite=true",
            "--console-log-level=error", "--summary-interval=0", "--enable-rpc", f"--rpc-listen-port={port}",
-           f"--rpc-secret={secret}", f"--select-file={f['i']}", str(torrent)]
+           f"--rpc-secret={secret}", "--select-file=" + ",".join(str(x["i"]) for x in (f, *extra)), str(torrent)]
     log = open(WORK / "aria2.log", "wb")   # không in ra log công khai vì có thể chứa mã hash
     proc = subprocess.Popen(cmd, stdout=log, stderr=log)
     rpc, wd, start = Rpc(port, secret), None, time.time()
-    last_print, size = 0.0, f["size"]
+    last_print, size = 0.0, f["size"] + sum(x["size"] for x in extra)
     try:
         for _ in range(60):   # chờ RPC sẵn sàng
             if proc.poll() is not None:
@@ -297,6 +299,15 @@ def download(torrent, f, budget):
         except subprocess.TimeoutExpired:
             proc.kill()
         log.close()
+    for x in extra:   # sub rời: chuyển sang work/extsubs cho bước gắn sub
+        p = locate(d, x["path"], x["size"])
+        if not p or p.stat().st_size != x["size"]:
+            print(f"::warning title=Thiếu sub::{Path(x['path']).name[:100]}", flush=True)
+            continue
+        SUBS.mkdir(parents=True, exist_ok=True)
+        os.replace(p, SUBS / f"{x['i']}{Path(x['path']).suffix.lower()}")
+        (SUBS / f"{x['i']}.name").write_text(x["path"], encoding="utf-8")
+    size = f["size"]
     target = locate(d, f["path"], size)
     if not target or Path(str(target) + ".aria2").exists():
         raise MagnetFail("Tải xong nhưng không thấy file đầy đủ trên đĩa")
@@ -320,7 +331,11 @@ def run(src, wanted="", get_torrent=None, list_only=False):
     show_files(name, files)
     if list_only:
         return name, 0
+    wanted, _, subs = (wanted or "").partition(":")   # "5:12,13" = video số 5 kèm sub số 12, 13
     f = pick(files, wanted)
+    ids = {int(x) for x in subs.split(",") if x.strip().isdigit()}
+    extra = [x for x in files if x["i"] in ids and x["path"].lower().endswith(SUB_EXT) and 0 < x["size"] <= 2_000_000]
+    shutil.rmtree(SUBS, ignore_errors=True)
     size, maxb = f["size"], int(os.environ.get("MAX_SOURCE_BYTES") or 30_000_000_000)
     print(f"Chọn file số {f['i']}: {f['path'][:120]} ({size / 1e6:.0f} MB)", flush=True)
     if size <= 0:
@@ -337,7 +352,7 @@ def run(src, wanted="", get_torrent=None, list_only=False):
     budget = t(budget_min * 60) - (time.time() - began)
     if budget < t(300):
         raise MagnetFail("Hết ngân sách thời gian ngay từ pha metadata")
-    target = download(torrent, f, budget)
+    target = download(torrent, f, budget, extra)
     OUT.unlink(missing_ok=True)
     os.replace(target, OUT)   # cùng ổ đĩa: đổi tên, không sao chép
     shutil.rmtree(WORK / "bt", ignore_errors=True)
