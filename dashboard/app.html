@@ -94,8 +94,9 @@ textarea.in{min-height:130px;resize:vertical;font:inherit;padding-top:12px;white
 
 .mg{display:grid;gap:14px;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start}@media(max-width:900px){.mg{grid-template-columns:minmax(0,1fr)}}
 .mgc{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px;overflow-wrap:anywhere}
-.mgc input:not([type=radio]),.mgc select{width:100%;padding:10px;margin:6px 0;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit;font:inherit}
-.mgf{display:flex;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}.mgf span{flex:1;min-width:0}
+.mgc input:not([type=radio]):not([type=checkbox]):not([type=file]),.mgc select{width:100%;padding:10px;margin:6px 0;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit;font:inherit}
+.mgf{display:flex;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}.mgf span{flex:1;min-width:0;overflow-wrap:anywhere}
+.mgf input[type=checkbox]{flex:none;width:20px;height:20px;margin:0}.mgf em{font-style:normal;white-space:nowrap;color:var(--mut)}[data-full]{cursor:pointer}small [data-full]{overflow-wrap:anywhere}
 .mgs{display:flex;gap:4px;margin:12px 0;font-size:12px;color:var(--mut)}.mgs i{flex:1;font-style:normal;border-top:3px solid var(--line);padding-top:4px}.mgs i.on{border-color:var(--acc);color:var(--acc)}
 .mgn{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.mgn div{border:1px solid var(--line);border-radius:8px;padding:8px;color:var(--mut)}.mgn b{display:block;font-size:22px;color:var(--fg,inherit)}
 .mgc progress{width:100%;accent-color:var(--acc)}
@@ -320,9 +321,34 @@ const mb=n=>n>=1e9?(n/1e9).toFixed(1)+" GB":Math.round(n/1e6)+" MB";
 const mgOpt=(o,v)=>o.map(([k,n])=>`<option value="${k}"${k==v?" selected":""}>${n}</option>`).join("");
 function pMagnet(first){
  if(first||!$("#mgj")){$("#page").innerHTML=`<div class="head"><div><h1>Magnet</h1><p>Chỉ dùng torrent bạn có quyền tải và phân phối.</p></div></div>
- <div class="mgc"><input id="mgu" placeholder="Dán magnet:?xt=urn:btih:…" value="${esc(MG.url)}"><button class="btn pri" data-mg="list">Lấy danh sách file</button></div>
+ <div class="mgc"><input id="mgu" placeholder="Dán magnet:?xt=urn:btih:…" value="${esc(MG.url)}"><button class="btn pri" data-mg="list">Lấy danh sách file</button> <label class="btn">Chọn file .torrent<input type="file" id="mgtf" accept=".torrent,application/x-bittorrent" hidden></label></div>
  <div id="mgl"></div><div class="mg"><div id="mgj"></div><div id="mgr"></div></div>`;mgList()}
  mgJobs();mgProg()}
+// rút gọn giữa tên file, luôn giữ số tập và đuôi; chạm vào để xem đủ
+function mgShort(path){const n=path.split("/").pop();if(n.length<=36)return esc(n);
+ const tail=n.slice(-12),m=/s\d{1,2}[ ._-]*ep?\d{1,4}|(?:tập|tap|ep|episode)[ ._#-]*\d{1,4}| - \d{1,3}(?!\d)/i.exec(n);
+ const s=m&&m.index>=14&&m.index+m[0].length<=n.length-12?n.slice(0,12)+"…"+m[0]+"…"+tail:n.slice(0,21)+"…"+tail;
+ return `<span data-full="${esc(n)}" data-short="${esc(s)}" title="${esc(n)}">${esc(s)}</span>`}
+document.addEventListener("click",e=>{const t=e.target.closest("[data-full]");if(!t)return;e.preventDefault();t.textContent=t.textContent==t.dataset.short?t.dataset.full:t.dataset.short});
+/* đọc .torrent ngay trên máy; số thứ tự file giống aria2 (từ 1) */
+function mgTorrent(buf){let p=0;const td=new TextDecoder(),str=v=>td.decode(v);
+ const read=d=>{if(d>20||p>=buf.length)throw 0;const c=buf[p];
+  if(c==105){const e=buf.indexOf(101,p),v=+str(buf.subarray(p+1,e));p=e+1;return v}
+  if(c==108){p++;const a=[];while(buf[p]!=101)a.push(read(d+1));p++;return a}
+  if(c==100){p++;const o={};while(buf[p]!=101){const k=str(read(d+1));o[k]=read(d+1)}p++;return o}
+  const e=buf.indexOf(58,p),n=+str(buf.subarray(p,e));if(e<0||!Number.isInteger(n)||n<0||e+1+n>buf.length)throw 0;p=e+1+n;return buf.subarray(e+1,p)};
+ const i=read(0).info,name=str(i["name.utf-8"]||i.name);
+ const files=(i.files||[{length:i.length}]).map((f,k)=>{const path=i.files?[name,...(f["path.utf-8"]||f.path).map(str)].join("/"):name;
+  if(!Number.isFinite(f.length))throw 0;return{i:k+1,path,size:f.length,video:/\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|wmv|flv|mpg|mpeg)$/i.test(path)}});
+ return{name,count:files.length,total:files.reduce((a,f)=>a+f.size,0),files}}
+document.addEventListener("change",async e=>{if(e.target.id!="mgtf")return;const file=e.target.files[0];e.target.value="";if(!file)return;
+ await act(async()=>{if(file.size>2e6)throw new Error("File .torrent tối đa 2 MB");
+  const buf=new Uint8Array(await file.arrayBuffer());let list;
+  try{list=mgTorrent(buf)}catch{throw new Error("Không đọc được file .torrent này")}
+  if(!list.files.some(f=>f.video))throw new Error("Torrent không có file video");
+  let bin="";for(let k=0;k<buf.length;k+=32768)bin+=String.fromCharCode(...buf.subarray(k,k+32768));
+  const d=await call("/api/torrent","POST",{data:btoa(bin)});
+  MG.req="";MG.src=d.src;MG.msg="";mgInit(list);mgList()},"Đã đọc file torrent.")});
 const mgStem=p=>p.split("/").pop().replace(/\.[^.]+$/,"").toLowerCase();
 const isSub=f=>/\.(srt|vtt|ass|ssa)$/i.test(f.path);
 function mgNum(text){
@@ -362,10 +388,10 @@ function mgList(){const e=$("#mgl");if(!e)return;const l=MG.list;
  <select id="mgk">${mgOpt([["series","Phim bộ"],["single","Tự nhận diện"],["movie","Điện ảnh"],["video","Video thường"]],MG.type)}</select>
  ${ser?`<input id="mgnm" placeholder="Tên bộ phim" value="${esc(MG.name)}">`:MG.sel.size==1?`<input id="mgt" placeholder="Tên phim" value="${esc(MG.title)}">`:""}
  <div><button class="btn" data-mg="all">Chọn tất cả</button> <button class="btn" data-mg="none">Bỏ chọn</button> Đã chọn ${MG.sel.size}/30</div>
- ${l.files.filter(f=>f.video).map(f=>`<div><label class="mgf"><input type="checkbox" data-pick="${f.i}"${MG.sel.has(f.i)?" checked":""}><span>${esc(f.path)}</span>${mb(f.size)}</label>
+ ${l.files.filter(f=>f.video).map(f=>`<div><label class="mgf"><input type="checkbox" data-pick="${f.i}"${MG.sel.has(f.i)?" checked":""}><span>${mgShort(f.path)}</span><em>${mb(f.size)}</em></label>
  ${ser?`<div>Season <input type="number" min="1" style="width:64px" data-s="${f.i}" value="${MG.ep[f.i].s}"> Tập <input type="number" min="1" style="width:72px" data-e="${f.i}" value="${MG.ep[f.i].e||""}">${mgHas(f.i)?' <span class="bad">Đã có trong bộ</span>':""}</div>`:""}
- ${out.get(f.i).map(x=>`<small style="display:block">+ sub: ${esc(x.path.split("/").pop())}</small>`).join("")}</div>`).join("")}
- ${lost.length?`<p class="bad">Sub không ghép được, sẽ bỏ: ${lost.map(x=>esc(x.path.split("/").pop())).join(", ")}</p>`:""}
+ ${out.get(f.i).map(x=>`<small style="display:block">+ sub: ${mgShort(x.path)}</small>`).join("")}</div>`).join("")}
+ ${lost.length?`<p class="bad">Sub không ghép được, sẽ bỏ: ${lost.map(x=>mgShort(x.path)).join(", ")}</p>`:""}
  <select id="mgc">${mgOpt([["long","Loại: long"],["normal","Loại: normal"],["sensitive","Loại: sensitive"]],MG.cat)}</select>
  <select id="mgh">${mgOpt([["720","720p"],["1080","1080p"],["native","Giữ độ phân giải gốc"]],MG.h)}</select>
  <select id="mgre">${mgOpt([["auto","Khi phải mã hóa lại: tự mã hóa"],["ask","Hỏi tôi (mất sub rời)"],["skip","Bỏ qua"]],MG.re)}</select>

@@ -27,6 +27,7 @@ async function pkLoad(env) {   // tất cả tài khoản nằm trong một khó
 }
 // ---- phụ đề: file sub gửi từ dashboard nằm tạm ở KV (7 ngày), job GitHub lấy về bằng mật khẩu dashboard
 const SUB_KEY = /^[a-f0-9]{32}$/;
+const TORRENT = /^torrent:[a-f0-9]{32}$/;   // file .torrent gửi từ dashboard, nằm tạm ở KV 7 ngày
 const SUB_DIR = /^subtitles\/[A-Za-z0-9_-]{1,40}$/;
 const SUB_LANG = /^[a-zA-Z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
 const SUB_EXT = /\.(srt|vtt|ass|ssa)$/i;
@@ -169,6 +170,11 @@ async function api(req, env, path) {
       await env.PIKPAK.put("mprog:" + id, JSON.stringify(p), { expirationTtl: 86400 });
       return json({ ok: true });
     }
+    if (path === "/api/runner/torrent") {
+      const k = new URL(req.url).searchParams.get("key") || "";
+      const data = SUB_KEY.test(k) && env.PIKPAK ? await env.PIKPAK.get("torrent:" + k) : null;
+      return data ? json({ data }) : json({ error: "Không có file torrent (đã hết hạn 7 ngày?)" }, 404);
+    }
     if (path !== "/api/runner/pikpak") return json({ error: "Không tìm thấy" }, 404);
     const id = new URL(req.url).searchParams.get("account") || "";
     const a = PK_ID.test(id) ? (await pkLoad(env))[id] : null;
@@ -289,6 +295,16 @@ async function api(req, env, path) {
     if (!hit) return json({ error: "Không lấy được danh sách file (không có peer?). Xem log job magnet-list trên GitHub" }, 422);
     return json({ status: "completed", list: JSON.parse(hit[1]) });
   }
+  if (path === "/api/torrent" && method === "POST") {
+    if (!env.PIKPAK) throw new Error("Chưa gắn KV PIKPAK");
+    const data = String(body.data || "");
+    let head = "";
+    try { head = atob(data).slice(0, 1); } catch { /* báo lỗi ở dưới */ }
+    if (head !== "d" || data.length > SUB_MAX_B64) return json({ error: "File .torrent không hợp lệ hoặc quá lớn" }, 400);
+    const key = crypto.randomUUID().replace(/-/g, "");
+    await env.PIKPAK.put("torrent:" + key, data, { expirationTtl: 7 * 86400 });
+    return json({ src: "torrent:" + key });
+  }
   if (path === "/api/magnet/progress" && method === "GET") {
     const ids = (new URL(req.url).searchParams.get("ids") || "").split(",").filter((i) => ID.test(i)).slice(0, 15);
     const out = {};
@@ -312,15 +328,19 @@ async function api(req, env, path) {
     const skipped = links.length - unique.length;
     links.splice(0, links.length, ...unique);
     const magnet_files = String(body.magnet_files || "").trim();   // số thứ tự file trong torrent, chỉ cho một magnet
-    if (!/^\d{0,4}$/.test(magnet_files) || (magnet_files && (links.length !== 1 || !/^magnet:/i.test(links[0])))) return json({ error: "Số thứ tự file chỉ dùng với MỘT magnet" }, 400);
+    if (!/^\d{0,4}$/.test(magnet_files) || (magnet_files && (links.length !== 1 || !(/^magnet:/i.test(links[0]) || TORRENT.test(links[0]))))) return json({ error: "Số thứ tự file chỉ dùng với MỘT magnet" }, 400);
     const eps = Array.isArray(body.episodes) ? body.episodes : [];   // nhiều file của MỘT magnet, mỗi file một job
-    if (eps.length && (eps.length > MAX_LINKS || links.length !== 1 || !/^magnet:/i.test(links[0])
+    if (eps.length && (eps.length > MAX_LINKS || links.length !== 1 || !(/^magnet:/i.test(links[0]) || TORRENT.test(links[0]))
       || !eps.every((e) => e && num(e.file) && Array.isArray(e.subs) && e.subs.length <= 12 && e.subs.every(num)
         && (type !== "series" || (num(e.season) && num(e.episode))))))
       return json({ error: `Chọn từ 1 đến ${MAX_LINKS} file, phim bộ cần đủ season và số tập` }, 400);
     for (const link of links) {
       if (/^magnet:/i.test(link)) {   // magnet không có tên máy chủ: kiểm tra riêng
         if (!MAGNET.test(link) || link.length > 4000) return json({ error: "Magnet không hợp lệ (cần magnet:?xt=urn:btih:...)" }, 400);
+        continue;
+      }
+      if (TORRENT.test(link)) {
+        if (!env.PIKPAK || !(await env.PIKPAK.get(link))) return json({ error: "File torrent đã hết hạn, hãy chọn lại" }, 400);
         continue;
       }
       let url;
@@ -357,7 +377,7 @@ async function api(req, env, path) {
       } catch (e) {
         return json({ error: `Mới gửi được ${ids.length}/${jobs.length} job. ${e.message}` }, 502);
       }
-      if (/^magnet:/i.test(link) && env.PIKPAK) await env.PIKPAK.put("mprog:" + video_id, '{"stage":"queued"}', { expirationTtl: 86400 }).catch(() => {});
+      if ((/^magnet:/i.test(link) || TORRENT.test(link)) && env.PIKPAK) await env.PIKPAK.put("mprog:" + video_id, '{"stage":"queued"}', { expirationTtl: 86400 }).catch(() => {});
       ids.push(video_id);
     }
     return json({ ids, skipped });
