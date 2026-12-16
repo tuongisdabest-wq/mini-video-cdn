@@ -1,11 +1,14 @@
 name: Magnet list
-run-name: "magnet-list"
+run-name: "magnet-list [${{ inputs.req }}]"
 on:
   workflow_dispatch:
     inputs:
       source_url:
         description: "magnet hoặc link .torrent cần liệt kê file (chỉ dùng nội dung bạn có quyền tải và phân phối)"
         required: true
+      req:
+        description: "mã yêu cầu do dashboard tạo"
+        required: false
 
 permissions:
   contents: read
