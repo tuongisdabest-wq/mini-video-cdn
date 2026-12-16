@@ -62,7 +62,7 @@ def stem(name):
 def parse_episode(name):
     """(season, tập) đọc từ tên file hoặc tên phim; phần nào không nhận ra là None."""
     s = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", unicodedata.normalize("NFC", name)).strip()
-    if m := re.search(r"(?<![a-z])s(\d{1,2})[ ._-]*e(\d{1,4})(?!\d)", s, re.I):
+    if m := re.search(r"(?<![a-z])s(\d{1,2})[ ._-]*ep?(\d{1,4})(?!\d)", s, re.I):
         return int(m[1]), int(m[2])
     season = None
     if m := re.search(r"(?<![a-z])(?:season|mùa|phần)[ ._-]*(\d{1,2})(?!\d)", s, re.I):
@@ -71,13 +71,45 @@ def parse_episode(name):
          or re.search(r"(?:^|[ ._#-])(\d{1,3})$", s))
     return season, int(m[1]) if m else None
 
+def classify(name):
+    """Đoán loại từ tên: ("series", tên, phần, tập) | ("movie", tên, năm) | ("video",)."""
+    s = re.sub(r"\[[^\]]*\]", " ", unicodedata.normalize("NFC", name)).strip()
+    clean = lambda x: " ".join(re.sub(r"[._]+", " ", x).split()).strip(" -#")
+    season, rest = 1, s
+    if m := re.search(r"(?<![a-z])s(\d{1,2})[ ._-]*ep?(\d{1,4})(?!\d)", s, re.I):
+        season, ep = int(m[1]), int(m[2])
+    else:
+        if p := re.search(r"(?<![a-z])(?:season|mùa|phần)[ ._-]*(\d{1,2})(?!\d)", s, re.I):
+            season, rest = int(p[1]), s[:p.start()] + " " + s[p.end():]
+        m = re.search(r"(?<![a-zà-ỹ])(?:tập|tap|episode|ep)[ ._#-]*(\d{1,4})(?!\d)", rest, re.I)
+        ep = int(m[1]) if m else None
+    if m and (show := clean(rest[:m.start()]) or clean(rest[m.end():])):
+        return "series", show, season, ep
+    years = list(re.finditer(r"\((19\d\d|20\d\d)\)|[ ._](19\d\d|20\d\d)(?=$|[ ._](?:2160p|1080p|720p|bluray|web))", s, re.I))
+    if years and (title := clean(s[:years[-1].start()])):
+        return "movie", title, int(years[-1][1] or years[-1][2])
+    return ("video",)
+
 def apply(labels, vid, opts, title="", category="", src_name=""):
     """Cập nhật nhãn của một video trong labels (chưa lưu).
     opts: type = series | album | none (không có = giữ nguyên), name, season, episode, cover."""
     old = labels.get(vid, {})
     new = dict(old)
     kind = opts.get("type")
-    if kind in ("none", "single"):
+    guess = classify(stem(src_name) if src_name else title) if src_name or title else ("video",)
+    if not opts and not old:   # video mới, người dùng để "Tự nhận diện"
+        if guess[0] == "series" and slug(guess[1]):
+            kind, opts = "series", {"name": guess[1], "season": guess[2], "episode": guess[3]}
+        elif guess[0] == "movie":
+            kind = "movie"
+    if kind == "movie":
+        new["movie"] = True
+        if guess[0] == "movie":
+            new["year"] = guess[2]
+    elif kind:
+        new.pop("movie", None)
+        new.pop("year", None)
+    if kind in ("none", "single", "movie", "video"):
         for k in ("group", "season", "episode", "cover"):
             new.pop(k, None)
     elif kind in GROUPS:
