@@ -265,7 +265,7 @@ async function api(req, env, path) {
     if (supersededBy(recent, r, d.id)) return json({ error: "Phim này đã được chạy tiếp rồi" }, 409);
     let album = "";
     if (d.album) {   // chỉ nhận JSON đúng dạng do /api/movies tạo ra
-      try { const a = JSON.parse(d.album); if (!a || typeof a !== "object" || !["series", "album"].includes(a.type)) throw 0; album = JSON.stringify(a); }
+      try { const a = JSON.parse(d.album); if (!a || typeof a !== "object" || !["series", "album", "movie", "video"].includes(a.type)) throw 0; album = JSON.stringify(a); }
       catch { return json({ error: "Thông tin bộ phim không hợp lệ" }, 400); }
     }
     await run(env, { action: "add", source_file: d.src, video_id: d.id, title: d.title, category: d.category, max_height: "native", mode: "auto", on_reencode: "skip", album, ...(d.no_subs ? { no_subs: "true" } : {}), ...(d.sub_ops ? { sub_ops: d.sub_ops } : {}) });
@@ -300,7 +300,7 @@ async function api(req, env, path) {
     const title = String(body.title || "").trim().slice(0, 150);
     const name = String(body.name || "").trim().slice(0, 100);
     const links = (Array.isArray(body.links) ? body.links : [body.drive_url]).map((s) => firstLink(String(s || "").trim())).filter(Boolean);
-    if (!["single", "series", "album"].includes(type)) return json({ error: "Kiểu không hợp lệ" }, 400);
+    if (!["single", "series", "album", "movie", "video"].includes(type)) return json({ error: "Kiểu không hợp lệ" }, 400);
     if (!links.length || links.length > MAX_LINKS) return json({ error: `Cần từ 1 đến ${MAX_LINKS} link` }, 400);
     const seen = new Set(), unique = [];
     for (const link of links) {   // bỏ link trùng (cùng ID file Drive)
@@ -324,7 +324,7 @@ async function api(req, env, path) {
         return json({ error: `Link không được hỗ trợ: ${url.hostname}` }, 400);
       if (driveId(url) === "" && ["drive.google.com", "docs.google.com"].includes(url.hostname) && url.pathname.includes("/folders/")) return json({ error: "Dán link từng file, chưa hỗ trợ link thư mục" }, 400);
     }
-    if (type !== "single" && !slug(name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
+    if (["series", "album"].includes(type) && !slug(name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
     if (!CATS.includes(body.category) || !HEIGHTS.includes(body.max_height) || !["auto", "multi"].includes(body.mode))
       return json({ error: "Thiếu loại, chất lượng hoặc chế độ" }, 400);
     const on_reencode = body.on_reencode === undefined ? "ask" : body.on_reencode;
@@ -332,11 +332,11 @@ async function api(req, env, path) {
     const season = num(body.season);
     const pikpak = String(body.pikpak || "");
     if (pikpak && (!PK_ID.test(pikpak) || !(await pkLoad(env))[pikpak])) return json({ error: "Tài khoản PikPak không tồn tại, hãy thêm ở Cài đặt" }, 400);
-    const album = type === "single" ? "" : JSON.stringify({ type, name, ...(type === "series" && season ? { season } : {}) });
+    const album = type === "single" ? "" : !["series", "album"].includes(type) ? JSON.stringify({ type }) : JSON.stringify({ type, name, ...(type === "series" && season ? { season } : {}) });
     const no_subs = body.no_subs === true;   // bỏ sub có sẵn trong file (áp dụng cho mọi link)
     let sub_ops = "";
     if (body.subfile) {   // sub mới chỉ gắn cho phim lẻ một link
-      if (type !== "single" || links.length !== 1) return json({ error: "Sub mới chỉ gắn lúc thêm phim lẻ một link. Phim bộ/album: gắn sau ở Thư viện" }, 400);
+      if (["series", "album"].includes(type) || links.length !== 1) return json({ error: "Sub mới chỉ gắn lúc thêm phim lẻ một link. Phim bộ/album: gắn sau ở Thư viện" }, 400);
       try { const ops = subOps({ add: [body.subfile] }); await subFileOk(env, ops); sub_ops = JSON.stringify(ops); }
       catch (e) { return json({ error: e.message }, 400); }
     }
@@ -423,9 +423,9 @@ async function api(req, env, path) {
     if (!ids.length || ids.length > 100 || !ids.every((i) => ID.test(i))) return json({ error: "Chọn từ 1 đến 100 video" }, 400);
     const album = { ids };
     if (body.type !== undefined) {
-      if (!["series", "album", "none"].includes(body.type)) return json({ error: "Kiểu không hợp lệ" }, 400);
+      if (!["series", "album", "none", "movie"].includes(body.type)) return json({ error: "Kiểu không hợp lệ" }, 400);
       album.type = body.type;
-      if (body.type !== "none") {
+      if (!["none", "movie"].includes(body.type)) {
         album.name = String(body.name || "").trim().slice(0, 100);
         if (!slug(album.name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
       }
