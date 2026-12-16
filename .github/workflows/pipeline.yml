@@ -195,7 +195,7 @@ jobs:
 
       # Phim lẻ kèm file sub từ dashboard: gắn sau khi cắt xong. Sub lỗi chỉ bị bỏ kèm cảnh báo, phim vẫn được đăng.
       - name: Gắn sub mới
-        if: steps.enc.outputs.needs_decision != 'true' && inputs.sub_ops != ''
+        if: steps.enc.outputs.needs_decision != 'true' && (inputs.sub_ops != '' || inputs.magnet_files != '')
         env:
           DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
           DASH_URL: ${{ vars.DASH_URL }}
