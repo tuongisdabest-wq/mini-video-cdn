@@ -8,7 +8,9 @@ on:
         options: [add, delete, redeploy, relabel, backfill, repack]
         default: add
       source_url:
-        description: "add: link Google Drive / Yandex Disk công khai, M3U8 (VOD) hoặc link file trực tiếp. Bị 403 thì dán thêm link trang xem sau link, cách nhau dấu cách (dùng làm Referer). PikPak: dán link share của file (cần secret PIKPAK_TOKEN)"
+        description: "add: link Google Drive / Yandex Disk công khai, M3U8 (VOD) hoặc link file trực tiếp. Bị 403 thì dán thêm link trang xem sau link, cách nhau dấu cách (dùng làm Referer). PikPak: dán link share của file (cần secret PIKPAK_TOKEN). Magnet hoặc link .torrent: chỉ dùng cho nội dung bạn có quyền tải và phân phối"
+      magnet_files:
+        description: "add, chỉ khi source_url là magnet hoặc .torrent: SỐ THỨ TỰ file cần tải (lấy từ workflow Magnet list). Để trống = tự chọn file video lớn nhất"
       source_file:
         description: "add (tuỳ chọn, thay cho link): tên file trong release 'source', dưới 2GB. File chia phần: ghi <mã>.part001, các phần sau tự ghép"
       video_id:
@@ -122,8 +124,8 @@ jobs:
           if [ "$H" = native ]; then H=4320; fi   # không loại video vì chiều cao
           echo "MAX_HEIGHT=$H" >> "$GITHUB_ENV"
 
-      - name: Cài FFmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Cài FFmpeg và aria2
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg aria2
 
       - name: Tải video từ link nguồn
         if: inputs.action == 'add' && inputs.source_url != ''
@@ -134,6 +136,8 @@ jobs:
           DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
           DASH_URL: ${{ vars.DASH_URL }}
           MAX_SOURCE_BYTES: ${{ vars.MAX_SOURCE_BYTES }}
+          MAGNET_FILES: ${{ inputs.magnet_files }}
+          MAGNET_BUDGET_MIN: ${{ vars.MAGNET_BUDGET_MIN }}   # ngân sách tải torrent, mặc định 120 phút, tối đa 300
         run: python3 scripts/fetch.py
 
       - name: Ghi mã video cho job deploy
