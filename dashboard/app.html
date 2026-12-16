@@ -227,13 +227,13 @@ function sendGroup(extra,msg){const ids=S.films.filter(f=>S.sel.has(f.id)).sort(
 /* ---------- thêm phim ---------- */
 /* Tách mọi link trong đoạn dán (kể cả dính liền nhau), chuẩn hóa theo ID file Drive để bỏ link trùng */
 const driveId=u=>{try{const x=new URL(u);if(!["drive.google.com","docs.google.com"].includes(x.hostname))return"";return(/\/d\/([\w-]{10,})/.exec(x.pathname)||[])[1]||x.searchParams.get("id")||""}catch{return""}};
-function parseLinks(text){const raw=String(text||"").match(/https?:\/\/.+?(?=https?:\/\/|\s|$)/gi)||[],seen=new Set(),list=[];let dup=0;
- for(let u of raw){u=u.replace(/[.,;)]+$/,"");const k=driveId(u)||u;if(seen.has(k)){dup++;continue}seen.add(k);list.push(u)}
+function parseLinks(text){const raw=String(text||"").match(/magnet:\?\S+|https?:\/\/.+?(?=https?:\/\/|\s|$)/gi)||[],seen=new Set(),list=[];let dup=0;
+ for(let u of raw){if(!/^magnet:/i.test(u))u=u.replace(/[.,;)]+$/,"");const bt=/^magnet:.*btih:([a-z0-9]+)/i.exec(u),k=bt?"btih:"+bt[1].toLowerCase():driveId(u)||u;if(seen.has(k)){dup++;continue}seen.add(k);list.push(u)}
  return{list,dup}}
 const links=()=>parseLinks($("#u")?.value).list;
 const draft=()=>({kind:S.kind,name:$("#gn").value,season:$("#gsn").value,title:$("#t").value,url:$("#u").value,cat:S.cat,h:$("#h").value,re:$("#re").value,mode:$("#md").value,pk:$("#pk")?.value||""});
-const defH=()=>S.cat=="long"?"1080":"720",okUrl=u=>{try{const x=new URL(u);return/^https?:$/.test(x.protocol)&&!x.username&&!x.pathname.includes("/folders/")}catch{return false}};
-const srcOf=u=>{try{const x=new URL(u),h=x.hostname;return/^(drive|docs)\.google\.com$/.test(h)?"Drive":/(^|\.)(mypikpak\.(com|net)|pikpak\.me)$/.test(h)?"PikPak":h=="yadi.sk"||/^disk\.(360\.)?yandex\./.test(h)?"Yandex Disk":/\.m3u8$/i.test(x.pathname)?"M3U8":"Link trực tiếp"}catch{return"?"}};
+const defH=()=>S.cat=="long"?"1080":"720",okUrl=u=>{if(/^magnet:/i.test(u))return/^magnet:\?xt=urn:btih:([a-f0-9]{40}|[a-z2-7]{32})(&\S*)?$/i.test(u);try{const x=new URL(u);return/^https?:$/.test(x.protocol)&&!x.username&&!x.pathname.includes("/folders/")}catch{return false}};
+const srcOf=u=>{if(/^magnet:/i.test(u))return"Magnet";try{const x=new URL(u),h=x.hostname;return/^(drive|docs)\.google\.com$/.test(h)?"Drive":/(^|\.)(mypikpak\.(com|net)|pikpak\.me)$/.test(h)?"PikPak":h=="yadi.sk"||/^disk\.(360\.)?yandex\./.test(h)?"Yandex Disk":/\.m3u8$/i.test(x.pathname)?"M3U8":"Link trực tiếp"}catch{return"?"}};
 function pAdd(first){
  if(first){let d={};try{d=JSON.parse(localStorage.getItem("cdnmini.draft")||"{}")}catch{}
   if(S.pre){d=S.pre;S.pre=null}

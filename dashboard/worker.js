@@ -10,7 +10,8 @@ const REENCODE = ["ask", "auto", "skip"];             // khi cắt nhanh không 
 const DECIDE_STEP = "Cần quyết định";                 // tên bước trong pipeline.yml
 const DECIDE_MARK = "VCDN_DECISION";                  // tiền tố dòng log do scripts/stash.py in ra
 const DECIDE_DAYS = 3;                                // file nguồn đã lưu bị dọn sau 3 ngày
-const firstLink = (s) => { const m = /https?:\/\/\S+/.exec(s); return m ? m[0].replace(/[.,;)]+$/, "") : s; };   // giống fetch.py: link http(s) đầu tiên, bỏ .,;) ở cuối
+const MAGNET = /^magnet:\?xt=urn:btih:([A-Fa-f0-9]{40}|[A-Za-z2-7]{32})(&\S*)?$/;
+const firstLink = (s) => { const g = /magnet:\?\S+/i.exec(s); if (g) return g[0]; const m = /https?:\/\/\S+/.exec(s); return m ? m[0].replace(/[.,;)]+$/, "") : s; };   // giống fetch.py: link http(s) đầu tiên, bỏ .,;) ở cuối
 const tagOf = (name) => (/\s\[([a-z0-9][a-z0-9-]*)\]$/.exec(name || "") || [])[1] || "";   // run-name dạng "add: tên [video_id]"
 const decisionCache = new Map();                      // run đã xong thì kết quả không đổi nữa
 // ID file Drive: link ?usp=sharing, ?usp=drive_link hay open?id= của cùng một file vẫn là một
@@ -275,11 +276,18 @@ async function api(req, env, path) {
     for (const link of links) {   // bỏ link trùng (cùng ID file Drive)
       let key = link;
       try { key = driveId(new URL(link)) || link; } catch { /* link hỏng báo lỗi ở vòng kiểm tra dưới */ }
+      const bt = /^magnet:.*btih:([a-z0-9]+)/i.exec(link); if (bt) key = `btih:${bt[1].toLowerCase()}`;
       if (!seen.has(key)) { seen.add(key); unique.push(link); }
     }
     const skipped = links.length - unique.length;
     links.splice(0, links.length, ...unique);
+    const magnet_files = String(body.magnet_files || "").trim();   // số thứ tự file trong torrent, chỉ cho một magnet
+    if (!/^\d{0,4}$/.test(magnet_files) || (magnet_files && (links.length !== 1 || !/^magnet:/i.test(links[0])))) return json({ error: "Số thứ tự file chỉ dùng với MỘT magnet" }, 400);
     for (const link of links) {
+      if (/^magnet:/i.test(link)) {   // magnet không có tên máy chủ: kiểm tra riêng
+        if (!MAGNET.test(link) || link.length > 4000) return json({ error: "Magnet không hợp lệ (cần magnet:?xt=urn:btih:...)" }, 400);
+        continue;
+      }
       let url;
       try { url = new URL(link); } catch { return json({ error: `Link không hợp lệ: ${link.slice(0, 80)}` }, 400); }
       if (!["https:", "http:"].includes(url.protocol) || url.username || link.length > 4000)
@@ -307,7 +315,7 @@ async function api(req, env, path) {
       // đuôi ngẫu nhiên: trùng tên không được đè phim cũ
       const video_id = `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
       try {
-        await run(env, { action: "add", source_url: link, video_id, title: links.length === 1 ? title : "", category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}) });
+        await run(env, { action: "add", source_url: link, video_id, title: links.length === 1 ? title : "", category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(magnet_files ? { magnet_files } : {}) });
       } catch (e) {
         return json({ error: `Mới gửi được ${ids.length}/${links.length} link. ${e.message}` }, 502);
       }
