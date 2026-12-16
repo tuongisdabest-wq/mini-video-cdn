@@ -4,7 +4,7 @@
 Chỉ dùng cho nội dung bạn sở hữu hoặc có quyền sao chép. Không xử lý DRM.
 Link và header không bao giờ được in ra log (chỉ in tên máy chủ).
 """
-import functools, hashlib, http.client, ipaddress, json, os, re, shutil, socket, subprocess, sys, time, traceback
+import base64, functools, hashlib, http.client, ipaddress, json, os, re, shutil, socket, subprocess, sys, time, traceback
 import urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -663,9 +663,21 @@ def fetch_torrent(url, provider, meter, list_only=False):
     import magnet
     def get(u, dest):
         dest.parent.mkdir(parents=True, exist_ok=True)
-        save(u, dest, Meter())
+        if provider != "upload":
+            save(u, dest, Meter())
+            return
+        base, key = os.environ.get("DASH_URL") or "", os.environ.get("DASH_PASSWORD") or ""
+        if not (base and key):
+            raise Fail("Thiếu biến DASH_URL hoặc secret DASH_PASSWORD để lấy file torrent từ dashboard")
+        req = urllib.request.Request(f"{base.rstrip('/')}/api/runner/torrent?key={u.split(':', 1)[1]}",
+                                     headers={"authorization": f"Bearer {key}", "user-agent": "vcdn-runner"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                dest.write_bytes(base64.b64decode(json.load(r)["data"]))
+        except (OSError, ValueError, KeyError) as e:
+            raise Fail(f"Không lấy được file torrent từ dashboard ({type(e).__name__}); file chỉ lưu 7 ngày")
     try:
-        name, size = magnet.run(url, os.environ.get("MAGNET_FILES", ""), get if provider == "torrent" else None, list_only)
+        name, size = magnet.run(url, os.environ.get("MAGNET_FILES", ""), get if provider in ("torrent", "upload") else None, list_only)
     except magnet.MagnetFail as e:
         raise Fail(str(e))
     meter.bytes = size
@@ -673,6 +685,8 @@ def fetch_torrent(url, provider, meter, list_only=False):
 
 
 def detect(url):
+    if url.startswith("torrent:"):
+        return "upload"
     if url.lower().startswith("magnet:"):
         return "magnet"
     if urlsplit(url).path.lower().endswith(".torrent"):
@@ -707,6 +721,8 @@ def source_url():
         raw = (event.get("inputs", {}).get("source_url") or "").strip()
     if not raw:
         return "", None, None, ""
+    if re.fullmatch(r"torrent:[a-f0-9]{32}", raw):
+        return raw, None, None, raw
     mag = re.search(r"(?i)\bmagnet:\?\S+", raw)   # magnet phải xét TRƯỚC: tham số tr=http://... sẽ bị nhặt nhầm làm link
     if mag:
         return mag.group(0), None, None, raw
@@ -727,17 +743,17 @@ def main():
         for h in re.findall(r"(?i)btih:([a-z0-9]{32,40})", url):
             print(f"::add-mask::{h}")
     WORK.mkdir(exist_ok=True)
-    if provider != "magnet":
+    if provider not in ("magnet", "upload"):
         ref = referer or f"{urlsplit(url).scheme}://{urlsplit(url).netloc}/"
         BASE_HEADERS.update({"Referer": ref, "Origin": ref.rstrip("/") if not referer else
                              f"{urlsplit(ref).scheme}://{urlsplit(ref).netloc}"})
-    print(f"Nguồn: {provider}" + ("" if provider == "magnet" else f" ({host(url)})"), flush=True)
+    print(f"Nguồn: {provider}" + ("" if provider in ("magnet", "upload") else f" ({host(url)})"), flush=True)
     if len(sys.argv) > 1 and sys.argv[1] == "list":   # chỉ liệt kê file của torrent (workflow magnet-list)
         if provider not in ("magnet", "torrent"):
             raise Fail("Chế độ list chỉ dùng cho magnet hoặc link .torrent")
         fetch_torrent(url, provider, meter, list_only=True)
         return
-    if provider in ("magnet", "torrent"):
+    if provider in ("magnet", "torrent", "upload"):
         name = fetch_torrent(url, provider, meter)
     elif provider == "pikpak":
         name = fetch_pikpak(url, password, meter)

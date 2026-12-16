@@ -237,7 +237,9 @@ def download(torrent, f, budget, extra=()):
     d.mkdir(parents=True)
     port, secret = free_port(), secrets.token_hex(16)
     cmd = [aria2_bin(), f"--dir={d}", "--seed-time=0", "--follow-torrent=true", "--file-allocation=none",
-           "--check-integrity=true", "--bt-stop-timeout=300", "--bt-max-peers=100", f"--bt-tracker={TRACKERS}",
+           "--check-integrity=true", "--bt-stop-timeout=300", "--bt-max-peers=100", 
+           # torrent private: không chèn tracker công khai
+           *([] if b"7:privatei1e" in Path(torrent).read_bytes() else [f"--bt-tracker={TRACKERS}"]),
            "--enable-dht=true", "--enable-peer-exchange=true", "--auto-file-renaming=false", "--allow-overwrite=true",
            "--console-log-level=error", "--summary-interval=0", "--enable-rpc", f"--rpc-listen-port={port}",
            f"--rpc-secret={secret}", "--select-file=" + ",".join(str(x["i"]) for x in (f, *extra)), str(torrent)]
