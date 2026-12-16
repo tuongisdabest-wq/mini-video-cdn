@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tải nguồn từ link (Drive, Yandex Disk, M3U8, link trực tiếp) về work/input.mp4.
+"""Tải nguồn từ link (Drive, Yandex Disk, PikPak, M3U8, link trực tiếp, magnet/.torrent) về work/input.mp4.
 
 Chỉ dùng cho nội dung bạn sở hữu hoặc có quyền sao chép. Không xử lý DRM.
 Link và header không bao giờ được in ra log (chỉ in tên máy chủ).
@@ -658,7 +658,25 @@ def fetch_direct(url, meter, referer=None):
     return name
 
 
+def fetch_torrent(url, provider, meter, list_only=False):
+    """magnet hoặc link .torrent: lấy metadata, chọn file (MAGNET_FILES, mặc định video lớn nhất) rồi tải bằng aria2."""
+    import magnet
+    def get(u, dest):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        save(u, dest, Meter())
+    try:
+        name, size = magnet.run(url, os.environ.get("MAGNET_FILES", ""), get if provider == "torrent" else None, list_only)
+    except magnet.MagnetFail as e:
+        raise Fail(str(e))
+    meter.bytes = size
+    return name
+
+
 def detect(url):
+    if url.lower().startswith("magnet:"):
+        return "magnet"
+    if urlsplit(url).path.lower().endswith(".torrent"):
+        return "torrent"
     h = host(url)
     if h in ("drive.google.com", "docs.google.com"):
         return "drive"
@@ -689,6 +707,9 @@ def source_url():
         raw = (event.get("inputs", {}).get("source_url") or "").strip()
     if not raw:
         return "", None, None, ""
+    mag = re.search(r"(?i)\bmagnet:\?\S+", raw)   # magnet phải xét TRƯỚC: tham số tr=http://... sẽ bị nhặt nhầm làm link
+    if mag:
+        return mag.group(0), None, None, raw
     urls = [u.rstrip(".,;)") for u in re.findall(r"https?://[^\s]+", raw)]
     if not urls:
         raise Fail("Không thấy link http(s) trong ô source_url")
@@ -701,13 +722,24 @@ def main():
     for x in (url, referer, password, raw if "\n" not in raw else None):
         if x:
             print(f"::add-mask::{x}")
-    WORK.mkdir(exist_ok=True)
-    ref = referer or f"{urlsplit(url).scheme}://{urlsplit(url).netloc}/"
-    BASE_HEADERS.update({"Referer": ref, "Origin": ref.rstrip("/") if not referer else
-                         f"{urlsplit(ref).scheme}://{urlsplit(ref).netloc}"})
     provider, meter = detect(url), Meter()
-    print(f"Nguồn: {provider} ({host(url)})", flush=True)
-    if provider == "pikpak":
+    if provider == "magnet":   # che luôn mã hash 40 ký tự và tên hiển thị (dn=) vì aria2 hoặc ffmpeg có thể in ra
+        for h in re.findall(r"(?i)btih:([a-z0-9]{32,40})", url):
+            print(f"::add-mask::{h}")
+    WORK.mkdir(exist_ok=True)
+    if provider != "magnet":
+        ref = referer or f"{urlsplit(url).scheme}://{urlsplit(url).netloc}/"
+        BASE_HEADERS.update({"Referer": ref, "Origin": ref.rstrip("/") if not referer else
+                             f"{urlsplit(ref).scheme}://{urlsplit(ref).netloc}"})
+    print(f"Nguồn: {provider}" + ("" if provider == "magnet" else f" ({host(url)})"), flush=True)
+    if len(sys.argv) > 1 and sys.argv[1] == "list":   # chỉ liệt kê file của torrent (workflow magnet-list)
+        if provider not in ("magnet", "torrent"):
+            raise Fail("Chế độ list chỉ dùng cho magnet hoặc link .torrent")
+        fetch_torrent(url, provider, meter, list_only=True)
+        return
+    if provider in ("magnet", "torrent"):
+        name = fetch_torrent(url, provider, meter)
+    elif provider == "pikpak":
         name = fetch_pikpak(url, password, meter)
     elif provider == "drive":
         name = fetch_drive(url)
