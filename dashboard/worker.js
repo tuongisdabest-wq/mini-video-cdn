@@ -313,6 +313,11 @@ async function api(req, env, path) {
     links.splice(0, links.length, ...unique);
     const magnet_files = String(body.magnet_files || "").trim();   // số thứ tự file trong torrent, chỉ cho một magnet
     if (!/^\d{0,4}$/.test(magnet_files) || (magnet_files && (links.length !== 1 || !/^magnet:/i.test(links[0])))) return json({ error: "Số thứ tự file chỉ dùng với MỘT magnet" }, 400);
+    const eps = Array.isArray(body.episodes) ? body.episodes : [];   // nhiều file của MỘT magnet, mỗi file một job
+    if (eps.length && (eps.length > MAX_LINKS || links.length !== 1 || !/^magnet:/i.test(links[0])
+      || !eps.every((e) => e && num(e.file) && Array.isArray(e.subs) && e.subs.length <= 12 && e.subs.every(num)
+        && (type !== "series" || (num(e.season) && num(e.episode))))))
+      return json({ error: `Chọn từ 1 đến ${MAX_LINKS} file, phim bộ cần đủ season và số tập` }, 400);
     for (const link of links) {
       if (/^magnet:/i.test(link)) {   // magnet không có tên máy chủ: kiểm tra riêng
         if (!MAGNET.test(link) || link.length > 4000) return json({ error: "Magnet không hợp lệ (cần magnet:?xt=urn:btih:...)" }, 400);
@@ -341,13 +346,16 @@ async function api(req, env, path) {
       catch (e) { return json({ error: e.message }, 400); }
     }
     const ids = [];
-    for (const link of links) {   // gửi lần lượt để hàng đợi giữ đúng thứ tự dán
+    const jobs = eps.length ? eps.map((e) => ({ link: links[0], e })) : links.map((link) => ({ link }));
+    for (const { link, e } of jobs) {   // gửi lần lượt để hàng đợi giữ đúng thứ tự dán
+      const files = e ? [num(e.file), e.subs.map(num).join(",")].filter(Boolean).join(":") : magnet_files;
+      const info = e && type === "series" ? JSON.stringify({ type, name, season: num(e.season), episode: num(e.episode) }) : album;
       // đuôi ngẫu nhiên: trùng tên không được đè phim cũ
       const video_id = `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
       try {
-        await run(env, { action: "add", source_url: link, video_id, title: links.length === 1 ? title : "", category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(magnet_files ? { magnet_files } : {}) });
+        await run(env, { action: "add", source_url: link, video_id, title: jobs.length === 1 ? title : "", category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album: info, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
       } catch (e) {
-        return json({ error: `Mới gửi được ${ids.length}/${links.length} link. ${e.message}` }, 502);
+        return json({ error: `Mới gửi được ${ids.length}/${jobs.length} job. ${e.message}` }, 502);
       }
       if (/^magnet:/i.test(link) && env.PIKPAK) await env.PIKPAK.put("mprog:" + video_id, '{"stage":"queued"}', { expirationTtl: 86400 }).catch(() => {});
       ids.push(video_id);

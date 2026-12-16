@@ -315,7 +315,7 @@ async function loadSheet(){const id=S.sheet?.id;if(!id)return;try{const d=await 
 
 /* ---------- khung, định tuyến ---------- */
 /* ---- Magnet ---- */
-const MG={url:"",req:"",list:null,pick:0,type:"single",title:"",cat:"normal",h:"720",re:"ask",msg:"",prog:{}};
+const MG={url:"",req:"",list:null,sel:new Set(),ep:{},name:"",type:"single",title:"",cat:"normal",h:"720",re:"ask",msg:"",prog:{}};
 const mb=n=>n>=1e9?(n/1e9).toFixed(1)+" GB":Math.round(n/1e6)+" MB";
 const mgOpt=(o,v)=>o.map(([k,n])=>`<option value="${k}"${k==v?" selected":""}>${n}</option>`).join("");
 function pMagnet(first){
@@ -323,21 +323,58 @@ function pMagnet(first){
  <div class="mgc"><input id="mgu" placeholder="Dán magnet:?xt=urn:btih:…" value="${esc(MG.url)}"><button class="btn pri" data-mg="list">Lấy danh sách file</button></div>
  <div id="mgl"></div><div class="mg"><div id="mgj"></div><div id="mgr"></div></div>`;mgList()}
  mgJobs();mgProg()}
+const mgStem=p=>p.split("/").pop().replace(/\.[^.]+$/,"").toLowerCase();
+const isSub=f=>/\.(srt|vtt|ass|ssa)$/i.test(f.path);
+function mgNum(text){
+ const t=text.normalize("NFC").replace(/\[(\d{1,3})(?:v\d)?\]/g," $1 ").replace(/\[[^\]]*\]|\([^)]*\)/g," ").trim();
+ let m=/(?<![a-z])s(\d{1,2})[ ._-]*ep?(\d{1,4})(?!\d)/i.exec(t);if(m)return{s:+m[1],e:+m[2]};
+ const sm=/(?<![a-z])(?:season|mùa|phần|s)[ ._-]*(\d{1,2})(?![\da-z])/i.exec(t),r=sm?t.replace(sm[0]," ").trim():t;
+ m=/(?<![a-zà-ỹ])(?:tập|tap|episode|ep)[ ._#-]*(\d{1,4})(?!\d)/i.exec(r)
+  ||/(?:^|[ _#-]|\.)(\d{1,3})(?:v\d)?(?=$|[ ._-]+(?:\d{3,4}p|web|bd|bluray|hdtv|x26|h\.?26|hevc|aac|10bit))/i.exec(r)
+  ||/ - (\d{1,3})(?:v\d)?(?!\d)/.exec(r);
+ return{s:sm?+sm[1]:0,e:m?+m[1]:0}}
+function mgInfo(path){const parts=path.split("/"),n=mgNum(parts.at(-1).replace(/\.[^.]+$/,""));
+ for(const d of parts.slice(0,-1).reverse()){const x=mgNum(d);n.s=n.s||x.s}
+ return{s:n.s||1,e:n.e}}
+function mgPair(){const vids=MG.list.files.filter(f=>f.video),out=new Map(vids.map(v=>[v.i,[]])),lost=[];
+ for(const f of MG.list.files.filter(isSub)){
+  const parts=f.path.split("/"),names=[mgStem(f.path),...parts.slice(0,-1).map(x=>x.toLowerCase())];
+  let hit=vids.length==1?vids[0]:vids.filter(v=>{const s=mgStem(v.path);return names.some(n=>n==s||(n.startsWith(s)&&/^[ ._\-\[(]/.test(n.slice(s.length))))}).sort((a,b)=>mgStem(b.path).length-mgStem(a.path).length)[0];
+  if(!hit){let k=mgNum(mgStem(f.path));if(!k.e&&parts.length>1)k=mgNum(parts.at(-2));
+   const c=k.e?vids.filter(v=>{const x=MG.ep[v.i];return x.e==k.e&&(!k.s||x.s==k.s)}):[];if(c.length==1)hit=c[0]}
+  hit&&out.get(hit.i).length<12?out.get(hit.i).push(f):lost.push(f)}
+ return{out,lost}}
+const mgHas=i=>MG.type=="series"&&S.films.some(f=>f.group?.type=="series"&&slug(f.group.name)==slug(MG.name)&&f.season==MG.ep[i].s&&f.episode==MG.ep[i].e);
+function mgInit(list){const v=list.files.filter(f=>f.video);
+ MG.list=list;MG.ep=Object.fromEntries(v.map(f=>[f.i,mgInfo(f.path)]));
+ const series=v.filter(f=>MG.ep[f.i].e).length>1;
+ MG.type=series?"series":"single";if(series)MG.re="auto";
+ const big=[...v].sort((a,b)=>b.size-a.size)[0];
+ MG.sel=new Set(series?v.filter(f=>MG.ep[f.i].e).slice(0,30).map(f=>f.i):big?[big.i]:[]);
+ MG.title=big?mgName(big.path):"";
+ MG.name=series?list.name.replace(/\[[^\]]*\]|\([^)]*\)/g," ").replace(/[._]+/g," ").replace(/\b(s\d{1,2}|season ?\d+|\d{3,4}p)\b.*$/i,"").trim():"";
+ mgSkip()}
+function mgSkip(){for(const i of [...MG.sel])if(mgHas(i))MG.sel.delete(i)}
 function mgList(){const e=$("#mgl");if(!e)return;const l=MG.list;
  if(!l){e.innerHTML=MG.msg?`<div class="mgc">${esc(MG.msg)}</div>`:"";return}
+ const {out,lost}=mgPair(),ser=MG.type=="series";
  e.innerHTML=`<div class="mgc"><b>${esc(l.name)}</b><div>${l.count} file, ${mb(l.total)}</div>
- ${l.files.map(f=>`<label class="mgf"><input type="radio" name="mgp" value="${f.i}"${f.video?"":" disabled"}${f.i==MG.pick?" checked":""}><span>${esc(f.path)}</span>${mb(f.size)}</label>`).join("")}
- <input id="mgt" placeholder="Tên phim" value="${esc(MG.title)}">
- <select id="mgk">${mgOpt([["single","Tự nhận diện"],["movie","Điện ảnh"],["video","Video thường"]],MG.type)}</select>
+ <select id="mgk">${mgOpt([["series","Phim bộ"],["single","Tự nhận diện"],["movie","Điện ảnh"],["video","Video thường"]],MG.type)}</select>
+ ${ser?`<input id="mgnm" placeholder="Tên bộ phim" value="${esc(MG.name)}">`:MG.sel.size==1?`<input id="mgt" placeholder="Tên phim" value="${esc(MG.title)}">`:""}
+ <div><button class="btn" data-mg="all">Chọn tất cả</button> <button class="btn" data-mg="none">Bỏ chọn</button> Đã chọn ${MG.sel.size}/30</div>
+ ${l.files.filter(f=>f.video).map(f=>`<div><label class="mgf"><input type="checkbox" data-pick="${f.i}"${MG.sel.has(f.i)?" checked":""}><span>${esc(f.path)}</span>${mb(f.size)}</label>
+ ${ser?`<div>Season <input type="number" min="1" style="width:64px" data-s="${f.i}" value="${MG.ep[f.i].s}"> Tập <input type="number" min="1" style="width:72px" data-e="${f.i}" value="${MG.ep[f.i].e||""}">${mgHas(f.i)?' <span class="bad">Đã có trong bộ</span>':""}</div>`:""}
+ ${out.get(f.i).map(x=>`<small style="display:block">+ sub: ${esc(x.path.split("/").pop())}</small>`).join("")}</div>`).join("")}
+ ${lost.length?`<p class="bad">Sub không ghép được, sẽ bỏ: ${lost.map(x=>esc(x.path.split("/").pop())).join(", ")}</p>`:""}
  <select id="mgc">${mgOpt([["long","Loại: long"],["normal","Loại: normal"],["sensitive","Loại: sensitive"]],MG.cat)}</select>
  <select id="mgh">${mgOpt([["720","720p"],["1080","1080p"],["native","Giữ độ phân giải gốc"]],MG.h)}</select>
- <select id="mgre">${mgOpt([["ask","Khi phải mã hóa lại: hỏi tôi"],["auto","Tự mã hóa"],["skip","Bỏ qua"]],MG.re)}</select>
+ <select id="mgre">${mgOpt([["auto","Khi phải mã hóa lại: tự mã hóa"],["ask","Hỏi tôi (mất sub rời)"],["skip","Bỏ qua"]],MG.re)}</select>
  <button class="btn pri" data-mg="add">Thêm vào hàng đợi</button></div>`}
 const mgName=p=>p.split("/").pop().replace(/\.[^.]+$/,"").replace(/[._]+/g," ");
 async function mgWait(req,n=0){if(req!=MG.req)return;
  try{const d=await call("/api/magnet/list?req="+req);
   if(req!=MG.req)return;
-  if(d.list){const v=d.list.files.filter(f=>f.video).sort((a,b)=>b.size-a.size)[0];MG.list=d.list;MG.pick=v?v.i:0;MG.title=v?mgName(v.path):"";MG.msg="";return mgList()}
+  if(d.list){mgInit(d.list);MG.msg="";return mgList()}
   if(n>180){MG.msg="Quá 15 phút chưa có kết quả, xem job magnet-list trên GitHub.";return mgList()}
  }catch(x){MG.msg=x.message;return mgList()}
  setTimeout(()=>mgWait(req,n+1),5000)}
@@ -355,12 +392,24 @@ function mgJobs(){if(!$("#mgj"))return;
  $("#mgr").innerHTML='<div class="mgc"><b>Gần đây</b>'+(all.filter(j=>!run.includes(j)).map(j=>`<div class="mgf"><span>${esc(ttl(j))}<br>${st(j)=="ok"?'<span class="ok">Hoàn tất</span>':st(j)=="ask"?'<a href="#hang-doi">Cần quyết định</a>':st(j)=="cancel"?"Đã hủy":`<a class="bad" href="${esc(j.url)}" target="_blank" rel="noopener">Lỗi: ${esc(MG.prog[vid(j)].reason||"xem log")}</a>`}</span></div>`).join("")||"<p>Chưa có.</p>")+"</div>"}
 async function mgProg(){const ids=S.jobs.filter(j=>kind(j)=="add").map(vid).filter(Boolean);
  if(!ids.length)return;try{MG.prog=await call("/api/magnet/progress?ids="+ids.join(","));mgJobs()}catch{}}
-document.addEventListener("input",e=>{const k={mgu:"url",mgt:"title",mgk:"type",mgc:"cat",mgh:"h",mgre:"re"}[e.target.id];if(k)MG[k]=e.target.value;if(e.target.name=="mgp"){MG.pick=+e.target.value;MG.title=mgName(MG.list.files.find(f=>f.i==MG.pick).path);$("#mgt").value=MG.title}});
+document.addEventListener("input",e=>{const k={mgu:"url",mgt:"title",mgnm:"name",mgk:"type",mgc:"cat",mgh:"h",mgre:"re"}[e.target.id];if(k)MG[k]=e.target.value});
+document.addEventListener("change",e=>{const d=e.target.dataset,id=e.target.id;
+ if(d.pick){e.target.checked?MG.sel.add(+d.pick):MG.sel.delete(+d.pick);if(MG.sel.size==1)MG.title=mgName(MG.list.files.find(f=>MG.sel.has(f.i)).path)}
+ else if(d.s)MG.ep[d.s].s=+e.target.value;else if(d.e)MG.ep[d.e].e=+e.target.value;
+ else if(id=="mgk"){if(e.target.value=="series")MG.re="auto";mgSkip()}else if(id=="mgnm")mgSkip();else return;
+ setTimeout(mgList)});
 document.addEventListener("click",async e=>{const t=e.target.closest("[data-mg]");if(!t)return;const a=t.dataset.mg;t.disabled=true;
  if(a=="cancel")await act(async()=>{await call(`/api/jobs/${t.dataset.id}/cancel`,"POST");later()},"Đã gửi lệnh hủy.");
  else if(a=="list")await act(async()=>{const u=MG.url.trim(),d=await call("/api/magnet/list","POST",{url:u});Object.assign(MG,{req:d.req,src:u,list:null,msg:"Đang lấy danh sách file, thường mất 1 đến 6 phút…"});mgList();mgWait(d.req)},"Đã gửi yêu cầu.");
- else await act(async()=>{if(!MG.pick)throw new Error("Chọn một file video");await call("/api/movies","POST",{type:MG.type,links:[MG.src],magnet_files:String(MG.pick),title:MG.title.trim(),category:MG.cat,max_height:MG.h,on_reencode:MG.re,mode:"auto"});MG.list=null;mgList();later()},"Đã thêm vào hàng đợi.");
- t.disabled=false});
+ else if(a=="all"){MG.sel=new Set(MG.list.files.filter(f=>f.video&&!mgHas(f.i)).slice(0,30).map(f=>f.i));mgList()}
+ else if(a=="none"){MG.sel.clear();mgList()}
+ else await act(async()=>{const ser=MG.type=="series",{out}=mgPair(),ids=[...MG.sel];
+  if(!ids.length||ids.length>30)throw new Error("Chọn từ 1 đến 30 file video");
+  if(ser){if(!MG.name.trim())throw new Error("Cần tên bộ phim");
+   if(ids.some(i=>!MG.ep[i].s||!MG.ep[i].e))throw new Error("Còn file chưa có season hoặc số tập");
+   if(new Set(ids.map(i=>MG.ep[i].s+"x"+MG.ep[i].e)).size<ids.length)throw new Error("Có hai file trùng số tập")}
+  await call("/api/movies","POST",{type:MG.type,links:[MG.src],name:ser?MG.name.trim():"",title:!ser&&ids.length==1?MG.title.trim():"",episodes:ids.map(i=>({file:i,subs:out.get(i).map(x=>x.i),season:MG.ep[i].s,episode:MG.ep[i].e})),category:MG.cat,max_height:MG.h,on_reencode:MG.re,mode:"auto"});
+  MG.list=null;mgList();later()},"Đã thêm vào hàng đợi.");});
 const NAV=[["tong-quan","home","Tổng quan"],["magnet","magnet","Magnet"],["hang-doi","list","Hàng đợi"],["thu-vien","film","Thư viện"],["toc-do-cdn","gauge","Tốc độ CDN"]],PAGES={"toc-do-cdn":pBench,"tong-quan":pOver,"hang-doi":pQueue,"thu-vien":pLib,"them-phim":pAdd,"cai-dat":pSet,magnet:pMagnet};
 const TITLE={magnet:"Magnet","tong-quan":"Tổng quan","hang-doi":"Hàng đợi","thu-vien":"Thư viện","them-phim":"Thư viện › Thêm phim","cai-dat":"Cài đặt","toc-do-cdn":"Tốc độ CDN"};
 function nav(){const t=S.tab,c={"hang-doi":S.jobs.filter(j=>st(j)=="run"||st(j)=="wait"||st(j)=="ask").length,"thu-vien":S.films.length};
