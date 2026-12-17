@@ -62,7 +62,11 @@ function play() {
   hls = null; m = reset(); $('segs').textContent = ''; log('play', url); show();
   $('quality').hidden = true; $('quality').replaceChildren(); $('now').textContent = '';
   if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({abrEwmaDefaultEstimate: 8e6});  // bắt đầu ở chất lượng cao
+    hls = new Hls({abrEwmaDefaultEstimate: 8e6,
+      maxBufferLength: 90, maxMaxBufferLength: 180, maxBufferSize: 150e6, backBufferLength: 30,
+      fragLoadPolicy: {default: {maxTimeToFirstByteMs: 4000, maxLoadTimeMs: 120000,
+        timeoutRetry: {maxNumRetry: 4, retryDelayMs: 0, maxRetryDelayMs: 0},
+        errorRetry: {maxNumRetry: 6, retryDelayMs: 1000, maxRetryDelayMs: 8000}}}});  // bắt đầu ở chất lượng cao
     hls.on(Hls.Events.MANIFEST_PARSED, (_, d) => { log('manifest', `${d.levels.length} mức, ${Math.round(performance.now() - m.start)} ms`); hls.startLevel = d.levels.length - 1; qualities(d.levels); video.play().catch(() => {}); });
     hls.on(Hls.Events.LEVEL_SWITCHED, (_, d) => { $('now').textContent = `Đang phát ${hls.levels[d.level].height}p`; });
     hls.on(Hls.Events.FRAG_LOADED, (_, d) => {
@@ -86,6 +90,20 @@ function play() {
 video.addEventListener('playing', () => { if (m && m.firstFrame === null) { m.firstFrame = Math.round(performance.now() - m.start); show(); } });
 video.addEventListener('waiting', () => { if (m && m.firstFrame !== null && !video.seeking) { m.stalls++; show(); } });
 video.addEventListener('error', () => log('video', video.error?.message || 'lỗi phát'));
+// Bộ điều phối cache (sw.js)
+const swBox = document.createElement('div'), swOn = document.createElement('input'), swMin = document.createElement('select'),
+  swClear = document.createElement('button'), swInfo = document.createElement('span'), swLabel = document.createElement('label');
+swOn.type = 'checkbox'; swOn.checked = true; swLabel.append(swOn, ' Tải xa thêm ');
+for (const n of [1, 3, 5]) swMin.add(new Option(n + ' phút', n * 60, n === 5, n === 5));
+swClear.textContent = 'Xoá cache'; swBox.append(swLabel, swMin, ' ', swClear, ' ', swInfo); video.after(swBox);
+const send = msg => navigator.serviceWorker?.controller?.postMessage(msg);
+const tune = () => send({on: swOn.checked, secs: swMin.value * Math.max(1, video.playbackRate)});
+if (navigator.serviceWorker) {
+  navigator.serviceWorker.register('/sw.js').catch(e => log('warn', 'sw: ' + e.message));
+  navigator.serviceWorker.onmessage = e => { const d = e.data; swInfo.textContent = `(có sẵn ${d.hit}, đang tải trước ${d.join}, phải chờ ${d.miss}, hàng đợi ${d.left})`; };
+  swOn.onchange = swMin.onchange = tune; video.addEventListener('play', tune); video.addEventListener('ratechange', tune);
+  swClear.onclick = () => { send({clear: true}); swInfo.textContent = '(đã xoá)'; };
+}
 video.addEventListener('ended', () => {
   log('info', 'Phát hết video');
   const g = groupOf(current);
