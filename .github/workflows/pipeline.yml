@@ -5,10 +5,16 @@ on:
     inputs:
       action:
         type: choice
-        options: [add, delete, redeploy, relabel, backfill, repack]
+        options: [add, delete, redeploy, relabel, backfill, repack, release]
         default: add
       source_url:
         description: "add: link Google Drive / Yandex Disk công khai, M3U8 (VOD) hoặc link file trực tiếp. Bị 403 thì dán thêm link trang xem sau link, cách nhau dấu cách (dùng làm Referer). PikPak: dán link share của file (cần secret PIKPAK_TOKEN). Magnet hoặc link .torrent: chỉ dùng cho nội dung bạn có quyền tải và phân phối"
+      source_urls:
+        description: "add nhiều phim một đợt (tối đa 40): các link ngăn bằng | hoặc xuống dòng. Cần on_reencode = auto hoặc skip"
+      titles:
+        description: "add nhiều link: tên từng phim, mảng JSON cùng thứ tự (dashboard tự điền)"
+      batch_id:
+        description: "release: mã đợt đang dừng (số run) cần đăng phần đã xong"
       magnet_files:
         description: "add, chỉ khi source_url là magnet hoặc .torrent: SỐ THỨ TỰ file cần tải (lấy từ workflow Magnet list). Để trống = tự chọn file video lớn nhất"
       source_file:
@@ -66,16 +72,20 @@ env:
   BATCH_MAX: ${{ vars.BATCH_MAX }}                # số phim tối đa gom vào một lần deploy, mặc định 40
   BATCH_BYTES: ${{ vars.BATCH_BYTES }}            # tổng dung lượng gói gom mỗi lần, mặc định 8000000000
   DISABLED_SITES: ${{ vars.DISABLED_SITES }}
-  ACTION: ${{ inputs.action }}
+  ACTION: ${{ inputs.action == 'release' && 'add' || inputs.action }}
+  RELEASE: ${{ inputs.action == 'release' }}
+  BATCH_ID: ${{ inputs.action == 'release' && inputs.batch_id || (inputs.source_urls != '' && github.run_id) || '' }}
+  DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+  DASH_URL: ${{ vars.DASH_URL }}
   SUB_OPS: ${{ inputs.sub_ops }}
   NO_SUBS: ${{ inputs.no_subs }}
   SITE: ${{ inputs.site }}
-  HAS_SOURCE_URL: ${{ inputs.source_url != '' }}
+  HAS_SOURCE_URL: ${{ inputs.source_url != '' || inputs.source_urls != '' }}
   SOURCE_FILE: ${{ inputs.source_file }}
-  VIDEO_ID_INPUT: ${{ inputs.video_id }}
+  VIDEO_ID_INPUT: ${{ inputs.source_urls == '' && inputs.video_id || '' }}
   MAX_HEIGHT_INPUT: ${{ inputs.max_height }}
   ON_REENCODE: ${{ inputs.on_reencode }}
-  TITLE: ${{ inputs.title }}
+  TITLE: ${{ inputs.source_urls == '' && inputs.title || '' }}
   CATEGORY: ${{ inputs.category }}
   ALBUM: ${{ inputs.album }}
   SITE_JOB: ${{ inputs.action != 'relabel' && inputs.action != 'backfill' }}
@@ -83,8 +93,32 @@ env:
 
 jobs:
   # Job 1: tải + mã hóa + kiểm tra + đóng gói. Mỗi video một máy riêng, KHÔNG xếp hàng, chạy song song được.
+  manifest:
+    if: inputs.action == 'add' && inputs.source_urls != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      idx: ${{ steps.m.outputs.idx }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Kiểm tra đầu vào đợt
+        run: |
+          [ "$ON_REENCODE" != ask ] || { echo "::error::Đợt nhiều phim cần on_reencode = auto hoặc skip"; exit 1; }
+          [ -z "$SOURCE_FILE" ] || { echo "::error::Không dùng source_file cùng source_urls"; exit 1; }
+      - name: Tạo manifest
+        id: m
+        run: python3 scripts/registry.py manifest
+
   encode:
-    if: inputs.action == 'add'
+    needs: manifest
+    if: ${{ !cancelled() && inputs.action == 'add' && needs.manifest.result != 'failure' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        n: ${{ fromJSON(needs.manifest.outputs.idx || '[0]') }}
+    env:
+      FILE_INDEX: ${{ inputs.source_urls != '' && format('{0}', matrix.n) || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     outputs:
@@ -124,11 +158,15 @@ jobs:
           if [ "$H" = native ]; then H=4320; fi   # không loại video vì chiều cao
           echo "MAX_HEIGHT=$H" >> "$GITHUB_ENV"
 
+      - name: Báo đang xử lý
+        if: env.BATCH_ID != ''
+        run: python3 scripts/registry.py report encoding
+
       - name: Cài FFmpeg và aria2
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg aria2
 
       - name: Tải video từ link nguồn
-        if: inputs.action == 'add' && inputs.source_url != ''
+        if: inputs.action == 'add' && (inputs.source_url != '' || inputs.source_urls != '')
         env:
           SOURCE_HEADERS: ${{ secrets.SOURCE_HEADERS }}
           PIKPAK_TOKEN: ${{ secrets.PIKPAK_TOKEN }}
@@ -139,6 +177,13 @@ jobs:
           MAGNET_FILES: ${{ inputs.magnet_files }}
           MAGNET_BUDGET_MIN: ${{ vars.MAGNET_BUDGET_MIN }}   # ngân sách tải torrent, mặc định 120 phút, tối đa 300
         run: python3 scripts/fetch.py
+
+      - name: Tách mã video trong đợt   # hai link trùng tên file không được đè gói của nhau
+        if: env.BATCH_ID != ''
+        run: |
+          H=$(python3 -c 'import sys,os; sys.path.insert(0,"scripts"); import registry as r; print(r.digest(r.event_links()[int(os.environ["FILE_INDEX"])])[:4])')
+          V="${VIDEO_ID:0:59}"
+          echo "VIDEO_ID=${V%-}-$H" >> "$GITHUB_ENV"
 
       - name: Ghi mã video cho job deploy
         id: ids
@@ -154,7 +199,7 @@ jobs:
 
       - name: Kiểm tra file gốc và ước tính dung lượng
         env:
-          HAS_SOURCE_URL: ${{ inputs.source_url != '' || steps.stash.outputs.joined == 'true' }}   # đã ghép = coi như đã tải sẵn
+          HAS_SOURCE_URL: ${{ inputs.source_url != '' || inputs.source_urls != '' || steps.stash.outputs.joined == 'true' }}   # đã ghép = coi như đã tải sẵn
         run: python3 scripts/site.py estimate
 
       - name: Chụp thumbnail
@@ -218,6 +263,10 @@ jobs:
         if: steps.enc.outputs.needs_decision == 'true'
         run: python3 scripts/stash.py notice
 
+      - name: Báo lỗi vào sổ đăng ký
+        if: failure() && env.BATCH_ID != ''
+        run: python3 scripts/registry.py report failed
+
   # Job lập kế hoạch cho action=repack: liệt kê phim kiểu cũ (1 hình + 1 tiếng tách riêng) của một site.
   plan:
     if: inputs.action == 'repack'
@@ -267,24 +316,30 @@ jobs:
   # Khi giữ được khóa, job gom MỌI gói đã mã hóa xong (của các run khác nữa) vào một lần deploy; run xếp sau
   # mà phim đã được đăng thì thoát ngay (NOOP). Album 10 tập chỉ còn 1-2 lần deploy thay vì 10.
   deploy:
-    needs: [encode, plan, repack]
-    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped') && needs.encode.outputs.needs_decision != 'true' && needs.plan.result != 'failure' && (inputs.action != 'repack' || (needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '')) }}
+    needs: [manifest, encode, plan, repack]
+    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped') && needs.encode.outputs.needs_decision != 'true' && needs.manifest.result != 'failure' && needs.plan.result != 'failure' && (env.ACTION != 'repack' || (needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '')) }}
     concurrency:
       group: vcdn-deploy
       cancel-in-progress: false
       queue: max   # xếp hàng đủ, không hủy job đang chờ
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    outputs:
+      noop: ${{ env.NOOP }}
+      video_id: ${{ steps.done.outputs.video_id }}
+      batch_ids: ${{ steps.done.outputs.batch_ids }}
+      site_job: ${{ env.SITE_JOB }}
     steps:
       - uses: actions/checkout@v5
 
       - name: Kiểm tra đầu vào
         run: |
+          [ "$RELEASE" != true ] || [[ "$BATCH_ID" =~ ^[0-9]+$ ]] || { echo "release cần batch_id"; exit 1; }
           [[ "$PROJECT" =~ ^[a-z0-9-]+$ ]] || { echo "Thiếu biến PAGES_PROJECT"; exit 1; }
           if [ "$ACTION" = delete ] || [ "$ACTION" = relabel ]; then
             [[ "$VIDEO_ID_INPUT" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { echo "video_id không hợp lệ"; exit 1; }
           fi
-          if [ "$ACTION" = add ]; then
+          if [ "$ACTION" = add ] && [ "$RELEASE" != true ]; then
             [ "$HAS_SOURCE_URL" = true ] || [ -n "$SOURCE_FILE" ] || { echo "Cần source_url (link nguồn) hoặc source_file"; exit 1; }
             if [ "$HAS_SOURCE_URL" != true ]; then
               [[ "$SOURCE_FILE" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Tên file chỉ gồm chữ, số, . _ -"; exit 1; }
@@ -301,7 +356,7 @@ jobs:
           echo "MAX_HEIGHT=$H" >> "$GITHUB_ENV"
 
       - name: Lấy mã video từ job mã hóa
-        if: inputs.action == 'add'
+        if: env.ACTION == 'add' && env.BATCH_ID == ''
         env:
           ENC_VIDEO_ID: ${{ needs.encode.outputs.video_id }}
           ENC_SRC_NAME: ${{ needs.encode.outputs.src_name }}
@@ -312,7 +367,7 @@ jobs:
 
       # Gom lô: phim đã được lần deploy trước đăng rồi thì NOOP=true và mọi bước sau bị bỏ qua.
       - name: Nhận lô phim cần đăng
-        if: inputs.action == 'add' || inputs.action == 'repack'
+        if: env.ACTION == 'add' || env.ACTION == 'repack'
         run: python3 scripts/site.py claim "${VIDEO_ID:-}" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
       - uses: actions/setup-node@v5
@@ -337,11 +392,11 @@ jobs:
           df -h .
 
       - name: Cài FFmpeg
-        if: inputs.action != 'relabel' && inputs.action != 'add' && inputs.action != 'repack'
+        if: env.ACTION != 'relabel' && env.ACTION != 'add' && env.ACTION != 'repack'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
       - name: Tải gói đã mã hóa từ kho tạm
-        if: (inputs.action == 'add' || inputs.action == 'repack') && env.NOOP != 'true'
+        if: (env.ACTION == 'add' || env.ACTION == 'repack') && env.NOOP != 'true'
         run: python3 scripts/site.py stage-down "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
       - name: Kiểm tra quá tải và tải kho gói
@@ -360,19 +415,6 @@ jobs:
           fi
           npx --yes wrangler@4 pages deploy site --project-name="$SITE_PROJECT" --branch=main
 
-      # Chỉ lưu/xoá gói sau khi deploy thành công
-      - name: Cập nhật kho gói
-        if: env.SITE_JOB == 'true' && env.NOOP != 'true'
-        run: python3 scripts/site.py publish
-
-      - name: Lưu tên, loại, thumbnail
-        if: (inputs.action == 'add' || inputs.action == 'delete' || inputs.action == 'relabel' || inputs.action == 'repack') && env.NOOP != 'true'
-        run: python3 scripts/site.py label
-
-      - name: Chụp bù thumbnail
-        if: inputs.action == 'backfill'
-        run: python3 scripts/site.py backfill
-
       - name: Chứng minh phát được từ URL công khai
         if: env.SITE_JOB == 'true' && env.NOOP != 'true'
         run: |
@@ -386,30 +428,72 @@ jobs:
             for ID in $IDS; do python3 scripts/verify.py "https://$SUB" "$ID"; done
           fi
 
+      # Chỉ lưu/xoá gói sau khi deploy VÀ verify thành công
+      - name: Cập nhật kho gói
+        if: env.SITE_JOB == 'true' && env.NOOP != 'true'
+        run: python3 scripts/site.py publish
+
+      - name: Lưu tên, loại, thumbnail
+        if: (env.ACTION == 'add' || env.ACTION == 'delete' || env.ACTION == 'relabel' || env.ACTION == 'repack') && env.NOOP != 'true'
+        run: python3 scripts/site.py label
+
+      - name: Chụp bù thumbnail
+        if: inputs.action == 'backfill'
+        run: python3 scripts/site.py backfill
+
+      - name: Đánh dấu đã đăng
+        if: env.BATCH_ID != '' && env.NOOP != 'true'
+        run: python3 scripts/site.py registry-done
+
+      - name: Ghi dấu lỗi cho gói chưa đăng
+        if: failure() && env.ACTION == 'add' && env.BATCH_ID == ''
+        run: python3 scripts/site.py stage-fail
+
+      # Gói của phim khác trong lô mà CHƯA đăng thì giữ lại cho lần deploy sau
+      - name: Dọn kho tạm
+        if: ${{ success() && (env.ACTION == 'add' || env.ACTION == 'repack') && env.NOOP != 'true' }}
+        run: python3 scripts/site.py stage-clean "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+      # Nguồn do dashboard lưu để chờ quyết định: đã deploy xong thì xóa khỏi release 'source'.
+      - name: Xóa nguồn đã lưu
+        if: ${{ success() && env.ACTION == 'add' && inputs.source_file != '' }}
+        env:
+          VIDEO_ID: ${{ needs.encode.outputs.video_id }}   # không dùng VIDEO_ID chung: bước gom lô có thể đổi sang phim khác
+        run: python3 scripts/stash.py clean
+
+      - name: Chuyển thông tin cho job post
+        id: done
+        run: |
+          echo "video_id=${VIDEO_ID:-}" >> "$GITHUB_OUTPUT"
+          echo "batch_ids=${BATCH_IDS:-}" >> "$GITHUB_OUTPUT"
+
+  # Job 3: cập nhật trang chính, ngoài khóa deploy. Lượt mới hơn hủy lượt cũ vì hub luôn dựng lại từ toàn bộ kho.
+  post:
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.deploy.outputs.noop != 'true' }}
+    concurrency:
+      group: vcdn-hub
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VIDEO_ID: ${{ needs.deploy.outputs.video_id }}
+      BATCH_IDS: ${{ needs.deploy.outputs.batch_ids }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
       - uses: actions/cache@v4
-        if: env.NOOP != 'true'
         with:
           path: thumbcache
           key: thumbs-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: thumbs-
 
       - name: Cập nhật trang chính (danh sách gộp mọi site)
-        if: env.NOOP != 'true'
         run: |
           python3 scripts/site.py hub
           if ! OUT=$(npx --yes wrangler@4 pages project create "$PROJECT" --production-branch=main 2>&1); then
             echo "$OUT"; echo "$OUT" | grep -qiE "already exists|8000002" || exit 1
           fi
           npx --yes wrangler@4 pages deploy hub --project-name="$PROJECT" --branch=main
-
-      # Gói của phim khác trong lô mà CHƯA đăng thì giữ lại cho lần deploy sau
-      - name: Dọn kho tạm
-        if: ${{ always() && (inputs.action == 'add' || inputs.action == 'repack') && env.NOOP != 'true' }}
-        run: python3 scripts/site.py stage-clean "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-
-      # Nguồn do dashboard lưu để chờ quyết định: đã deploy xong thì xóa khỏi release 'source'.
-      - name: Xóa nguồn đã lưu
-        if: ${{ success() && inputs.action == 'add' && inputs.source_file != '' }}
-        env:
-          VIDEO_ID: ${{ needs.encode.outputs.video_id }}   # không dùng VIDEO_ID chung: bước gom lô có thể đổi sang phim khác
-        run: python3 scripts/stash.py clean
