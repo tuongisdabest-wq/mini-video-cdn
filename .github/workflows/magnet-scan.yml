@@ -14,9 +14,26 @@ permissions:
   contents: read
 
 jobs:
-  scan:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+    steps:
+      - id: p   # mỗi runner 12 magnet
+        env:
+          L: ${{ inputs.source_urls }}
+        run: |
+          N=$(printf '%s\n' "$L" | tr '|' '\n' | grep -c .)
+          echo "shards=$(seq 0 $(( (N - 1) / 12 )) | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  scan:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - name: Cài aria2
@@ -25,6 +42,7 @@ jobs:
       - name: Lấy metadata các magnet
         env:
           SCAN_LINKS: ${{ inputs.source_urls }}
+          SHARD: ${{ matrix.shard }}
           SCAN_REQ: ${{ inputs.req }}
           SCAN_PARALLEL: ${{ vars.SCAN_PARALLEL }}   # số magnet chạy song song, mặc định 12, tối đa 20
           DASH_URL: ${{ vars.DASH_URL }}
