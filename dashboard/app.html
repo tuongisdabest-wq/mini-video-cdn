@@ -100,6 +100,16 @@ textarea.in{min-height:130px;resize:vertical;font:inherit;padding-top:12px;white
 .mgs{display:flex;gap:4px;margin:12px 0;font-size:12px;color:var(--mut)}.mgs i{flex:1;font-style:normal;border-top:3px solid var(--line);padding-top:4px}.mgs i.on{border-color:var(--acc);color:var(--acc)}
 .mgn{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.mgn div{border:1px solid var(--line);border-radius:8px;padding:8px;color:var(--mut)}.mgn b{display:block;font-size:22px;color:var(--fg,inherit)}
 .mgc progress{width:100%;accent-color:var(--acc)}
+.lkadd,.lkbulk{display:flex;gap:8px}.lkbulk{margin-top:10px}.lkadd .in,.lkbulk .in{flex:1;min-width:0}
+#lks{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:8px}
+#lks li{display:grid;grid-template-columns:28px minmax(0,1fr) 32px;gap:10px;padding:10px;border:1px solid var(--line);border-radius:12px}
+#lks small{display:block;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lks .no{width:28px;height:28px;margin-top:10px;border-radius:8px;background:var(--fg);color:var(--card);font-weight:600;display:grid;place-items:center}
+#lks button{border:0;background:none;color:var(--mut);font-size:22px;height:48px}
+#lks li.err{border-color:var(--bad)}#lks li.err .no{background:var(--bad);color:#fff}#lks li.err small{color:var(--bad);white-space:normal}
+.lkbar{position:sticky;bottom:0;z-index:5;grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.lkbar small{display:block}
+@media(max-width:899px){.lkbar{bottom:calc(78px + env(safe-area-inset-bottom,0px))}}
 </style></head><body>
 <div id="login" hidden><form id="lf" class="card"><div class="brand"><span class="logo" id="lg"></span>CDN Mini</div><input class="in" id="pw" type="password" autocomplete="current-password" placeholder="Mật khẩu" aria-label="Mật khẩu" required><button class="btn pri">Đăng nhập</button></form></div>
 <div class="shell" id="shell" hidden>
@@ -244,7 +254,7 @@ function parseLinks(text){const raw=String(text||"").match(/magnet:\?\S+|https?:
  for(let u of raw){if(!/^magnet:/i.test(u))u=u.replace(/[.,;)]+$/,"");const bt=/^magnet:.*btih:([a-z0-9]+)/i.exec(u),k=bt?"btih:"+bt[1].toLowerCase():driveId(u)||u;if(seen.has(k)){dup++;continue}seen.add(k);list.push(u)}
  return{list,dup}}
 const links=()=>parseLinks($("#u")?.value).list;
-const draft=()=>({kind:S.kind,name:$("#gn").value,season:$("#gsn").value,title:$("#t").value,url:$("#u").value,cat:S.cat,h:$("#h").value,re:$("#re").value,mode:$("#md").value,pk:$("#pk")?.value||""});
+const draft=()=>({kind:S.kind,name:$("#gn").value,season:$("#gsn").value,titles:S.titles,url:$("#u").value,cat:S.cat,h:$("#h").value,re:$("#re").value,mode:$("#md").value,pk:$("#pk")?.value||""});
 const defH=()=>S.cat=="long"?"1080":"720",okUrl=u=>{if(/^magnet:/i.test(u))return/^magnet:\?xt=urn:btih:([a-f0-9]{40}|[a-z2-7]{32})(&\S*)?$/i.test(u);try{const x=new URL(u);return/^https?:$/.test(x.protocol)&&!x.username&&!x.pathname.includes("/folders/")}catch{return false}};
 const srcOf=u=>{if(/^magnet:/i.test(u))return"Magnet";try{const x=new URL(u),h=x.hostname;return/^(drive|docs)\.google\.com$/.test(h)?"Drive":/(^|\.)(mypikpak\.(com|net)|pikpak\.me)$/.test(h)?"PikPak":h=="yadi.sk"||/^disk\.(360\.)?yandex\./.test(h)?"Yandex Disk":/\.m3u8$/i.test(x.pathname)?"M3U8":"Link trực tiếp"}catch{return"?"}};
 function pAdd(first){
@@ -255,8 +265,8 @@ function pAdd(first){
   <form class="form" id="f"><div class="card"><div class="fld"><label>Kiểu</label><div class="seg" id="ks">${Object.entries(KIND).map(([k,v])=>`<button type="button" data-a="kind" data-id="${k}">${v}</button>`).join("")}</div></div>
   <div class="fld" id="fn"><label for="gn" id="gnl"></label><input class="in" id="gn" maxlength="100" list="gl" autocomplete="off"><datalist id="gl"></datalist><small id="gnh"></small></div>
   <div class="fld" id="fs"><label for="gsn">Season</label><input class="in" id="gsn" type="number" inputmode="numeric" min="1" max="99" placeholder="Để trống: đọc từ tên file, không có thì là 1"></div>
-  <div class="fld" id="ft"><label for="t">Tên phim</label><input class="in" id="t" maxlength="150" placeholder="Để trống: lấy tên file"></div>
-  <div class="fld"><label for="u">Link nguồn, mỗi dòng một link</label><textarea class="in" id="u" required placeholder="https://…"></textarea><small id="um"></small></div>
+  <div class="fld"><label for="ua">Link nguồn (tối đa 30)</label><div class="lkadd"><input class="in" id="ua" placeholder="Dán một hoặc nhiều link" autocomplete="off"><button type="button" class="btn" data-l="paste">Dán</button></div><textarea id="u" hidden></textarea><small id="um"></small>
+  <div class="lkbulk" id="bulkn" hidden><input class="in" id="bn" maxlength="100" placeholder="Tên chung, ví dụ: Ten phim" aria-label="Tên chung để đặt hàng loạt"><button type="button" class="btn" data-l="bulk">Đặt Tập 1, 2, 3…</button></div><ol id="lks"></ol></div>
   <div class="fld"><label style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="ns"> Bỏ sub có sẵn trong file</label><small>Phim vào là sạch sub, khỏi phải xóa sau (áp dụng cho mọi link dán ở trên)</small></div>
   <div class="fld" id="fsub"><label for="af">Sub mới (tùy chọn, chỉ phim lẻ một link)</label><input class="in" id="af" type="file" accept=".srt,.vtt,.ass,.ssa"><div id="sfo" hidden style="display:grid;gap:12px;margin-top:12px">${subForm("a")}</div><small>.srt, .vtt, .ass, .ssa. Phim bộ/album: gắn sub sau ở Thư viện</small></div>
   <div class="fld" id="fpk" hidden><label for="pk">Tài khoản PikPak</label><select class="in" id="pk"></select><small id="pkh"></small></div>
@@ -264,23 +274,37 @@ function pAdd(first){
   <div class="card sum"><h2>Tóm tắt</h2><div class="r"><span>Cách xử lý</span><select id="md" aria-label="Cách xử lý"><option value="auto">Cắt nhanh</option><option value="multi">Mã hóa 720p + 1080p</option></select></div>
   <div class="r"><span>Chất lượng tối đa</span><select id="h" aria-label="Chất lượng tối đa"><option value="720">720p</option><option value="1080">1080p</option><option value="native">Giữ nguyên độ phân giải</option></select></div>
   <div class="r"><span>Khi phải mã hóa lại</span><select id="re" aria-label="Khi phải mã hóa lại"><option value="ask">Hỏi tôi</option><option value="auto">Tự mã hóa</option><option value="skip">Bỏ qua</option></select></div>
-  <div class="r"><span>Hàng đợi</span><b id="qq"></b></div><button class="btn pri" style="min-height:48px">Bắt đầu xử lý</button><button class="btn" type="button" data-a="draft" style="min-height:48px">Lưu nháp</button></div></form>`;
-  $("#gn").value=d.name||"";$("#gsn").value=d.season||"";$("#t").value=d.title||"";$("#u").value=d.url||"";$("#h").value=d.h||defH();$("#re").value=d.re||"ask";$("#md").value=d.mode||"auto";$("#pk").innerHTML=pkOpts("");let lp="";try{lp=localStorage.getItem("cdnmini.pk")||""}catch{}$("#pk").value=d.pk||lp}
- if(!$("#t"))return;
+  <div class="r"><span>Hàng đợi</span><b id="qq"></b></div><button class="btn" type="button" data-a="draft" style="min-height:48px">Lưu nháp</button></div><div class="lkbar"><div><b id="lkn"></b><small id="lke" class="bad"></small></div><button class="btn pri" id="go">Bắt đầu xử lý</button></div></form>`;
+  $("#gn").value=d.name||"";$("#gsn").value=d.season||"";S.titles={...(d.titles||{})};S.reSet=!!d.re;$("#lks").dataset.sig="?";$("#u").value=d.url||"";$("#h").value=d.h||defH();$("#re").value=d.re||"ask";$("#md").value=d.mode||"auto";$("#pk").innerHTML=pkOpts("");let lp="";try{lp=localStorage.getItem("cdnmini.pk")||""}catch{}$("#pk").value=d.pk||lp}
+ if(!$("#lks"))return;
  const l=links(),k=S.kind;
  $$("#cs button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.id==S.cat));$("#ch").textContent=HINT[S.cat];
  $$("#ks button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.id==k));
- $("#fn").hidden=ONE(k);$("#fs").hidden=k!="series";$("#ft").hidden=l.length>1;
+ $("#fn").hidden=ONE(k);$("#fs").hidden=k!="series";drawLinks(l);if(l.length>1&&!S.reSet&&$("#re").value=="ask")$("#re").value="auto";
  $("#gnl").textContent=k=="series"?"Tên bộ phim":"Tên album";
  const have=groups().filter(g=>g.type==k),hit=have.find(g=>slug(g.name)==slug($("#gn").value));
  const opts=have.map(g=>`<option value="${esc(g.name)}">`).join("");if($("#gl").innerHTML!=opts)$("#gl").innerHTML=opts;
  $("#gnh").textContent=hit?`Thêm vào ${k=="series"?"bộ":"album"} đã có (${hit.items.length} video)`:"";
  const bad=l.filter(x=>!okUrl(x)).length;
- $("#um").textContent=!l.length?"":bad?`${bad} link chưa hỗ trợ (thư mục hoặc sai định dạng)`:l.length>30?"Tối đa 30 link một lần":`${l.length} link (${[...new Set(l.map(srcOf))].join(", ")})${S.dup?`, đã bỏ ${S.dup} link trùng`:""}. Link Drive/Yandex phải chia sẻ công khai`;$("#um").className=!l.length?"":bad||l.length>30?"bad":"ok";
+ const good=l.length-bad,batch=l.length>1&&$("#re").value!="ask";
+ $("#um").textContent=!l.length?"":l.length>30?"Tối đa 30 link một lần":(S.dup?`Đã bỏ ${S.dup} link trùng. `:"")+(batch?"Cả đợt encode xong mới đăng một lần.":l.length>1?"Đang chọn Hỏi tôi: mỗi phim chạy và đăng riêng.":"Link Drive/Yandex phải chia sẻ công khai.");$("#um").className=l.length>30?"bad":"mut";
+ $("#lkn").textContent=good?`${good} phim sẵn sàng`:"Chưa có link";$("#lke").textContent=bad?`${bad} link cần sửa, sẽ bỏ qua`:"";$("#go").textContent=good?`Thêm ${good} phim`:"Thêm phim";$("#go").disabled=!good||l.length>30;
  const usePk=l.some(x=>srcOf(x)=="PikPak");$("#fpk").hidden=!usePk;$("#fsub").hidden=!(ONE(k)&&l.length<=1);$("#sfo").hidden=!$("#af").files.length;
   const cur=$("#pk").value,po=pkOpts(cur);if($("#pk").innerHTML!=po){$("#pk").innerHTML=po;$("#pk").value=cur}
   const pa=S.pk.find(a=>a.id==$("#pk").value);$("#pkh").innerHTML=!S.pk.length?'Chưa có tài khoản nào. Thêm ở <a href="#cai-dat">Cài đặt</a>':pa?pkLeft(pa):"Dùng token trong secret của GitHub";
   const n=pending();$("#qq").textContent=n?"xếp sau "+n+" job":"chạy ngay"}
+
+function drawLinks(l){const box=$("#lks"),sig=l.join("\n");$("#bulkn").hidden=l.length<2;if(box.dataset.sig===sig)return;box.dataset.sig=sig;
+ box.innerHTML=l.map((u,i)=>{const ok=okUrl(u);return`<li class="${ok?"":"err"}"><span class="no">${i+1}</span><div><input class="in" data-ti="${i}" maxlength="150" aria-label="Tên phim ${i+1}" placeholder="Tên tự đặt theo file" value="${esc(S.titles[u]||"")}"><small title="${esc(u)}">${ok?esc(srcOf(u))+" …"+esc(u.slice(-28)):"Link thư mục hoặc sai định dạng, hãy xóa và dán lại"}</small></div><button type="button" data-l="del" data-i="${i}" aria-label="Xóa link ${i+1}">×</button></li>`}).join("")}
+function addLinks(text){const p=parseLinks($("#u").value+"\n"+text);S.dup=p.dup;$("#u").value=p.list.join("\n");$("#ua").value="";pAdd()}
+document.addEventListener("click",async e=>{const t=e.target.closest("[data-l]");if(!t)return;const a=t.dataset.l,l=links();
+ if(a=="del"){l.splice(+t.dataset.i,1);$("#u").value=l.join("\n");S.dup=0;pAdd()}
+ else if(a=="bulk"){const n=$("#bn").value.trim();if(!n)return say("Nhập tên chung trước");l.filter(okUrl).forEach((u,i)=>S.titles[u]=`${n} - Tập ${i+1}`);$("#lks").dataset.sig="?";pAdd()}
+ else if($("#ua").value.trim())addLinks($("#ua").value);
+ else try{addLinks(await navigator.clipboard.readText())}catch{say("Trình duyệt không cho đọc bộ nhớ tạm, hãy giữ vào ô để dán");$("#ua").focus()}});
+document.addEventListener("keydown",e=>{if(e.key!="Enter")return;if(e.target.id=="ua"){e.preventDefault();addLinks(e.target.value)}else if(e.target.dataset?.ti!=null||e.target.id=="bn")e.preventDefault()});
+document.addEventListener("input",e=>{const i=e.target.dataset?.ti;if(i!=null)S.titles[links()[i]]=e.target.value});
+document.addEventListener("change",e=>{if(e.target.id=="re"){S.reSet=true;pAdd()}else if(e.target.id=="ua"&&e.target.value.trim())addLinks(e.target.value)});
 
 /* ---------- cài đặt ---------- */
 const SX={active:"Còn chỗ",near_limit:"Gần đầy",full:"Đầy",disabled:"Đã tắt"};
@@ -952,21 +976,20 @@ document.addEventListener("change",e=>{const t=e.target;
  else if(t.dataset.all!=null){view().forEach(f=>t.checked?S.sel.add(f.id):S.sel.delete(f.id));drawLib()}
  else if(t.id=="ls"){S.sort=t.value;drawLib()}});
 document.addEventListener("input",e=>{const t=e.target;
- if(t.id=="lq"){S.q=t.value;drawLib()}else if(t.closest("#f")){if(t.id=="u")S.dup=0;pAdd()}});
-/* Dán link: tự tách mỗi link một dòng, bỏ link trùng, chừa sẵn dòng trống cho link tiếp theo */
-document.addEventListener("paste",e=>{if(e.target.id!="u")return;setTimeout(()=>{const t=$("#u"),p=parseLinks(t.value);
- if(p.list.length){t.value=p.list.join("\n")+"\n";t.setSelectionRange(t.value.length,t.value.length)}S.dup=p.dup;pAdd()},0)});
+ if(t.id=="lq"){S.q=t.value;drawLib()}else if(t.closest("#f")){if(t.id!="ua")pAdd()}});
+/* Dán link: tự tách mỗi link thành một thẻ, bỏ link trùng */
+document.addEventListener("paste",e=>{if(e.target.id!="ua")return;const text=e.clipboardData.getData("text");if(parseLinks(text).list.length){e.preventDefault();addLinks(text)}});
 $("#gs").addEventListener("keydown",e=>{if(e.key=="Enter"){S.q=e.target.value;if(location.hash=="#thu-vien"){$("#lq").value=S.q;drawLib()}else location.hash="#thu-vien"}});
 document.addEventListener("submit",async e=>{e.preventDefault();
  if(e.target.id=="lf"){try{await call("/api/login","POST",{password:$("#pw").value});$("#pw").value="";say("");start()}catch(x){say(x.message)}return}
  if(e.target.id=="pkf"){const b=e.submitter;b.disabled=true;
    await act(async()=>{await call("/api/pikpak","POST",{label:$("#pkn").value,token:$("#pkt").value,days:+$("#pkd").value});$("#pkt").value="";await refresh();pSet()},"Đã lưu tài khoản PikPak.");b.disabled=false;return}
-  if(e.target.id=="f"){const d=draft(),l=links();
-  if(!l.length||l.some(x=>!okUrl(x)))return say("Cần link hợp lệ, mỗi dòng một link");
-  if(l.length>30)return say("Tối đa 30 link một lần");
+  if(e.target.id=="f"){const d=draft(),all=links(),l=all.filter(okUrl),bad=all.filter(x=>!okUrl(x));
+  if(!l.length)return say("Cần ít nhất một link hợp lệ");
+  if(all.length>30)return say("Tối đa 30 link một lần");
   if(!ONE(d.kind)&&!d.name.trim())return say(d.kind=="series"?"Cần tên bộ phim":"Cần tên album");
-  const b=e.submitter;b.disabled=true;
-  await act(async()=>{const subfile=await subPick("a",ONE(d.kind)&&l.length==1);await call("/api/movies","POST",{no_subs:$("#ns").checked,subfile,type:d.kind,name:d.name.trim(),season:d.season,title:l.length==1?d.title.trim():"",links:l,category:d.cat,max_height:d.h,on_reencode:d.re,mode:d.mode,pikpak:l.some(x=>srcOf(x)=="PikPak")?d.pk:""});try{localStorage.removeItem("cdnmini.draft");localStorage.setItem("cdnmini.pk",d.pk)}catch{}location.hash="#hang-doi";later()},`Đã gửi ${l.length} link. Job hiện trong Hàng đợi sau vài giây.`);b.disabled=false}});
+  const b=$("#go");b.disabled=true;
+  await act(async()=>{const subfile=await subPick("a",ONE(d.kind)&&l.length==1);await call("/api/movies","POST",{no_subs:$("#ns").checked,subfile,type:d.kind,name:d.name.trim(),season:d.season,titles:l.map(u=>(S.titles[u]||"").trim()),links:l,category:d.cat,max_height:d.h,on_reencode:d.re,mode:d.mode,pikpak:l.some(x=>srcOf(x)=="PikPak")?d.pk:""});try{if(bad.length)localStorage.setItem("cdnmini.draft",JSON.stringify({...d,url:bad.join("\n")}));else localStorage.removeItem("cdnmini.draft");localStorage.setItem("cdnmini.pk",d.pk)}catch{}location.hash="#hang-doi";later()},`Đã gửi ${l.length} link. Job hiện trong Hàng đợi sau vài giây.`);b.disabled=false}});
 addEventListener("hashchange",()=>{if(!$("#shell").hidden)route()});
 document.addEventListener("keydown",e=>{if(e.key=="Escape"){if(!$("#pl").hidden)stopPl();else if(S.subm){S.subm=null;drawSub()}else if(S.sheet){S.sheet=null;drawSheet()}}});
 matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>{if((localStorage.getItem("cdnmini.theme")||"auto")=="auto")document.documentElement.dataset.theme=matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"});

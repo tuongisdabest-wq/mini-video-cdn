@@ -22,3 +22,9 @@ namespace_id = "7301"
 # API token Cloudflare cần thêm quyền Account -> Workers KV Storage -> Edit
 [[kv_namespaces]]
 binding = "PIKPAK"
+
+# sổ đăng ký đợt. Wrangler tự tạo database ở lần deploy đầu;
+# API token Cloudflare cần thêm quyền Account -> D1 -> Edit
+[[d1_databases]]
+binding = "DB"
+database_name = "vcdn-registry"

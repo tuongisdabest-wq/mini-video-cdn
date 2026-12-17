@@ -136,8 +136,47 @@ async function decisionOf(env, r) {
 const supersededBy = (runs, r, id) => runs.some((o) => o.id !== r.id && o.created_at > r.created_at && tagOf(o.display_title) === id);
 const publicDecision = (d) => d && (d.error ? { error: d.error } : { id: d.id, keep: d.keep, est_min: d.est_min, codec: d.codec, w: d.w, h: d.h, dur: d.dur, bytes: d.bytes, reasons: d.reasons });
 
+// ---- sổ đăng ký đợt (D1). Khóa (batch_id, file_id) nên gửi lại cùng một báo cáo không tạo bản ghi trùng.
+const STATUSES = ["pending", "encoding", "ready", "failed", "deploying", "deployed"];
+const FIELDS = ["video_id", "output_ref", "size_bytes", "error"];
+async function registry(env, body) {
+  if (!env.DB) return json({ error: "Chưa gắn D1 (binding DB)" }, 503);
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS files (batch_id TEXT, file_id TEXT, source TEXT, status TEXT, video_id TEXT,
+    output_ref TEXT, size_bytes INTEGER, error TEXT, started_at TEXT, completed_at TEXT, deployed_at TEXT, PRIMARY KEY (batch_id, file_id))`).run();
+  const batch = String(body.batch_id || "");
+  if (!/^\d{1,20}$/.test(batch)) return json({ error: "batch_id không hợp lệ" }, 400);
+  const now = new Date().toISOString();
+  if (body.op === "create") {
+    const files = Array.isArray(body.files) ? body.files.slice(0, 40) : [];
+    if (!files.length) return json({ error: "Manifest rỗng" }, 400);
+    await env.DB.batch(files.map((f) => env.DB.prepare("INSERT OR IGNORE INTO files (batch_id, file_id, source, status) VALUES (?, ?, ?, 'pending')")
+      .bind(batch, String(f.file_id), String(f.source || "").slice(0, 200))));
+  } else if (body.op === "update") {
+    const items = Array.isArray(body.items) ? body.items.slice(0, 40) : [];
+    if (!items.every((i) => STATUSES.includes(i.status))) return json({ error: "Trạng thái không hợp lệ" }, 400);
+    const at = { encoding: "started_at", ready: "completed_at", failed: "completed_at", deployed: "deployed_at" };
+    if (items.length) await env.DB.batch(items.map((i) => {
+      const keys = FIELDS.filter((k) => i[k] !== undefined);
+      const set = ["status = ?", ...keys.map((k) => `${k} = ?`), ...(at[i.status] ? [`${at[i.status]} = ?`] : []), ...(i.status === "encoding" ? ["error = NULL"] : [])];
+      return env.DB.prepare(`UPDATE files SET ${set.join(", ")} WHERE batch_id = ? AND file_id = ?`)
+        .bind(i.status, ...keys.map((k) => i[k]), ...(at[i.status] ? [now] : []), batch, String(i.file_id));
+    }));
+  } else if (body.op !== "get") return json({ error: "Lệnh không hợp lệ" }, 400);
+  const { results } = await env.DB.prepare("SELECT * FROM files WHERE batch_id = ? ORDER BY CAST(file_id AS INTEGER)").bind(batch).all();
+  const counts = Object.fromEntries(STATUSES.map((s) => [s, results.filter((r) => r.status === s).length]));
+  return json({ batch_id: batch, expected_count: results.length, counts, files: results });
+}
+
 async function api(req, env, path) {
   const method = req.method;
+  if (path === "/api/runner/registry" && method === "POST") {
+    const key = (/^Bearer (.+)$/.exec(req.headers.get("authorization") || "") || [])[1] || "";
+    if ((await sign(env, "p" + key)) !== (await sign(env, "p" + env.ADMIN_PASSWORD))) {
+      if (env.LIMITER && !(await env.LIMITER.limit({ key: "r" + (req.headers.get("cf-connecting-ip") || "?") })).success) return json({ error: "Thử quá nhiều lần" }, 429);
+      return json({ error: "Sai khóa" }, 401);
+    }
+    return registry(env, await req.json().catch(() => ({})));
+  }
   if (method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) return json({ error: "Sai nguồn gửi" }, 403);
   const body = method === "POST" ? await req.json().catch(() => ({})) : {};
   if (method !== "GET") jobsCache.at = 0;   // vừa có thay đổi: lần xem sau lấy bản mới
@@ -316,6 +355,11 @@ async function api(req, env, path) {
     const title = String(body.title || "").trim().slice(0, 150);
     const name = String(body.name || "").trim().slice(0, 100);
     const links = (Array.isArray(body.links) ? body.links : [body.drive_url]).map((s) => firstLink(String(s || "").trim())).filter(Boolean);
+    const titleOf = new Map();   // tên riêng từng link (cùng thứ tự với body.links)
+    if (Array.isArray(body.titles) && Array.isArray(body.links)) body.links.forEach((l, i) => {
+      const k = firstLink(String(l || "").trim()), t = String(body.titles[i] || "").replace(/[\r\n]+/g, " ").trim().slice(0, 150);
+      if (t && !titleOf.has(k)) titleOf.set(k, t);
+    });
     if (!["single", "series", "album", "movie", "video"].includes(type)) return json({ error: "Kiểu không hợp lệ" }, 400);
     if (!links.length || links.length > MAX_LINKS) return json({ error: `Cần từ 1 đến ${MAX_LINKS} link` }, 400);
     const seen = new Set(), unique = [];
@@ -365,6 +409,14 @@ async function api(req, env, path) {
       try { const ops = subOps({ add: [body.subfile] }); await subFileOk(env, ops); sub_ops = JSON.stringify(ops); }
       catch (e) { return json({ error: e.message }, 400); }
     }
+    const extra = { ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}) };
+    // từ 2 link và không chọn "Hỏi tôi": một run duy nhất, encode song song, đăng một lần
+    if (!eps.length && links.length > 1 && on_reencode !== "ask") {
+      await run(env, { action: "add", source_urls: links.map((l) => l.replace(/\|/g, "%7C")).join("\n"),
+        titles: JSON.stringify(links.map((l) => titleOf.get(l) || "")), title: `Đợt ${links.length} phim`,
+        category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album, ...extra });
+      return json({ ids: [], batch: links.length, skipped });
+    }
     const ids = [];
     const jobs = eps.length ? eps.map((e) => ({ link: links[0], e })) : links.map((link) => ({ link }));
     for (const { link, e } of jobs) {   // gửi lần lượt để hàng đợi giữ đúng thứ tự dán
@@ -373,7 +425,7 @@ async function api(req, env, path) {
       // đuôi ngẫu nhiên: trùng tên không được đè phim cũ
       const video_id = `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
       try {
-        await run(env, { action: "add", source_url: link, video_id, title: jobs.length === 1 ? title : "", category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album: info, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
+        await run(env, { action: "add", source_url: link, video_id, title: titleOf.get(link) || (jobs.length === 1 ? title : ""), category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album: info, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
       } catch (e) {
         return json({ error: `Mới gửi được ${ids.length}/${jobs.length} job. ${e.message}` }, 502);
       }
