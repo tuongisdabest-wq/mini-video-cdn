@@ -117,7 +117,7 @@ textarea.in{min-height:130px;resize:vertical;font:inherit;padding-top:12px;white
 <div class="shell" id="shell" hidden>
 <aside><div class="brand"><span class="logo" id="lg2"></span>CDN Mini</div>
 <a class="ni" data-n="tong-quan" href="#tong-quan"></a><a class="ni" data-n="magnet" href="#magnet"></a><a class="ni" data-n="hang-doi" href="#hang-doi"></a><a class="ni" data-n="thu-vien" href="#thu-vien"></a>
-<small>Hệ thống</small><a class="ni" data-n="toc-do-cdn" href="#toc-do-cdn"></a><a class="ni" id="ghl" href="https://github.com" target="_blank" rel="noreferrer"></a><a class="ni" data-n="cai-dat" href="#cai-dat"></a></aside>
+<small>Hệ thống</small><a class="ni" data-n="toc-do-cdn" href="#toc-do-cdn"></a><a class="ni" data-n="seglab" href="#seglab"></a><a class="ni" id="ghl" href="https://github.com" target="_blank" rel="noreferrer"></a><a class="ni" data-n="cai-dat" href="#cai-dat"></a></aside>
 <div><div class="top"><span class="crumb" id="crumb"></span><div class="srch"><span id="si"></span><input class="in" id="gs" placeholder="Tìm phim, job" aria-label="Tìm phim, job"></div><span class="pill" id="pill"><i></i><span></span></span><a class="btn pri hd" id="addb" href="#them-phim"></a></div>
 <div class="main" id="page"></div></div></div>
 <nav class="tabbar" id="tabbar" hidden></nav>
@@ -320,6 +320,7 @@ function pSet(){const th=localStorage.getItem("cdnmini.theme")||"auto";
   <div class="fld"><label for="pkd">Hạn dùng của token</label><select class="in" id="pkd"><option value="365">1 năm</option><option value="180">6 tháng</option><option value="90">3 tháng</option><option value="30">1 tháng</option><option value="0">Không rõ</option></select><small>Chọn đúng hạn bạn đã đặt lúc lấy token để dashboard báo trước khi hết.</small></div>
   <button class="btn pri">Lưu tài khoản</button></form></div>
   <div class="card"><h2>Tốc độ CDN</h2><p class="mut">Đo tốc độ tải, TTFB và kiểm tra tình trạng từng site ngay trên thiết bị này.</p><a class="btn" href="#toc-do-cdn">${ic("gauge")}Mở CDN Speed Benchmark</a></div>
+  <div class="card"><h2>HLS Segment Lab</h2><p class="mut">Thử cắt mảnh 2 giây và đo bitrate từng mảnh. Chạy riêng, không đụng thư viện thật.</p><a class="btn" href="#seglab">${ic("film")}Mở HLS Segment Lab</a></div>
  <div class="card"><h2>Ảnh bìa</h2><p class="mut">${S.films.filter(f=>!f.thumb).length} phim chưa có ảnh.</p><button class="btn" data-a="backfill" ${S.films.some(f=>!f.thumb)?"":"disabled"}>${ic("refresh")}Chụp ảnh còn thiếu</button></div>
  <div class="card"><h2>Phim cũ</h2><p class="mut">${S.films.filter(f=>f.muxed===false).length} phim kiểu cũ (hình và tiếng tách riêng)${S.films.some(f=>f.muxed==null)?`, ${S.films.filter(f=>f.muxed==null).length} phim chưa rõ`:""}. Đóng gói lại để ít file hơn, mở nhanh hơn. Không mã hóa lại nên chất lượng giữ nguyên; phim nhiều tiếng được bỏ qua.</p><button class="btn" data-a="repack">${ic("refresh")}Đóng gói lại phim cũ</button></div>`}
 
@@ -524,8 +525,8 @@ function mgPaste(text){const l=parseLinks(MG.urls+"\n"+text).list.filter(u=>/^ma
  MG.urls=l.join("\n");const b=document.createElement("button");b.dataset.mg="scan";b.hidden=true;document.body.append(b);b.click();b.remove();const u=$("#mgu");if(u)u.value=""}
 document.addEventListener("paste",e=>{if(e.target.id=="mgu"){e.preventDefault();mgPaste(e.clipboardData.getData("text"))}});
 document.addEventListener("keydown",e=>{if(e.key=="Enter"&&e.target.id=="mgu"){e.preventDefault();mgPaste("")}});
-const NAV=[["tong-quan","home","Tổng quan"],["magnet","magnet","Magnet"],["hang-doi","list","Hàng đợi"],["thu-vien","film","Thư viện"],["toc-do-cdn","gauge","Tốc độ CDN"]],PAGES={"toc-do-cdn":pBench,"tong-quan":pOver,"hang-doi":pQueue,"thu-vien":pLib,"them-phim":pAdd,"cai-dat":pSet,magnet:pMagnet};
-const TITLE={magnet:"Magnet","tong-quan":"Tổng quan","hang-doi":"Hàng đợi","thu-vien":"Thư viện","them-phim":"Thư viện › Thêm phim","cai-dat":"Cài đặt","toc-do-cdn":"Tốc độ CDN"};
+const NAV=[["tong-quan","home","Tổng quan"],["magnet","magnet","Magnet"],["hang-doi","list","Hàng đợi"],["thu-vien","film","Thư viện"],["toc-do-cdn","gauge","Tốc độ CDN"],["seglab","film","HLS Lab"]],PAGES={"toc-do-cdn":pBench,seglab:pLab,"tong-quan":pOver,"hang-doi":pQueue,"thu-vien":pLib,"them-phim":pAdd,"cai-dat":pSet,magnet:pMagnet};
+const TITLE={magnet:"Magnet","tong-quan":"Tổng quan","hang-doi":"Hàng đợi","thu-vien":"Thư viện","them-phim":"Thư viện › Thêm phim","cai-dat":"Cài đặt","toc-do-cdn":"Tốc độ CDN",seglab:"HLS Segment Lab"};
 function nav(){const t=S.tab,c={"hang-doi":S.jobs.filter(j=>st(j)=="run"||st(j)=="wait"||st(j)=="ask").length,"thu-vien":S.films.length};const me=MG.groups.filter(g=>!g.ok).length+S.jobs.filter(j=>MG.prog[vid(j)]&&st(j)=="bad").length;if(me)c.magnet=me;
  $$("aside .ni[data-n]").forEach(a=>{const [k,i,n]=NAV.find(x=>x[0]==a.dataset.n)||["cai-dat","gear","Cài đặt"];a.className="ni"+(t==k||(k=="thu-vien"&&t=="them-phim")?" on":"");a.innerHTML=ic(i)+n+(c[k]!=null?`<b>${c[k]}</b>`:"")});
  const tb=[["tong-quan","home","Tổng quan"],["magnet","magnet","Magnet"],["hang-doi","list","Hàng đợi"],["them-phim","plus",""],["thu-vien","film","Thư viện"],["cai-dat","gear","Cài đặt"]];
@@ -932,6 +933,43 @@ function bHist(){
  ${o?`<div class="card"><h2>Chi tiết lần đo ${esc(new Date(o.at).toLocaleString("vi"))}</h2><p class="bnote">${esc(BMODE[o.mode])} · ${esc(o.project)} · ${esc(o.label)} · kết nối: ${esc(BCONN[o.ctx.conn]||"Không nêu")}${o.ctx.net?" (trình duyệt báo "+esc(o.ctx.net)+")":""} · phiên bản ${esc(o.v)}<br>${esc(o.ctx.ua)}</p>${o.reason?`<p class="warn">${esc(o.reason)}</p>`:""}</div>${o.health?bHealthCard(o.health):""}${o.sum.n?bCards(o.sum,o.mode):""}${bTable(o.reqs)}`:""}`}
 
 /* ---------- trang và sự kiện ---------- */
+/* ===== HLS Segment Lab (Giai đoạn 1): chạy riêng qua workflow seg-lab.yml, không đụng pipeline production ===== */
+const LAB={form:{url:"",clip:"5",cap:"8",modes:"A,B"},req:"",status:"",res:null,err:"",url:"",busy:false,since:0};
+const LABROWS=[["segments","Số mảnh"],["dur_min","Ngắn nhất / dài nhất (s)"],["dur_avg","Trung bình (s)"],["within_target_pct","% mảnh ~2s"],["seg_kb_avg","KB mỗi mảnh (TB)"],["seg_kb_max","KB mỗi mảnh (max)"],["avg_mbps","Mbps trung bình"],["p95_mbps","Mbps p95"],["peak_mbps","Mbps đỉnh"],["segs_over_cap_pct","% mảnh vượt trần"],["total_mb","Tổng MB"],["process_s","Xử lý (giây)"],["no_keyframe_start","Mảnh không bắt đầu bằng keyframe"],["decode_errors","Mảnh lỗi giải mã"],["dts_warnings","Mảnh cảnh báo dts (nhẹ)"]];
+function pLab(){
+ const f=LAB.form;
+ $("#page").innerHTML=`<div class="head"><div><h1>HLS Segment Lab</h1><p>Thử cắt HLS mảnh 2 giây ở chỗ riêng. Không deploy, không ghi đè phim nào.</p></div></div>
+ <div class="card"><div class="fld"><label for="labu">Link phim</label><input class="in" id="labu" data-lf="url" placeholder="Drive / Yandex / M3U8 / link file trực tiếp" value="${esc(f.url)}"></div>
+ <div class="fld"><label for="labc">Thử bao nhiêu phút đầu (0 = cả phim, rất lâu)</label><input class="in" id="labc" data-lf="clip" inputmode="numeric" value="${esc(f.clip)}"></div>
+ <div class="fld"><label for="labk">Trần bitrate mỗi mảnh (Mbps)</label><input class="in" id="labk" data-lf="cap" inputmode="decimal" value="${esc(f.cap)}"><small>CDN chạy tốt dưới khoảng 10 Mbps, nên mặc định 8.</small></div>
+ <div class="fld"><label for="labm">Cách cắt</label><select class="in" id="labm" data-lf="modes"><option value="A,B" ${f.modes=="A,B"?"selected":""}>A và B (so sánh)</option><option value="A" ${f.modes=="A"?"selected":""}>A: copy theo keyframe</option><option value="B" ${f.modes=="B"?"selected":""}>B: encode lại, keyframe 2s</option></select></div>
+ <button class="btn pri" data-l="go" ${LAB.busy?"disabled":""}>Chạy thử</button></div><div id="labres"></div>`;
+ labDraw()}
+function labDraw(){
+ const el=$("#labres");if(!el)return;
+ const link=LAB.url?` <a href="${esc(LAB.url)}" target="_blank" rel="noreferrer">Xem log trên GitHub</a>`:"";
+ if(LAB.err){el.innerHTML=`<div class="card"><h2>Lỗi</h2><p class="mut">${esc(LAB.err)}${link}</p></div>`;return}
+ if(LAB.req&&!LAB.res){el.innerHTML=`<div class="card"><h2>Đang chạy</h2><p class="mut">${LAB.status=="in_progress"?"GitHub đang tải và cắt thử":"Đang chờ GitHub nhận việc"}. Thường mất vài phút, trang tự cập nhật.${link}</p></div>`;return}
+ const r=LAB.res;if(!r){el.innerHTML="";return}
+ const sr=r.source||{},pk=Object.keys(sr).find(k=>k.startsWith("video_peak_")),ok=(r.results||[]).filter(x=>!x.error),bad=(r.results||[]).filter(x=>x.error);
+ const info=[["Codec",sr.codec+" "+(sr.size||"")],["Thời lượng (s)",sr.duration_s],["Bitrate hình TB (Mbps)",sr.video_avg_mbps],["Bitrate hình đỉnh 2s (Mbps)",pk?sr[pk]:"?"],["GOP ngắn/TB/dài (s)",[sr.gop_min_s,sr.gop_avg_s,sr.gop_max_s].join(" / ")],["Tiếng",(sr.audio||[]).join(", ")||"không có"]];
+ const rows=LABROWS.map(([k,n])=>`<tr><td>${esc(n)}</td>${ok.map(x=>`<td>${esc(k=="dur_min"?x.dur_min+" / "+x.dur_max:x[k])}</td>`).join("")}</tr>`).join("");
+ el.innerHTML=`<div class="card"><h2>Nguồn</h2>${info.map(([a,b])=>`<p class="mut"><b>${esc(a)}:</b> ${esc(b)}</p>`).join("")}</div>
+ <div class="card"><h2>So sánh A / B</h2><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">Chỉ số</th>${ok.map(x=>`<th style="text-align:left">Cách ${esc(x.mode)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>${bad.map(x=>`<p class="mut">Cách ${esc(x.mode)} lỗi: ${esc(x.error)}</p>`).join("")}</div>
+ <div class="card"><h2>Kết luận sơ bộ</h2>${(r.verdict||[]).map(v=>`<p class="mut">${esc(v)}</p>`).join("")}${link?`<p class="mut">${link}</p>`:""}</div>`}
+async function labPoll(){
+ if(!LAB.req||LAB.res||LAB.err||document.hidden)return;
+ try{const d=await call("/api/seglab?req="+LAB.req);LAB.status=d.status;LAB.url=d.url||LAB.url;
+  if(d.status=="completed"){if(d.report)LAB.res=d.report;else LAB.err=d.error||"Không có báo cáo";LAB.busy=false}}
+ catch(e){if(Date.now()-LAB.since>120000){LAB.err=e.message;LAB.busy=false}}
+ if(S.tab=="seglab"){const b=$('[data-l="go"]');if(b)b.disabled=LAB.busy;labDraw()}}
+setInterval(labPoll,8000);
+document.addEventListener("input",e=>{const t=e.target.closest("[data-lf]");if(t)LAB.form[t.dataset.lf]=t.value});
+document.addEventListener("click",async e=>{const t=e.target.closest('[data-l="go"]');if(!t||t.disabled)return;
+ const f=LAB.form;t.disabled=true;LAB.busy=true;LAB.res=null;LAB.err="";LAB.url="";LAB.status="";
+ try{const d=await call("/api/seglab","POST",{url:f.url,clip:+f.clip,cap:+f.cap,modes:f.modes});LAB.req=d.req;LAB.since=Date.now();say("Đã gửi. Lab đang chạy trên GitHub.")}
+ catch(er){LAB.busy=false;LAB.req="";say(er.message);t.disabled=false}
+ labDraw()});
 function pBench(){
  bNorm();
  $("#page").innerHTML=`<div class="head"><div><h1>CDN Speed Benchmark</h1><p>Đo trực tiếp từ trình duyệt này tới site Pages. Chỉ chạy khi bạn bấm Start.</p></div></div><div id="bcfg"></div><div id="bres"></div>`;

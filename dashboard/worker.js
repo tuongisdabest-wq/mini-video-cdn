@@ -398,6 +398,30 @@ async function api(req, env, path) {
     if (!hit) return json({ error: "Không lấy được danh sách file (không có peer?). Xem log job magnet-list trên GitHub" }, 422);
     return json({ status: "completed", list: JSON.parse(hit[1]) });
   }
+  if (path === "/api/seglab" && method === "POST") {   // HLS Segment Lab: chạy riêng, không đụng pipeline production
+    const raw = String(body.url || "").trim();
+    if (!/^https?:\/\/\S+/i.test(raw) || raw.length > 2000) return json({ error: "Cần link http(s): Drive, Yandex Disk, M3U8 hoặc file trực tiếp" }, 400);
+    const clip = Number.isInteger(+body.clip) && +body.clip >= 0 && +body.clip <= 30 ? +body.clip : 5;
+    const cap = +body.cap >= 1 && +body.cap <= 20 ? +body.cap : 8;
+    const modes = ["A,B", "A", "B"].includes(body.modes) ? body.modes : "A,B";
+    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+    await gh(env, "workflows/seg-lab.yml/dispatches", { ref: env.GH_REF || "main", inputs: { source_url: raw, clip_minutes: String(clip), cap_mbps: String(cap), modes, req: id } });
+    return json({ req: id });
+  }
+  if (path === "/api/seglab" && method === "GET") {
+    const id = new URL(req.url).searchParams.get("req") || "";
+    if (!/^[a-f0-9]{8}$/.test(id)) return json({ error: "Mã yêu cầu không hợp lệ" }, 400);
+    const r = ((await gh(env, "workflows/seg-lab.yml/runs?per_page=15")).workflow_runs || []).find((x) => x.display_title === `seg-lab [${id}]`);
+    if (!r) return json({ status: "queued" });
+    if (r.status !== "completed") return json({ status: r.status, url: r.html_url });
+    const job = ((await gh(env, `runs/${r.id}/jobs`)).jobs || [])[0];
+    const log = job ? await ghRepo(env, `actions/jobs/${job.id}/logs`, undefined, true) : "";
+    const hit = [...log.matchAll(/VCDN_SEGLAB (\{.*\})\s*$/gm)].at(-1);
+    if (!hit) return json({ status: "completed", url: r.html_url, error: `Lab không ra báo cáo (kết quả: ${r.conclusion || "?"}). Xem log trên GitHub` });
+    let report;
+    try { report = JSON.parse(hit[1]); } catch { return json({ status: "completed", url: r.html_url, error: "Báo cáo không đọc được" }); }
+    return json({ status: "completed", url: r.html_url, report });
+  }
   if (path === "/api/torrent" && method === "POST") {
     if (!env.PIKPAK) throw new Error("Chưa gắn KV PIKPAK");
     const data = String(body.data || "");
