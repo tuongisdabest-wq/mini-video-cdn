@@ -719,6 +719,9 @@ def source_url():
     else:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         raw = (event.get("inputs", {}).get("source_url") or "").strip()
+        if os.environ.get("FILE_INDEX"):   # đợt nhiều link: lấy đúng link của máy này
+            from registry import links
+            raw = links(event.get("inputs", {}).get("source_urls"))[int(os.environ["FILE_INDEX"])]
     if not raw:
         return "", None, None, ""
     if re.fullmatch(r"torrent:[a-f0-9]{32}", raw):
