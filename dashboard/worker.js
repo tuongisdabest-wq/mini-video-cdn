@@ -167,6 +167,39 @@ async function registry(env, body) {
   return json({ batch_id: batch, expected_count: results.length, counts, files: results });
 }
 
+const SCAN_ID = /^[a-f0-9]{8}$/;
+const SCAN_MAX = 40;   // số magnet tối đa một lần quét (khớp scripts/magnet_scan.py)
+const SCAN_TTL = 7 * 86400;
+const runnerOk = async (req, env) => {   // runner GitHub xác thực bằng mật khẩu dashboard; sai thì trả Response lỗi
+  const key = (/^Bearer (.+)$/.exec(req.headers.get("authorization") || "") || [])[1] || "";
+  if ((await sign(env, "p" + key)) === (await sign(env, "p" + env.ADMIN_PASSWORD))) return null;
+  if (env.LIMITER && !(await env.LIMITER.limit({ key: "r" + (req.headers.get("cf-connecting-ip") || "?") })).success) return json({ error: "Thử quá nhiều lần" }, 429);
+  return json({ error: "Sai khóa" }, 401);
+};
+// Runner gửi kết quả từng magnet: file .torrent nằm ở KV torrent:<khóa> (job tải tập dùng lại), tóm tắt ở mscan:<mã>:<số thứ tự>
+async function scanStore(env, b) {
+  if (!env.PIKPAK) return json({ error: "Chưa gắn KV PIKPAK" }, 503);
+  const req = String(b.req || ""), n = Number(b.n);
+  if (!SCAN_ID.test(req) || !Number.isInteger(n) || n < 0 || n >= SCAN_MAX) return json({ error: "Dữ liệu không hợp lệ" }, 400);
+  if (!(await env.PIKPAK.get("mscan:" + req))) return json({ error: "Không có yêu cầu quét này" }, 404);
+  let item;
+  if (b.ok === true) {
+    const data = String(b.torrent || "");
+    let first = "";
+    try { first = atob(data).slice(0, 1); } catch { /* báo lỗi ở dưới */ }
+    if (first !== "d" || data.length > SUB_MAX_B64) item = { ok: false, error: "File .torrent không hợp lệ hoặc quá lớn" };
+    else {
+      const key = crypto.randomUUID().replace(/-/g, "");
+      await env.PIKPAK.put("torrent:" + key, data, { expirationTtl: SCAN_TTL });
+      const files = (Array.isArray(b.files) ? b.files : []).slice(0, 300)
+        .map((f) => ({ i: Number(f.i) | 0, path: String(f.path || "").slice(0, 200), size: Number(f.size) || 0, video: f.video === true }));
+      item = { ok: true, name: String(b.name || "").slice(0, 200), total: Number(b.total) || 0, count: Number(b.count) || files.length, files, src: "torrent:" + key };
+    }
+  } else item = { ok: false, error: String(b.error || "Không lấy được metadata").slice(0, 200) };
+  await env.PIKPAK.put(`mscan:${req}:${n}`, JSON.stringify(item), { expirationTtl: SCAN_TTL });
+  return json({ ok: true });
+}
+
 async function api(req, env, path) {
   const method = req.method;
   if (path === "/api/runner/registry" && method === "POST") {
@@ -176,6 +209,11 @@ async function api(req, env, path) {
       return json({ error: "Sai khóa" }, 401);
     }
     return registry(env, await req.json().catch(() => ({})));
+  }
+  if (path === "/api/runner/meta" && method === "POST") {
+    const denied = await runnerOk(req, env);
+    if (denied) return denied;
+    return scanStore(env, await req.json().catch(() => ({})));
   }
   if (method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) return json({ error: "Sai nguồn gửi" }, 403);
   const body = method === "POST" ? await req.json().catch(() => ({})) : {};
@@ -316,6 +354,32 @@ async function api(req, env, path) {
     await run(env, { action: "add", source_file: d.src, video_id: d.id, title: d.title, category: d.category, max_height: "native", mode: "auto", on_reencode: "skip", album, ...(d.no_subs ? { no_subs: "true" } : {}), ...(d.sub_ops ? { sub_ops: d.sub_ops } : {}) });
     decisionCache.delete(r.id);   // đọc lại ở lần xem sau (thẻ ẩn nhờ run mới cùng mã video)
     return json({ ok: true, id: d.id });
+  }
+  if (path === "/api/magnet/scan" && method === "POST") {   // dán nhiều magnet: một run lấy metadata cả đợt
+    if (!env.PIKPAK) throw new Error("Chưa gắn KV PIKPAK");
+    const seen = new Set(), urls = [];
+    for (const raw of Array.isArray(body.urls) ? body.urls : []) {
+      const u = String(raw || "").trim(), m = MAGNET.exec(u);
+      if (!m || u.length > 4000) return json({ error: "Magnet không hợp lệ (cần magnet:?xt=urn:btih:...)" }, 400);
+      const k = m[1].toLowerCase();
+      if (!seen.has(k)) { seen.add(k); urls.push(u); }
+    }
+    if (!urls.length || urls.length > SCAN_MAX) return json({ error: `Cần từ 1 đến ${SCAN_MAX} magnet` }, 400);
+    if (urls.join("\n").length > 60000) return json({ error: "Tổng độ dài các magnet quá lớn, hãy chia làm nhiều lần" }, 400);   // giới hạn input workflow_dispatch
+    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+    await env.PIKPAK.put("mscan:" + id, JSON.stringify({ count: urls.length, at: Date.now() }), { expirationTtl: SCAN_TTL });
+    await gh(env, "workflows/magnet-scan.yml/dispatches", { ref: env.GH_REF || "main", inputs: { source_urls: urls.join("\n"), req: id } });
+    return json({ req: id, count: urls.length, urls });
+  }
+  if (path === "/api/magnet/scan" && method === "GET") {   // ?req=<mã>&have=0,2: chỉ trả các số thứ tự chưa có
+    const q = new URL(req.url).searchParams, id = q.get("req") || "";
+    if (!SCAN_ID.test(id) || !env.PIKPAK) return json({ error: "Mã yêu cầu không hợp lệ" }, 400);
+    const head = await env.PIKPAK.get("mscan:" + id);
+    if (!head) return json({ error: "Kết quả quét đã hết hạn, hãy lấy thông tin lại" }, 404);
+    const { count } = JSON.parse(head), have = new Set((q.get("have") || "").split(",").filter(Boolean).map(Number)), items = {};
+    await Promise.all(Array.from({ length: count }, (_, n) => n).filter((n) => !have.has(n))
+      .map(async (n) => { const v = await env.PIKPAK.get(`mscan:${id}:${n}`); if (v) items[n] = JSON.parse(v); }));
+    return json({ count, items });
   }
   if (path === "/api/magnet/list" && method === "POST") {
     const url = String(body.url || "").trim();

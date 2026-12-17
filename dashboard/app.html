@@ -100,6 +100,7 @@ textarea.in{min-height:130px;resize:vertical;font:inherit;padding-top:12px;white
 .mgs{display:flex;gap:4px;margin:12px 0;font-size:12px;color:var(--mut)}.mgs i{flex:1;font-style:normal;border-top:3px solid var(--line);padding-top:4px}.mgs i.on{border-color:var(--acc);color:var(--acc)}
 .mgn{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.mgn div{border:1px solid var(--line);border-radius:8px;padding:8px;color:var(--mut)}.mgn b{display:block;font-size:22px;color:var(--fg,inherit)}
 .mgc progress{width:100%;accent-color:var(--acc)}
+.mgc textarea{width:100%;padding:10px;margin:6px 0;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit;font:inherit;resize:vertical}details.mgc>summary{cursor:pointer;margin-bottom:6px}
 .lkadd,.lkbulk{display:flex;gap:8px}.lkbulk{margin-top:10px}.lkadd .in,.lkbulk .in{flex:1;min-width:0}
 #lks{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:8px}
 #lks li{display:grid;grid-template-columns:28px minmax(0,1fr) 32px;gap:10px;padding:10px;border:1px solid var(--line);border-radius:12px}
@@ -340,12 +341,20 @@ async function loadSheet(){const id=S.sheet?.id;if(!id)return;try{const d=await 
 
 /* ---------- khung, định tuyến ---------- */
 /* ---- Magnet ---- */
-const MG={url:"",req:"",list:null,sel:new Set(),ep:{},name:"",type:"single",title:"",cat:"normal",h:"720",re:"ask",msg:"",prog:{}};
+const MG={urls:"",scans:[],groups:[],seq:0,boot:0,dirty:0,cat:"normal",h:"720",re:"ask",msg:"",prog:{}};   // mỗi magnet/torrent là một nhóm (group); mỗi lần quét là một scan
 const mb=n=>n>=1e9?(n/1e9).toFixed(1)+" GB":Math.round(n/1e6)+" MB";
 const mgOpt=(o,v)=>o.map(([k,n])=>`<option value="${k}"${k==v?" selected":""}>${n}</option>`).join("");
+const mgG=id=>MG.groups.find(g=>g.id==id);
+const mgBt=u=>((/btih:([a-z0-9]+)/i.exec(u||"")||[])[1]||"").toLowerCase();
+const mgSave=()=>{try{localStorage.setItem("cdnmini.mgscans",JSON.stringify(MG.scans.filter(s=>s.gone.size<s.urls.length).map(s=>({req:s.req,urls:s.urls,gone:[...s.gone]}))))}catch{}};
+function mgRestore(){try{for(const s of JSON.parse(localStorage.getItem("cdnmini.mgscans")||"[]")){
+  if(!/^[a-f0-9]{8}$/.test(s.req)||!Array.isArray(s.urls)||(s.gone||[]).length>=s.urls.length)continue;
+  const sc={req:s.req,urls:s.urls,gone:new Set(s.gone||[]),got:new Set(s.gone||[]),seq:++MG.seq};MG.scans.push(sc);mgPoll(sc)}}catch{}}
 function pMagnet(first){
+ if(!MG.boot){MG.boot=1;mgRestore()}
  if(first||!$("#mgj")){$("#page").innerHTML=`<div class="head"><div><h1>Magnet</h1><p>Chỉ dùng torrent bạn có quyền tải và phân phối.</p></div></div>
- <div class="mgc"><input id="mgu" placeholder="Dán magnet:?xt=urn:btih:…" value="${esc(MG.url)}"><button class="btn pri" data-mg="list">Lấy danh sách file</button> <label class="btn">Chọn file .torrent<input type="file" id="mgtf" accept=".torrent,application/x-bittorrent" hidden></label></div>
+ <div class="mgc"><textarea id="mgu" rows="4" placeholder="Dán một hoặc nhiều magnet:?xt=urn:btih:… (mỗi dòng một cái, hoặc dán liền nhau)">${esc(MG.urls)}</textarea>
+ <button class="btn pri" data-mg="scan">Lấy thông tin</button> <label class="btn">Chọn file .torrent<input type="file" id="mgtf" accept=".torrent,application/x-bittorrent" multiple hidden></label> <button class="btn" data-mg="clear">Xóa danh sách</button></div>
  <div id="mgl"></div><div class="mg"><div id="mgj"></div><div id="mgr"></div></div>`;mgList()}
  mgJobs();mgProg()}
 // rút gọn giữa tên file, luôn giữ số tập và đuôi; chạm vào để xem đủ
@@ -365,14 +374,15 @@ function mgTorrent(buf){let p=0;const td=new TextDecoder(),str=v=>td.decode(v);
  const files=(i.files||[{length:i.length}]).map((f,k)=>{const path=i.files?[name,...(f["path.utf-8"]||f.path).map(str)].join("/"):name;
   if(!Number.isFinite(f.length))throw 0;return{i:k+1,path,size:f.length,video:/\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|wmv|flv|mpg|mpeg)$/i.test(path)}});
  return{name,count:files.length,total:files.reduce((a,f)=>a+f.size,0),files}}
-document.addEventListener("change",async e=>{if(e.target.id!="mgtf")return;const file=e.target.files[0];e.target.value="";if(!file)return;
- await act(async()=>{if(file.size>2e6)throw new Error("File .torrent tối đa 2 MB");
-  const buf=new Uint8Array(await file.arrayBuffer());let list;
-  try{list=mgTorrent(buf)}catch{throw new Error("Không đọc được file .torrent này")}
-  if(!list.files.some(f=>f.video))throw new Error("Torrent không có file video");
-  let bin="";for(let k=0;k<buf.length;k+=32768)bin+=String.fromCharCode(...buf.subarray(k,k+32768));
-  const d=await call("/api/torrent","POST",{data:btoa(bin)});
-  MG.req="";MG.src=d.src;MG.msg="";mgInit(list);mgList()},"Đã đọc file torrent.")});
+document.addEventListener("change",async e=>{if(e.target.id!="mgtf")return;const files=[...e.target.files];e.target.value="";if(!files.length)return;
+ await act(async()=>{try{for(const file of files){
+   if(file.size>2e6)throw new Error(file.name+": file .torrent tối đa 2 MB");
+   const buf=new Uint8Array(await file.arrayBuffer());let list;
+   try{list=mgTorrent(buf)}catch{throw new Error(file.name+": không đọc được file .torrent này")}
+   if(!list.files.some(f=>f.video))throw new Error(file.name+": torrent không có file video");
+   let bin="";for(let k=0;k<buf.length;k+=32768)bin+=String.fromCharCode(...buf.subarray(k,k+32768));
+   const d=await call("/api/torrent","POST",{data:btoa(bin)}),g={id:"t"+(++MG.seq),ord:1e9+MG.seq,url:"",ok:true,src:d.src,list,sel:new Set(),ep:{},type:"single",title:"",name:"",open:false};
+   mgInit(g);MG.groups.push(g)}}finally{mgList()}},"Đã đọc file torrent.")});
 const mgStem=p=>p.split("/").pop().replace(/\.[^.]+$/,"").toLowerCase();
 const isSub=f=>/\.(srt|vtt|ass|ssa)$/i.test(f.path);
 function mgNum(text){
@@ -386,48 +396,67 @@ function mgNum(text){
 function mgInfo(path){const parts=path.split("/"),n=mgNum(parts.at(-1).replace(/\.[^.]+$/,""));
  for(const d of parts.slice(0,-1).reverse()){const x=mgNum(d);n.s=n.s||x.s}
  return{s:n.s||1,e:n.e}}
-function mgPair(){const vids=MG.list.files.filter(f=>f.video),out=new Map(vids.map(v=>[v.i,[]])),lost=[];
- for(const f of MG.list.files.filter(isSub)){
+function mgPair(g){const vids=g.list.files.filter(f=>f.video),out=new Map(vids.map(v=>[v.i,[]])),lost=[];
+ for(const f of g.list.files.filter(isSub)){
   const parts=f.path.split("/"),names=[mgStem(f.path),...parts.slice(0,-1).map(x=>x.toLowerCase())];
   let hit=vids.length==1?vids[0]:vids.filter(v=>{const s=mgStem(v.path);return names.some(n=>n==s||(n.startsWith(s)&&/^[ ._\-\[(]/.test(n.slice(s.length))))}).sort((a,b)=>mgStem(b.path).length-mgStem(a.path).length)[0];
   if(!hit){let k=mgNum(mgStem(f.path));if(!k.e&&parts.length>1)k=mgNum(parts.at(-2));
-   const c=k.e?vids.filter(v=>{const x=MG.ep[v.i];return x.e==k.e&&(!k.s||x.s==k.s)}):[];if(c.length==1)hit=c[0]}
+   const c=k.e?vids.filter(v=>{const x=g.ep[v.i];return x.e==k.e&&(!k.s||x.s==k.s)}):[];if(c.length==1)hit=c[0]}
   hit&&out.get(hit.i).length<12?out.get(hit.i).push(f):lost.push(f)}
  return{out,lost}}
-const mgHas=i=>MG.type=="series"&&S.films.some(f=>f.group?.type=="series"&&slug(f.group.name)==slug(MG.name)&&f.season==MG.ep[i].s&&f.episode==MG.ep[i].e);
-function mgInit(list){const v=list.files.filter(f=>f.video);
- MG.list=list;MG.ep=Object.fromEntries(v.map(f=>[f.i,mgInfo(f.path)]));
- const series=v.filter(f=>MG.ep[f.i].e).length>1;
- MG.type=series?"series":"single";if(series)MG.re="auto";
+const mgHas=(g,i)=>g.type=="series"&&S.films.some(f=>f.group?.type=="series"&&slug(f.group.name)==slug(g.name)&&f.season==g.ep[i].s&&f.episode==g.ep[i].e);
+function mgInit(g){const list=g.list,v=list.files.filter(f=>f.video);
+ g.ep=Object.fromEntries(v.map(f=>[f.i,mgInfo(f.path)]));
+ const series=v.filter(f=>g.ep[f.i].e).length>1;
+ g.type=series?"series":"single";if(series)MG.re="auto";
  const big=[...v].sort((a,b)=>b.size-a.size)[0];
- MG.sel=new Set(series?v.filter(f=>MG.ep[f.i].e).slice(0,30).map(f=>f.i):big?[big.i]:[]);
- MG.title=big?mgName(big.path):"";
- MG.name=series?list.name.replace(/\[[^\]]*\]|\([^)]*\)/g," ").replace(/[._]+/g," ").replace(/\b(s\d{1,2}|season ?\d+|\d{3,4}p)\b.*$/i,"").trim():"";
- mgSkip()}
-function mgSkip(){for(const i of [...MG.sel])if(mgHas(i))MG.sel.delete(i)}
-function mgList(){const e=$("#mgl");if(!e)return;const l=MG.list;
- if(!l){e.innerHTML=MG.msg?`<div class="mgc">${esc(MG.msg)}</div>`:"";return}
- const {out,lost}=mgPair(),ser=MG.type=="series";
- e.innerHTML=`<div class="mgc"><b>${esc(l.name)}</b><div>${l.count} file, ${mb(l.total)}</div>
- <select id="mgk">${mgOpt([["series","Phim bộ"],["single","Tự nhận diện"],["movie","Điện ảnh"],["video","Video thường"]],MG.type)}</select>
- ${ser?`<input id="mgnm" placeholder="Tên bộ phim" value="${esc(MG.name)}">`:MG.sel.size==1?`<input id="mgt" placeholder="Tên phim" value="${esc(MG.title)}">`:""}
- <div><button class="btn" data-mg="all">Chọn tất cả</button> <button class="btn" data-mg="none">Bỏ chọn</button> Đã chọn ${MG.sel.size}/30</div>
- ${l.files.filter(f=>f.video).map(f=>`<div><label class="mgf"><input type="checkbox" data-pick="${f.i}"${MG.sel.has(f.i)?" checked":""}><span>${mgShort(f.path)}</span><em>${mb(f.size)}</em></label>
- ${ser?`<div>Season <input type="number" min="1" style="width:64px" data-s="${f.i}" value="${MG.ep[f.i].s}"> Tập <input type="number" min="1" style="width:72px" data-e="${f.i}" value="${MG.ep[f.i].e||""}">${mgHas(f.i)?' <span class="bad">Đã có trong bộ</span>':""}</div>`:""}
+ g.sel=new Set(series?v.filter(f=>g.ep[f.i].e).slice(0,30).map(f=>f.i):big?[big.i]:[]);
+ g.title=big?mgName(big.path):"";
+ g.name=series?list.name.replace(/\[[^\]]*\]|\([^)]*\)/g," ").replace(/[._]+/g," ").replace(/\b(s\d{1,2}|season ?\d+|\d{3,4}p)\b.*$/i,"").trim():"";
+ mgSkip(g)}
+function mgSkip(g){for(const i of [...g.sel])if(mgHas(g,i))g.sel.delete(i)}
+const mgSelB=g=>g.list.files.filter(f=>g.sel.has(f.i)).reduce((a,f)=>a+f.size,0);
+function mgStat(){const ok=MG.groups.filter(g=>g.ok),bad=MG.groups.length-ok.length,pend=MG.scans.reduce((a,s)=>a+s.urls.length-s.got.size,0),
+ vids=ok.reduce((a,g)=>a+g.list.files.filter(f=>f.video).length,0),size=ok.reduce((a,g)=>a+g.list.total,0),sel=ok.reduce((a,g)=>a+g.sel.size,0),selB=ok.reduce((a,g)=>a+mgSelB(g),0);
+ return(MG.msg?`<span class="bad">${esc(MG.msg)}</span><br>`:"")+(pend?`Đang lấy metadata, còn ${pend} magnet (thường 1 đến 6 phút)…<br>`:"")
+  +(ok.length||bad?`<b>${ok.length} magnet</b>: ${vids} file video, ${mb(size)}${bad?`, <span class="bad">${bad} lỗi</span>`:""}<br>Đã chọn ${sel} tập (${mb(selB)})`:"")}
+function mgGrp(g){const l=g.list,vids=l.files.filter(f=>f.video),{out,lost}=mgPair(g),ser=g.type=="series",n=g.sel.size,k=`data-g="${esc(g.id)}"`;
+ return `<details class="mgc" ${k}${g.open?" open":""}><summary><b>${esc(l.name)}</b><div>${vids.length} video / ${l.count} file, ${mb(l.total)} · chọn ${n}${n?" ("+mb(mgSelB(g))+")":""}</div></summary>
+ <select ${k} data-k="type">${mgOpt([["series","Phim bộ"],["single","Tự nhận diện"],["movie","Điện ảnh"],["video","Video thường"]],g.type)}</select>
+ ${ser?`<input ${k} data-k="name" placeholder="Tên bộ phim" value="${esc(g.name)}">`:n==1?`<input ${k} data-k="title" placeholder="Tên phim" value="${esc(g.title)}">`:""}
+ <div><button class="btn" data-mg="all" ${k}>Chọn tất cả</button> <button class="btn" data-mg="none" ${k}>Bỏ chọn</button> Đã chọn ${n}/30</div>
+ ${vids.map(f=>`<div><label class="mgf"><input type="checkbox" ${k} data-pick="${f.i}"${g.sel.has(f.i)?" checked":""}><span>${mgShort(f.path)}</span><em>${mb(f.size)}</em></label>
+ ${ser?`<div>Season <input type="number" min="1" style="width:64px" ${k} data-s="${f.i}" value="${g.ep[f.i].s}"> Tập <input type="number" min="1" style="width:72px" ${k} data-e="${f.i}" value="${g.ep[f.i].e||""}">${mgHas(g,f.i)?' <span class="bad">Đã có trong bộ</span>':""}</div>`:""}
  ${out.get(f.i).map(x=>`<small style="display:block">+ sub: ${mgShort(x.path)}</small>`).join("")}</div>`).join("")}
- ${lost.length?`<p class="bad">Sub không ghép được, sẽ bỏ: ${lost.map(x=>mgShort(x.path)).join(", ")}</p>`:""}
- <select id="mgc">${mgOpt([["long","Loại: long"],["normal","Loại: normal"],["sensitive","Loại: sensitive"]],MG.cat)}</select>
+ ${lost.length?`<p class="bad">Sub không ghép được, sẽ bỏ: ${lost.map(x=>mgShort(x.path)).join(", ")}</p>`:""}</details>`}
+const mgBad=g=>`<div class="mgc"><b class="bad">Lỗi</b> magnet …${esc(mgBt(g.url).slice(0,8))}<div>${esc(g.error)}</div><button class="btn" data-mg="retry" data-g="${esc(g.id)}">Thử lại</button> <button class="btn" data-mg="drop" data-g="${esc(g.id)}">Bỏ</button></div>`;
+function mgList(){const e=$("#mgl");if(!e)return;MG.dirty=0;
+ const ok=MG.groups.filter(g=>g.ok),bad=MG.groups.filter(g=>!g.ok),sel=ok.reduce((a,g)=>a+g.sel.size,0),selB=ok.reduce((a,g)=>a+mgSelB(g),0);
+ if(!MG.groups.length&&!MG.scans.length&&!MG.msg){e.innerHTML="";return}
+ e.innerHTML=`<div class="mgc" id="mgs">${mgStat()}</div>${ok.map(mgGrp).join("")}${bad.map(mgBad).join("")}
+ ${ok.length?`<div class="mgc"><select id="mgc">${mgOpt([["long","Loại: long"],["normal","Loại: normal"],["sensitive","Loại: sensitive"]],MG.cat)}</select>
  <select id="mgh">${mgOpt([["720","720p"],["1080","1080p"],["native","Giữ độ phân giải gốc"]],MG.h)}</select>
  <select id="mgre">${mgOpt([["auto","Khi phải mã hóa lại: tự mã hóa"],["ask","Hỏi tôi (mất sub rời)"],["skip","Bỏ qua"]],MG.re)}</select>
- <button class="btn pri" data-mg="add">Thêm vào hàng đợi</button></div>`}
+ <button class="btn pri" data-mg="add">Thêm ${sel} tập vào hàng đợi${sel?" ("+mb(selB)+")":""}</button></div>`:""}`}
+// đang gõ trong ô nhập thì không vẽ lại (mất con trỏ): chỉ cập nhật dòng trạng thái, vẽ lại khi gõ xong
+const mgTyping=()=>{const a=document.activeElement;return !!(a&&$("#mgl")?.contains(a)&&a.matches("input:not([type=checkbox]),select,textarea"))};
+function mgDraw(){if(mgTyping()){MG.dirty=1;const s=$("#mgs");if(s)s.innerHTML=mgStat();return}mgList()}
+document.addEventListener("focusout",()=>{if(MG.dirty)setTimeout(()=>{if(MG.dirty&&!mgTyping())mgList()},60)});
+document.addEventListener("toggle",e=>{const g=e.target.tagName=="DETAILS"&&e.target.dataset.g?mgG(e.target.dataset.g):null;if(g)g.open=e.target.open},true);
+function mgDrop(g){MG.groups=MG.groups.filter(x=>x!==g);if(g.sc){g.sc.gone.add(g.n);if(g.sc.gone.size>=g.sc.urls.length)MG.scans=MG.scans.filter(s=>s!==g.sc)}}
+function mgAdd(sc,i,it){const g={id:sc.req+":"+i,sc,n:i,ord:sc.seq*100+i,url:sc.urls[i],ok:!!it.ok,error:it.error||""};
+ if(g.ok){Object.assign(g,{src:it.src,list:{name:it.name,total:it.total,count:it.count,files:it.files},sel:new Set(),ep:{},type:"single",title:"",name:"",open:false});mgInit(g)}
+ MG.groups.push(g);MG.groups.sort((a,b)=>a.ord-b.ord)}
 const mgName=p=>p.split("/").pop().replace(/\.[^.]+$/,"").replace(/[._]+/g," ");
-async function mgWait(req,n=0){if(req!=MG.req)return;
- try{const d=await call("/api/magnet/list?req="+req);
-  if(req!=MG.req)return;
-  if(d.list){mgInit(d.list);MG.msg="";return mgList()}
-  if(n>180){MG.msg="Quá 15 phút chưa có kết quả, xem job magnet-list trên GitHub.";return mgList()}
- }catch(x){MG.msg=x.message;return mgList()}
- setTimeout(()=>mgWait(req,n+1),5000)}
+async function mgPoll(sc,tries=0,errs=0){
+ if(!MG.scans.includes(sc))return;
+ try{const d=await call("/api/magnet/scan?req="+sc.req+"&have="+[...sc.got].join(","));errs=0;let fresh=0;
+  for(const [k,it] of Object.entries(d.items)){const i=+k;if(sc.got.has(i))continue;sc.got.add(i);mgAdd(sc,i,it);fresh++}
+  if(sc.got.size>=sc.urls.length){mgSave();return mgDraw()}
+  if(tries>400){for(let i=0;i<sc.urls.length;i++)if(!sc.got.has(i)){sc.got.add(i);mgAdd(sc,i,{ok:false,error:"Quá 25 phút chưa có kết quả, xem job magnet-scan trên GitHub"})}return mgDraw()}
+  if(fresh)mgDraw();else{const s=$("#mgs");if(s)s.innerHTML=mgStat()}
+ }catch(x){if(/hết hạn/.test(x.message)||++errs>5){MG.msg=x.message;MG.scans=MG.scans.filter(s=>s!==sc);mgSave();return mgDraw()}}
+ setTimeout(()=>mgPoll(sc,tries+1,errs),4000)}
 function mgCard(j,p){
  const step=st(j)=="ok"?5:p.stage=="done"?(/deploy|pages|site/i.test(j.step||"")?4:3):p.stage=="download"?2:p.stage=="peers"?1:0;
  const box=(v,n)=>`<div><b>${v}</b>${n}</div>`;
@@ -442,24 +471,46 @@ function mgJobs(){if(!$("#mgj"))return;
  $("#mgr").innerHTML='<div class="mgc"><b>Gần đây</b>'+(all.filter(j=>!run.includes(j)).map(j=>`<div class="mgf"><span>${esc(ttl(j))}<br>${st(j)=="ok"?'<span class="ok">Hoàn tất</span>':st(j)=="ask"?'<a href="#hang-doi">Cần quyết định</a>':st(j)=="cancel"?"Đã hủy":`<a class="bad" href="${esc(j.url)}" target="_blank" rel="noopener">Lỗi: ${esc(MG.prog[vid(j)].reason||"xem log")}</a>`}</span></div>`).join("")||"<p>Chưa có.</p>")+"</div>"}
 async function mgProg(){const ids=S.jobs.filter(j=>kind(j)=="add").map(vid).filter(Boolean);
  if(!ids.length)return;try{MG.prog=await call("/api/magnet/progress?ids="+ids.join(","));mgJobs()}catch{}}
-document.addEventListener("input",e=>{const k={mgu:"url",mgt:"title",mgnm:"name",mgk:"type",mgc:"cat",mgh:"h",mgre:"re"}[e.target.id];if(k)MG[k]=e.target.value});
-document.addEventListener("change",e=>{const d=e.target.dataset,id=e.target.id;
- if(d.pick){e.target.checked?MG.sel.add(+d.pick):MG.sel.delete(+d.pick);if(MG.sel.size==1)MG.title=mgName(MG.list.files.find(f=>MG.sel.has(f.i)).path)}
- else if(d.s)MG.ep[d.s].s=+e.target.value;else if(d.e)MG.ep[d.e].e=+e.target.value;
- else if(id=="mgk"){if(e.target.value=="series")MG.re="auto";mgSkip()}else if(id=="mgnm")mgSkip();else return;
+document.addEventListener("input",e=>{const t=e.target,d=t.dataset;
+ if(t.id=="mgu")MG.urls=t.value;
+ else if(d.g&&d.k){const g=mgG(d.g);if(g)g[d.k]=t.value}
+ else{const k={mgc:"cat",mgh:"h",mgre:"re"}[t.id];if(k)MG[k]=t.value}});
+document.addEventListener("change",e=>{const t=e.target,d=t.dataset,g=d.g?mgG(d.g):null;
+ if(d.pick&&g){t.checked?g.sel.add(+d.pick):g.sel.delete(+d.pick);if(g.sel.size==1)g.title=mgName(g.list.files.find(f=>g.sel.has(f.i)).path)}
+ else if(d.s&&g)g.ep[d.s].s=+t.value;else if(d.e&&g)g.ep[d.e].e=+t.value;
+ else if(d.k=="type"&&g){g.type=t.value;if(t.value=="series")MG.re="auto";mgSkip(g)}else if(d.k=="name"&&g)mgSkip(g);else return;
  setTimeout(mgList)});
-document.addEventListener("click",async e=>{const t=e.target.closest("[data-mg]");if(!t)return;const a=t.dataset.mg;t.disabled=true;
+document.addEventListener("click",async e=>{const t=e.target.closest("[data-mg]");if(!t)return;const a=t.dataset.mg,g=t.dataset.g?mgG(t.dataset.g):null;t.disabled=true;
+ try{
  if(a=="cancel")await act(async()=>{await call(`/api/jobs/${t.dataset.id}/cancel`,"POST");later()},"Đã gửi lệnh hủy.");
- else if(a=="list")await act(async()=>{const u=MG.url.trim(),d=await call("/api/magnet/list","POST",{url:u});Object.assign(MG,{req:d.req,src:u,list:null,msg:"Đang lấy danh sách file, thường mất 1 đến 6 phút…"});mgList();mgWait(d.req)},"Đã gửi yêu cầu.");
- else if(a=="all"){MG.sel=new Set(MG.list.files.filter(f=>f.video&&!mgHas(f.i)).slice(0,30).map(f=>f.i));mgList()}
- else if(a=="none"){MG.sel.clear();mgList()}
- else await act(async()=>{const ser=MG.type=="series",{out}=mgPair(),ids=[...MG.sel];
-  if(!ids.length||ids.length>30)throw new Error("Chọn từ 1 đến 30 file video");
-  if(ser){if(!MG.name.trim())throw new Error("Cần tên bộ phim");
-   if(ids.some(i=>!MG.ep[i].s||!MG.ep[i].e))throw new Error("Còn file chưa có season hoặc số tập");
-   if(new Set(ids.map(i=>MG.ep[i].s+"x"+MG.ep[i].e)).size<ids.length)throw new Error("Có hai file trùng số tập")}
-  await call("/api/movies","POST",{type:MG.type,links:[MG.src],name:ser?MG.name.trim():"",title:!ser&&ids.length==1?MG.title.trim():"",episodes:ids.map(i=>({file:i,subs:out.get(i).map(x=>x.i),season:MG.ep[i].s,episode:MG.ep[i].e})),category:MG.cat,max_height:MG.h,on_reencode:MG.re,mode:"auto"});
-  MG.list=null;mgList();later()},"Đã thêm vào hàng đợi.");});
+ else if(a=="scan")await act(async()=>{
+  const have=new Set([...MG.groups.filter(x=>x.ok).map(x=>mgBt(x.url)),...MG.scans.flatMap(s=>s.urls.filter((u,i)=>!s.got.has(i)).map(mgBt))]);
+  const all=parseLinks(MG.urls).list.filter(u=>/^magnet:/i.test(u)),urls=all.filter(u=>!have.has(mgBt(u)));
+  if(!all.length)throw new Error("Dán ít nhất một magnet (magnet:?xt=urn:btih:…)");
+  if(!urls.length)throw new Error("Các magnet này đã có trong danh sách");
+  if(urls.length>40)throw new Error("Tối đa 40 magnet mỗi lần, hãy chia làm nhiều lần");
+  const d=await call("/api/magnet/scan","POST",{urls}),sc={req:d.req,urls:d.urls,gone:new Set(),got:new Set(),seq:++MG.seq};
+  MG.scans.push(sc);MG.urls="";const u=$("#mgu");if(u)u.value="";MG.msg="";mgSave();mgList();mgPoll(sc)},"Đã gửi, đang lấy metadata của các magnet.");
+ else if(a=="retry"&&g)await act(async()=>{const d=await call("/api/magnet/scan","POST",{urls:[g.url]}),sc={req:d.req,urls:d.urls,gone:new Set(),got:new Set(),seq:++MG.seq};
+  mgDrop(g);MG.scans.push(sc);mgSave();mgList();mgPoll(sc)},"Đã gửi lại.");
+ else if(a=="drop"&&g){mgDrop(g);mgSave();mgList()}
+ else if(a=="clear"){MG.scans=[];MG.groups=[];MG.msg="";mgSave();mgList()}
+ else if(a=="all"&&g){g.sel=new Set(g.list.files.filter(f=>f.video&&!mgHas(g,f.i)).slice(0,30).map(f=>f.i));mgList()}
+ else if(a=="none"&&g){g.sel.clear();mgList()}
+ else if(a=="add")await act(async()=>{const gs=MG.groups.filter(x=>x.ok&&x.sel.size);if(!gs.length)throw new Error("Chọn ít nhất một file video");
+  // kiểm tra hết mọi nhóm trước khi gửi, để không gửi dở dang vì một lỗi nhập
+  const pl=gs.map(x=>{const ser=x.type=="series",{out}=mgPair(x),ids=[...x.sel],tag=x.list.name.slice(0,40)+": ";
+   if(ids.length>30)throw new Error(tag+"chọn tối đa 30 file mỗi magnet");
+   if(ser){if(!x.name.trim())throw new Error(tag+"cần tên bộ phim");
+    if(ids.some(i=>!x.ep[i].s||!x.ep[i].e))throw new Error(tag+"còn file chưa có season hoặc số tập");
+    if(new Set(ids.map(i=>x.ep[i].s+"x"+x.ep[i].e)).size<ids.length)throw new Error(tag+"có hai file trùng số tập")}
+   return[x,{type:x.type,links:[x.src],name:ser?x.name.trim():"",title:!ser&&ids.length==1?x.title.trim():"",
+    episodes:ids.map(i=>({file:i,subs:out.get(i).map(y=>y.i),season:x.ep[i].s,episode:x.ep[i].e})),category:MG.cat,max_height:MG.h,on_reencode:MG.re,mode:"auto"}]});
+  let done=0;
+  try{for(const [x,b] of pl){await call("/api/movies","POST",b);done++;mgDrop(x)}}
+  catch(err){throw new Error(`Đã thêm ${done}/${pl.length} magnet. ${err.message}`)}
+  finally{mgSave();mgList();later()}},"Đã thêm vào hàng đợi.");
+ }finally{t.disabled=false}});
 const NAV=[["tong-quan","home","Tổng quan"],["magnet","magnet","Magnet"],["hang-doi","list","Hàng đợi"],["thu-vien","film","Thư viện"],["toc-do-cdn","gauge","Tốc độ CDN"]],PAGES={"toc-do-cdn":pBench,"tong-quan":pOver,"hang-doi":pQueue,"thu-vien":pLib,"them-phim":pAdd,"cai-dat":pSet,magnet:pMagnet};
 const TITLE={magnet:"Magnet","tong-quan":"Tổng quan","hang-doi":"Hàng đợi","thu-vien":"Thư viện","them-phim":"Thư viện › Thêm phim","cai-dat":"Cài đặt","toc-do-cdn":"Tốc độ CDN"};
 function nav(){const t=S.tab,c={"hang-doi":S.jobs.filter(j=>st(j)=="run"||st(j)=="wait"||st(j)=="ask").length,"thu-vien":S.films.length};
