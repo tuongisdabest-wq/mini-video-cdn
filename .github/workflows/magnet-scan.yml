@@ -1,0 +1,32 @@
+name: Magnet scan
+run-name: "magnet-scan [${{ inputs.req }}]"
+on:
+  workflow_dispatch:
+    inputs:
+      source_urls:
+        description: "magnet cần lấy metadata, mỗi dòng một magnet, tối đa 40 (chỉ dùng nội dung bạn có quyền tải và phân phối)"
+        required: true
+      req:
+        description: "mã yêu cầu do dashboard tạo"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Cài aria2
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq aria2
+      # Một runner lấy metadata nhiều magnet song song, gửi từng kết quả (danh sách file + file .torrent) về dashboard.
+      - name: Lấy metadata các magnet
+        env:
+          SCAN_LINKS: ${{ inputs.source_urls }}
+          SCAN_REQ: ${{ inputs.req }}
+          SCAN_PARALLEL: ${{ vars.SCAN_PARALLEL }}   # số magnet chạy song song, mặc định 12, tối đa 20
+          DASH_URL: ${{ vars.DASH_URL }}
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+        run: python3 scripts/magnet_scan.py
