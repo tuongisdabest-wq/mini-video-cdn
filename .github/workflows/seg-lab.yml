@@ -1,0 +1,86 @@
+name: HLS Segment Lab
+run-name: "seg-lab [${{ inputs.req }}]"
+# Giai đoạn 1: chỉ đo và cắt thử. KHÔNG deploy Pages, KHÔNG ghi release, KHÔNG đụng pipeline production.
+# Kết quả: bảng báo cáo hiện ngay ở trang chạy (Summary) + file report.md/report.json ở mục Artifacts.
+on:
+  workflow_dispatch:
+    inputs:
+      source_url:
+        description: "Link Google Drive / Yandex Disk công khai, M3U8 (VOD) hoặc link file trực tiếp (giống ô link của pipeline)"
+      clip_minutes:
+        description: "Chỉ thử N phút đầu cho nhanh (0 = cả phim, chạy rất lâu với cách B)"
+        default: "5"
+      cap_mbps:
+        description: "Trần bitrate mỗi mảnh muốn giữ (Mbps). CDN chạy tốt dưới ~10 nên mặc định 8"
+        default: "8"
+      modes:
+        description: "A = copy, B = encode lại, A,B = cả hai"
+        type: choice
+        options: ["A,B", "A", "B"]
+        default: "A,B"
+      req:
+        description: "Mã yêu cầu do dashboard điền (để trống nếu chạy tay)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cài FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Tải video từ link nguồn   # dùng lại fetch.py của pipeline, ra work/input.mp4
+        env:
+          SOURCE_HEADERS: ${{ secrets.SOURCE_HEADERS }}
+          MAX_SOURCE_BYTES: ${{ vars.MAX_SOURCE_BYTES }}
+        run: python3 scripts/fetch.py
+
+      - name: Cắt đoạn thử (nếu chọn)
+        env:
+          CLIP: ${{ inputs.clip_minutes }}
+        run: |
+          if [ "${CLIP:-0}" -gt 0 ] 2>/dev/null; then
+            ffmpeg -hide_banner -loglevel error -y -i work/input.mp4 -t $((CLIP * 60)) \
+              -map 0:v:0 -map 0:a:0? -c copy work/lab_input.mkv
+          else
+            cp work/input.mp4 work/lab_input.mkv
+          fi
+          ls -la work/
+
+      - name: Chạy HLS Segment Lab
+        env:
+          CAP: ${{ inputs.cap_mbps }}
+          MODES: ${{ inputs.modes }}
+        run: python3 scripts/seg_lab.py work/lab_input.mkv --out lab_out --target 2 --cap-mbps "$CAP" --modes "$MODES"
+
+      - name: Gửi kết quả cho dashboard   # một dòng JSON gọn; dashboard đọc lại từ log job
+        run: |
+          python3 - <<'PY'
+          import json
+          d = json.load(open("lab_out/report.json"))
+          for r in d.get("results", []):
+              r.pop("dir", None)
+          print("VCDN_SEGLAB " + json.dumps(d, ensure_ascii=False, separators=(",", ":")))
+          PY
+
+      - name: Đưa báo cáo lên trang chạy
+        if: always()
+        run: |
+          [ -f lab_out/report.md ] && cat lab_out/report.md >> "$GITHUB_STEP_SUMMARY" || echo "Không có báo cáo (xem log bước trên)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Lưu báo cáo (không lưu mảnh video)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seg-lab-report
+          path: |
+            lab_out/report.md
+            lab_out/report.json
+          if-no-files-found: ignore
+          retention-days: 14
