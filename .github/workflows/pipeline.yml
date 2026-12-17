@@ -317,7 +317,7 @@ jobs:
   # mà phim đã được đăng thì thoát ngay (NOOP). Album 10 tập chỉ còn 1-2 lần deploy thay vì 10.
   deploy:
     needs: [manifest, encode, plan, repack]
-    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped') && needs.encode.outputs.needs_decision != 'true' && needs.manifest.result != 'failure' && needs.plan.result != 'failure' && (env.ACTION != 'repack' || (needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '')) }}
+    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped') && needs.encode.outputs.needs_decision != 'true' && needs.manifest.result != 'failure' && needs.plan.result != 'failure' && (inputs.action != 'repack' || (needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '')) }}
     concurrency:
       group: vcdn-deploy
       cancel-in-progress: false
