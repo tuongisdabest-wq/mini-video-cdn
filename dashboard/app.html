@@ -873,7 +873,10 @@ document.addEventListener("change",e=>{const t=e.target.closest("[data-bi]");if(
 const later=()=>setTimeout(()=>refresh(),3500);
 function loadHls(){return window.Hls?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/hls.js@1.6.0/dist/hls.min.js";s.onload=ok;s.onerror=no;document.head.appendChild(s)})}
 async function play(id){const f=S.films.find(x=>x.id==id);if(!f)return;$("#pl").hidden=false;$("#plt").textContent=f.title;const v=$("#plv");
- try{await loadHls();if(Hls.isSupported()){S.hls=new Hls();S.hls.loadSource(f.master);S.hls.attachMedia(v)}else v.src=f.master}catch{v.src=f.master}v.play().catch(()=>{})}
+ try{await loadHls();if(Hls.isSupported()){S.hls=new Hls({maxBufferLength: 90, maxMaxBufferLength: 180, maxBufferSize: 150e6, backBufferLength: 30,
+      fragLoadPolicy: {default: {maxTimeToFirstByteMs: 4000, maxLoadTimeMs: 120000,
+        timeoutRetry: {maxNumRetry: 4, retryDelayMs: 0, maxRetryDelayMs: 0},
+        errorRetry: {maxNumRetry: 6, retryDelayMs: 1000, maxRetryDelayMs: 8000}}}});S.hls.loadSource(f.master);S.hls.attachMedia(v)}else v.src=f.master}catch{v.src=f.master}v.play().catch(()=>{})}
 function stopPl(){const v=$("#plv");v.pause();v.removeAttribute("src");v.load();if(S.hls){S.hls.destroy();S.hls=null}$("#pl").hidden=true}
 const copy=(t,ok)=>navigator.clipboard.writeText(t).then(()=>say(ok),()=>say(t));
 /* ---------- phụ đề ---------- */
