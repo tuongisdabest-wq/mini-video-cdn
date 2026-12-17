@@ -305,7 +305,7 @@ async function api(req, env, path) {
   }
   if (path === "/api/jobs" && method === "GET") {
     if (jobsCache.data && Date.now() - jobsCache.at < 8000) return json(jobsCache.data);
-    const { workflow_runs: runs } = await gh(env, "workflows/pipeline.yml/runs?per_page=15");
+    const { workflow_runs: runs } = await gh(env, "workflows/pipeline.yml/runs?per_page=100");
     let detail = 4;   // chỉ hỏi bước đang chạy của vài run đầu; album nhiều tập không làm hết hạn mức GitHub
     let probe = 5;    // run "add" vừa xong thành công: xem có dừng chờ quyết định không (kết quả nhớ tạm, mỗi run hỏi một lần)
     const out = await Promise.all(runs.map(async (r) => {
@@ -409,7 +409,7 @@ async function api(req, env, path) {
     return json({ src: "torrent:" + key });
   }
   if (path === "/api/magnet/progress" && method === "GET") {
-    const ids = (new URL(req.url).searchParams.get("ids") || "").split(",").filter((i) => ID.test(i)).slice(0, 15);
+    const ids = (new URL(req.url).searchParams.get("ids") || "").split(",").filter((i) => ID.test(i)).slice(0, 40);
     const out = {};
     if (env.PIKPAK) await Promise.all(ids.map(async (i) => { const v = await env.PIKPAK.get("mprog:" + i); if (v) out[i] = JSON.parse(v); }));
     return json(out);
@@ -491,7 +491,7 @@ async function api(req, env, path) {
       try {
         await run(env, { action: "add", source_url: link, video_id, title: titleOf.get(link) || (jobs.length === 1 ? title : ""), category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album: info, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
       } catch (e) {
-        return json({ error: `Mới gửi được ${ids.length}/${jobs.length} job. ${e.message}` }, 502);
+        return json({ error: `Mới gửi được ${ids.length}/${jobs.length} job. ${e.message}`, sent: ids.length }, 502);
       }
       if ((/^magnet:/i.test(link) || TORRENT.test(link)) && env.PIKPAK) await env.PIKPAK.put("mprog:" + video_id, '{"stage":"queued"}', { expirationTtl: 86400 }).catch(() => {});
       ids.push(video_id);
