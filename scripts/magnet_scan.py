@@ -74,14 +74,17 @@ def fetch_meta(n, url):
 
 def scan_one(req, n, url):
     try:
-        name, files, raw = fetch_meta(n, url)
+        try:
+            name, files, raw = fetch_meta(n, url)
+        except magnet.MagnetFail:
+            name, files, raw = fetch_meta(n, url)  # thử lại 1 lần
         b64 = base64.b64encode(raw).decode()
         if len(b64) > MAX_B64:
             raise magnet.MagnetFail("File .torrent quá lớn")
         total = sum(f["size"] for f in files)
         post({"req": req, "n": n, "ok": True, "name": name[:200], "total": total, "count": len(files), "torrent": b64,
               "files": [{"i": f["i"], "path": f["path"][:200], "size": f["size"], "video": f["video"]}
-                        for f in files[:300]]})
+                        for f in sorted(files, key=lambda f: not (f["video"] or f["path"].lower().endswith((".srt", ".vtt", ".ass", ".ssa"))))[:300]]})
         ok, msg = True, f"{len(files)} file, {total / 1e6:.0f} MB"
     except (magnet.MagnetFail, subprocess.TimeoutExpired) as e:
         ok, msg = False, str(e)
@@ -114,11 +117,13 @@ def main():
     if shutil.which(magnet.aria2_bin()) is None:
         sys.exit("::error::Runner chưa cài aria2")
     par = min(max(int(os.environ.get("SCAN_PARALLEL") or 12), 1), 20)
-    print(f"Lấy metadata {len(found)} magnet, chạy song song {par}", flush=True)
+    shard = os.environ.get("SHARD")  # trống (workflow cũ) = quét tất cả
+    mine = [(n, u) for n, u in enumerate(found) if not shard or n // 12 == int(shard)]  # số thứ tự gốc là khóa
+    print(f"Lấy metadata {len(mine)} magnet, chạy song song {par}", flush=True)
     ROOT.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=par) as ex:
-        results = list(ex.map(lambda a: scan_one(req, *a), enumerate(found)))
-    print(f"Xong: {sum(results)}/{len(found)} magnet lấy được metadata", flush=True)
+        results = list(ex.map(lambda a: scan_one(req, *a), mine))
+    print(f"Xong: {sum(results)}/{len(mine)} magnet lấy được metadata", flush=True)
     sys.exit(0 if any(results) else 1)
 
 
