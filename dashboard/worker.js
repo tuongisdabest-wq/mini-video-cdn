@@ -5,7 +5,6 @@ const CATS = ["long", "normal", "sensitive"];
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const enc = new TextEncoder();
 const MAX_LINKS = 30;
-const HEIGHTS = ["720", "1080", "native"];            // native = giữ nguyên độ phân giải gốc
 const REENCODE = ["ask", "auto", "skip"];             // khi cắt nhanh không được: hỏi / tự mã hóa / bỏ qua
 const DECIDE_STEP = "Cần quyết định";                 // tên bước trong pipeline.yml
 const ROUTE_STEP = "Smart route";                    // tên bước trong pipeline.yml
@@ -381,7 +380,7 @@ async function api(req, env, path) {
       try { const a = JSON.parse(d.album); if (!a || typeof a !== "object" || !["series", "album", "movie", "video"].includes(a.type)) throw 0; album = JSON.stringify(a); }
       catch { return json({ error: "Thông tin bộ phim không hợp lệ" }, 400); }
     }
-    await run(env, { action: "add", source_file: d.src, video_id: d.id, title: d.title, category: d.category, max_height: "native", mode: "auto", on_reencode: "skip", album, ...(d.no_subs ? { no_subs: "true" } : {}), ...(d.sub_ops ? { sub_ops: d.sub_ops } : {}) });
+    await run(env, { action: "add", source_file: d.src, video_id: d.id, title: d.title, category: d.category, mode: "auto", on_reencode: "skip", album, ...(d.no_subs ? { no_subs: "true" } : {}), ...(d.sub_ops ? { sub_ops: d.sub_ops } : {}) });
     decisionCache.delete(r.id);   // đọc lại ở lần xem sau (thẻ ẩn nhờ run mới cùng mã video)
     return json({ ok: true, id: d.id });
   }
@@ -513,8 +512,8 @@ async function api(req, env, path) {
       if (driveId(url) === "" && ["drive.google.com", "docs.google.com"].includes(url.hostname) && url.pathname.includes("/folders/")) return json({ error: "Dán link từng file, chưa hỗ trợ link thư mục" }, 400);
     }
     if (["series", "album"].includes(type) && !slug(name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
-    if (!CATS.includes(body.category) || !HEIGHTS.includes(body.max_height) || !["auto", "multi", "b"].includes(body.mode))
-      return json({ error: "Thiếu loại, chất lượng hoặc chế độ" }, 400);
+    if (!CATS.includes(body.category) || !["auto", "b"].includes(body.mode))
+      return json({ error: "Thiếu loại phim hoặc chế độ" }, 400);
     const on_reencode = body.on_reencode === undefined ? "ask" : body.on_reencode;
     if (!REENCODE.includes(on_reencode)) return json({ error: "Lựa chọn 'Khi phải mã hóa lại' không hợp lệ" }, 400);
     const season = num(body.season);
@@ -533,7 +532,7 @@ async function api(req, env, path) {
     if (!eps.length && links.length > 1 && on_reencode !== "ask") {
       await run(env, { action: "add", source_urls: links.map((l) => l.replace(/\|/g, "%7C")).join("\n"),
         titles: JSON.stringify(links.map((l) => titleOf.get(l) || "")), title: `Đợt ${links.length} phim`,
-        category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album, ...extra });
+        category: body.category, on_reencode, mode: body.mode, album, ...extra });
       return json({ ids: [], batch: links.length, skipped });
     }
     const ids = [];
@@ -544,7 +543,7 @@ async function api(req, env, path) {
       // đuôi ngẫu nhiên: trùng tên không được đè phim cũ
       const video_id = `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
       try {
-        await run(env, { action: "add", source_url: link, video_id, title: titleOf.get(link) || (jobs.length === 1 ? title : ""), category: body.category, max_height: body.max_height, on_reencode, mode: body.mode, album: info, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
+        await run(env, { action: "add", source_url: link, video_id, title: titleOf.get(link) || (jobs.length === 1 ? title : ""), category: body.category, on_reencode, mode: body.mode, album: info, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
       } catch (e) {
         return json({ error: `Mới gửi được ${ids.length}/${jobs.length} job. ${e.message}`, sent: ids.length }, 502);
       }

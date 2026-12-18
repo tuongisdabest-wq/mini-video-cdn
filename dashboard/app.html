@@ -132,7 +132,7 @@ const IC={magnet:"M6 3v9a6 6 0 0 0 12 0V3h-4v9a2 2 0 0 1-4 0V3zM6 7h4M14 7h4",ho
 const ic=n=>`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC[n][0]=="<"?IC[n]:`<path d="${IC[n]}"/>`}</svg>`;
 const esc=s=>String(s??"").replace(/[&<>"']/g,m=>"&#"+m.charCodeAt(0)+";");
 const TOTAL=2000e9,CATS={long:"Phim dài",normal:"Thường",sensitive:"Nhạy cảm"},PAL=["#c0328c","#1f9d73","#8b5cd6","#d9722b","#5c7aa3","#3b78e0"];
-const HINT={long:"Phim dài mặc định xử lý ở 1080p",normal:"Phim thường mặc định xử lý ở 720p",sensitive:"Phim nhạy cảm mặc định xử lý ở 720p"};
+const H0="Giữ chất lượng gốc, trần 1080p. Hình trên 5 Mbps được nén xuống 5 Mbps.",HINT={long:H0,normal:H0,sensitive:H0};
 const K={add:"Thêm phim",delete:"Xóa phim",redeploy:"Dựng lại site",relabel:"Sửa nhãn",backfill:"Chụp ảnh",repack:"Đóng gói lại",sub:"Sửa sub"};
 const NUM=(n,d=1)=>n.toLocaleString("vi-VN",{minimumFractionDigits:d,maximumFractionDigits:d});
 const gb=n=>NUM(n/1e9)+" GB";
@@ -260,8 +260,8 @@ function parseLinks(text){const raw=String(text||"").match(/magnet:\?(?:(?!magne
  for(let u of raw){if(!/^magnet:/i.test(u))u=u.replace(/[.,;)]+$/,"");const bt=/^magnet:.*btih:([a-z0-9]+)/i.exec(u),k=bt?"btih:"+bt[1].toLowerCase():driveId(u)||u;if(seen.has(k)){dup++;continue}seen.add(k);list.push(u)}
  return{list,dup}}
 const links=()=>parseLinks($("#u")?.value).list;
-const draft=()=>({kind:S.kind,name:$("#gn").value,season:$("#gsn").value,titles:S.titles,url:$("#u").value,cat:S.cat,h:$("#h").value,re:$("#re").value,mode:$("#md").value,pk:$("#pk")?.value||""});
-const defH=()=>S.cat=="long"?"1080":"720",okUrl=u=>{if(/^magnet:/i.test(u))return/^magnet:\?xt=urn:btih:([a-f0-9]{40}|[a-z2-7]{32})(&\S*)?$/i.test(u);try{const x=new URL(u);return/^https?:$/.test(x.protocol)&&!x.username&&!x.pathname.includes("/folders/")}catch{return false}};
+const draft=()=>({kind:S.kind,name:$("#gn").value,season:$("#gsn").value,titles:S.titles,url:$("#u").value,cat:S.cat,re:$("#re").value,mode:$("#md").value,pk:$("#pk")?.value||""});
+const okUrl=u=>{if(/^magnet:/i.test(u))return/^magnet:\?xt=urn:btih:([a-f0-9]{40}|[a-z2-7]{32})(&\S*)?$/i.test(u);try{const x=new URL(u);return/^https?:$/.test(x.protocol)&&!x.username&&!x.pathname.includes("/folders/")}catch{return false}};
 const srcOf=u=>{if(/^magnet:/i.test(u))return"Magnet";try{const x=new URL(u),h=x.hostname;return/^(drive|docs)\.google\.com$/.test(h)?"Drive":/(^|\.)(mypikpak\.(com|net)|pikpak\.me)$/.test(h)?"PikPak":h=="yadi.sk"||/^disk\.(360\.)?yandex\./.test(h)?"Yandex Disk":/\.m3u8$/i.test(x.pathname)?"M3U8":"Link trực tiếp"}catch{return"?"}};
 function pAdd(first){
  if(first){let d={};try{d=JSON.parse(localStorage.getItem("cdnmini.draft")||"{}")}catch{}
@@ -277,11 +277,10 @@ function pAdd(first){
   <div class="fld" id="fsub"><label for="af">Sub mới (tùy chọn, chỉ phim lẻ một link)</label><input class="in" id="af" type="file" accept=".srt,.vtt,.ass,.ssa"><div id="sfo" hidden style="display:grid;gap:12px;margin-top:12px">${subForm("a")}</div><small>.srt, .vtt, .ass, .ssa. Phim bộ/album: gắn sub sau ở Thư viện</small></div>
   <div class="fld" id="fpk" hidden><label for="pk">Tài khoản PikPak</label><select class="in" id="pk"></select><small id="pkh"></small></div>
   <div class="fld" style="margin:0"><label>Loại phim</label><div class="seg" id="cs">${Object.entries(CATS).map(([k,v])=>`<button type="button" data-a="cat" data-id="${k}">${v}</button>`).join("")}</div><small id="ch"></small></div></div>
-  <div class="card sum"><h2>Tóm tắt</h2><div class="r"><span>Cách xử lý</span><select id="md" aria-label="Cách xử lý"><option value="auto">Cắt nhanh</option><option value="multi">Mã hóa 720p + 1080p</option><option value="b">Mã hóa cách B (song song, mảnh 2s)</option></select></div>
-  <div class="r"><span>Chất lượng tối đa</span><select id="h" aria-label="Chất lượng tối đa"><option value="720">720p</option><option value="1080">1080p</option><option value="native">Giữ nguyên độ phân giải</option></select></div>
+  <div class="card sum"><h2>Tóm tắt</h2><div class="r"><span>Cách xử lý</span><select id="md" aria-label="Cách xử lý"><option value="auto">Cắt nhanh</option><option value="b">Mã hóa cách B (song song, mảnh 2s)</option></select></div>
   <div class="r"><span>Khi phải mã hóa lại</span><select id="re" aria-label="Khi phải mã hóa lại"><option value="ask">Hỏi tôi</option><option value="auto">Tự mã hóa</option><option value="skip">Bỏ qua</option></select></div>
   <div class="r"><span>Hàng đợi</span><b id="qq"></b></div><button class="btn" type="button" data-a="draft" style="min-height:48px">Lưu nháp</button></div><div class="lkbar"><div><b id="lkn"></b><small id="lke" class="bad"></small></div><button class="btn pri" id="go">Bắt đầu xử lý</button></div></form>`;
-  $("#gn").value=d.name||"";$("#gsn").value=d.season||"";S.titles={...(d.titles||{})};S.reSet=!!d.re;$("#lks").dataset.sig="?";$("#u").value=d.url||"";$("#h").value=d.h||defH();$("#re").value=d.re||"ask";$("#md").value=d.mode||"auto";$("#pk").innerHTML=pkOpts("");let lp="";try{lp=localStorage.getItem("cdnmini.pk")||""}catch{}$("#pk").value=d.pk||lp}
+  $("#gn").value=d.name||"";$("#gsn").value=d.season||"";S.titles={...(d.titles||{})};S.reSet=!!d.re;$("#lks").dataset.sig="?";$("#u").value=d.url||"";$("#re").value=d.re||"ask";$("#md").value=d.mode==="b"?"b":"auto";$("#pk").innerHTML=pkOpts("");let lp="";try{lp=localStorage.getItem("cdnmini.pk")||""}catch{}$("#pk").value=d.pk||lp}
  if(!$("#lks"))return;
  const l=links(),k=S.kind;
  $$("#cs button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.id==S.cat));$("#ch").textContent=HINT[S.cat];
@@ -347,7 +346,7 @@ async function loadSheet(){const id=S.sheet?.id;if(!id)return;try{const d=await 
 
 /* ---------- khung, định tuyến ---------- */
 /* ---- Magnet ---- */
-const MG={urls:"",scans:[],groups:[],seq:0,boot:0,dirty:0,cat:"normal",h:"720",re:"ask",msg:"",prog:{}};   // mỗi magnet/torrent là một nhóm (group); mỗi lần quét là một scan
+const MG={urls:"",scans:[],groups:[],seq:0,boot:0,dirty:0,cat:"normal",re:"ask",msg:"",prog:{}};   // mỗi magnet/torrent là một nhóm (group); mỗi lần quét là một scan
 const mb=n=>n>=1e9?(n/1e9).toFixed(1)+" GB":Math.round(n/1e6)+" MB";
 const mgOpt=(o,v)=>o.map(([k,n])=>`<option value="${k}"${k==v?" selected":""}>${n}</option>`).join("");
 const mgG=id=>MG.groups.find(g=>g.id==id);
@@ -412,7 +411,7 @@ function mgPair(g){const vids=g.list.files.filter(f=>f.video),out=new Map(vids.m
  return{out,lost}}
 const mgHas=(g,i)=>g.done.has(i)||g.type=="series"&&S.films.some(f=>f.group?.type=="series"&&slug(f.group.name)==slug(g.name)&&f.season==g.ep[i].s&&f.episode==g.ep[i].e);
 function mgInit(g){const list=g.list,v=list.files.filter(f=>f.video);
- g.done=g.done||new Set((g.sc?.done||{})[g.n]||[]);g.cat=MG.cat;g.h=MG.h;g.ep=Object.fromEntries(v.map(f=>[f.i,mgInfo(f.path)]));
+ g.done=g.done||new Set((g.sc?.done||{})[g.n]||[]);g.cat=MG.cat;g.ep=Object.fromEntries(v.map(f=>[f.i,mgInfo(f.path)]));
  const series=v.filter(f=>g.ep[f.i].e).length>1;
  g.type=series?"series":"single";g.re=series?"auto":MG.re;
  const big=[...v].sort((a,b)=>b.size-a.size)[0];
@@ -435,7 +434,6 @@ function mgGrp(g,no){const l=g.list,vids=l.files.filter(f=>f.video),{out,lost}=m
  <details ${k}${g.open?" open":""}><summary>Tùy chỉnh và chọn file</summary>
  <select ${k} data-k="type">${mgOpt([["series","Phim bộ"],["single","Tự nhận diện"],["movie","Điện ảnh"],["video","Video thường"]],g.type)}</select>
  <select ${k} data-k="cat">${mgOpt([["long","Phim dài"],["normal","Thường"],["sensitive","Nhạy cảm"]],g.cat)}</select>
- <select ${k} data-k="h">${mgOpt([["720","720p"],["1080","1080p"],["native","Giữ độ phân giải gốc"]],g.h)}</select>
  <select ${k} data-k="re">${mgOpt([["auto","Khi phải mã hóa lại: tự mã hóa"],["ask","Hỏi tôi (mất sub rời)"],["skip","Bỏ qua"]],g.re)}</select>
  <div><button class="btn" data-mg="all" ${k}>Chọn 30 tập tiếp</button> <button class="btn" data-mg="none" ${k}>Bỏ chọn</button></div>
  ${vids.map(f=>`<div><label class="mgf"><input type="checkbox" ${k} data-pick="${f.i}"${g.sel.has(f.i)?" checked":""}${g.done.has(f.i)?" disabled":""}><span>${mgShort(f.path)}</span><em>${g.done.has(f.i)?"Đã gửi":mb(f.size)}</em></label>
@@ -518,7 +516,7 @@ document.addEventListener("click",async e=>{const t=e.target.closest("[data-mg]"
     if(ids.some(i=>!x.ep[i].s||!x.ep[i].e))throw new Error(tag+"còn file chưa có season hoặc số tập");
     if(new Set(ids.map(i=>x.ep[i].s+"x"+x.ep[i].e)).size<ids.length)throw new Error(tag+"có hai file trùng số tập")}
    return[x,{type:x.type,links:[x.src],name:ser?x.name.trim():"",title:!ser&&ids.length==1?x.title.trim():"",
-    episodes:ids.map(i=>({file:i,subs:out.get(i).map(y=>y.i),season:x.ep[i].s,episode:x.ep[i].e})),category:x.cat,max_height:x.h,on_reencode:x.re,mode:"auto"}]});
+    episodes:ids.map(i=>({file:i,subs:out.get(i).map(y=>y.i),season:x.ep[i].s,episode:x.ep[i].e})),category:x.cat,on_reencode:x.re,mode:"auto"}]});
   let done=0;const mark=(x,eps)=>{for(const p of eps){x.done.add(p.file);x.sel.delete(p.file)}if(x.sc)(x.sc.done=x.sc.done||{})[x.n]=[...x.done]};
   try{for(const [x,b] of pl){try{await call("/api/movies","POST",b)}catch(err){mark(x,b.episodes.slice(0,err.sent||0));throw err}
     mark(x,b.episodes);done++;if(x.list.files.every(f=>!f.video||x.done.has(f.i)))mgDrop(x)}}
@@ -1070,7 +1068,7 @@ document.addEventListener("click",async e=>{const t=e.target.closest("[data-a]")
  else if(a=="retry"){t.disabled=true;await act(()=>call("/api/jobs/"+id+"/retry","POST",{}),"Đã gửi chạy lại.");later()}
  else if(a=="keep"){t.disabled=true;await act(()=>call("/api/jobs/"+id+"/keep","POST",{}),"Đã gửi chạy tiếp từ file đã lưu. Xem Hàng đợi.");later()}
  else if(a=="cancel"){if(confirm("Hủy job này?")){t.disabled=true;await act(()=>call("/api/jobs/"+id+"/cancel","POST",{}),"Đã gửi lệnh hủy.");later()}}
- else if(a=="cat"){S.cat=id;$("#h").value=defH();pAdd()}
+ else if(a=="cat"){S.cat=id;pAdd()}
  else if(a=="draft"){try{localStorage.setItem("cdnmini.draft",JSON.stringify(draft()));say("Đã lưu nháp trên máy này")}catch{say("Không lưu được nháp")}}
  else if(a=="theme"){localStorage.setItem("cdnmini.theme",id);document.documentElement.dataset.theme=id=="auto"?(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):id;pSet()}
  else if(a=="pkedit"){const x=S.pk.find(v=>v.id==id);if(x){$("#pkn").value=x.label;$("#pkt").focus();$("#pkf").scrollIntoView({block:"center"})}}
@@ -1095,7 +1093,7 @@ document.addEventListener("submit",async e=>{e.preventDefault();
   if(all.length>30)return say("Tối đa 30 link một lần");
   if(!ONE(d.kind)&&!d.name.trim())return say(d.kind=="series"?"Cần tên bộ phim":"Cần tên album");
   const b=$("#go");b.disabled=true;
-  await act(async()=>{const subfile=await subPick("a",ONE(d.kind)&&l.length==1);await call("/api/movies","POST",{no_subs:$("#ns").checked,subfile,type:d.kind,name:d.name.trim(),season:d.season,titles:l.map(u=>(S.titles[u]||"").trim()),links:l,category:d.cat,max_height:d.h,on_reencode:d.re,mode:d.mode,pikpak:l.some(x=>srcOf(x)=="PikPak")?d.pk:""});try{if(bad.length)localStorage.setItem("cdnmini.draft",JSON.stringify({...d,url:bad.join("\n")}));else localStorage.removeItem("cdnmini.draft");localStorage.setItem("cdnmini.pk",d.pk)}catch{}location.hash="#hang-doi";later()},`Đã gửi ${l.length} link. Job hiện trong Hàng đợi sau vài giây.`);b.disabled=false}});
+  await act(async()=>{const subfile=await subPick("a",ONE(d.kind)&&l.length==1);await call("/api/movies","POST",{no_subs:$("#ns").checked,subfile,type:d.kind,name:d.name.trim(),season:d.season,titles:l.map(u=>(S.titles[u]||"").trim()),links:l,category:d.cat,on_reencode:d.re,mode:d.mode,pikpak:l.some(x=>srcOf(x)=="PikPak")?d.pk:""});try{if(bad.length)localStorage.setItem("cdnmini.draft",JSON.stringify({...d,url:bad.join("\n")}));else localStorage.removeItem("cdnmini.draft");localStorage.setItem("cdnmini.pk",d.pk)}catch{}location.hash="#hang-doi";later()},`Đã gửi ${l.length} link. Job hiện trong Hàng đợi sau vài giây.`);b.disabled=false}});
 addEventListener("hashchange",()=>{if(!$("#shell").hidden)route()});
 document.addEventListener("keydown",e=>{if(e.key=="Escape"){if(!$("#pl").hidden)stopPl();else if(S.subm){S.subm=null;drawSub()}else if(S.sheet){S.sheet=null;drawSheet()}}});
 matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>{if((localStorage.getItem("cdnmini.theme")||"auto")=="auto")document.documentElement.dataset.theme=matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"});
