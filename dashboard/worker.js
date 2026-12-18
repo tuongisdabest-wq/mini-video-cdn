@@ -8,6 +8,9 @@ const MAX_LINKS = 30;
 const HEIGHTS = ["720", "1080", "native"];            // native = giữ nguyên độ phân giải gốc
 const REENCODE = ["ask", "auto", "skip"];             // khi cắt nhanh không được: hỏi / tự mã hóa / bỏ qua
 const DECIDE_STEP = "Cần quyết định";                 // tên bước trong pipeline.yml
+const ROUTE_STEP = "Smart route";                    // tên bước trong pipeline.yml
+const ROUTE_MARK = "VCDN_SMARTROUTE";                 // tiền tố dòng log do scripts/smartroute.py in ra
+const routeCache = new Map();                         // run đã xong thì không đổi nữa
 const DECIDE_MARK = "VCDN_DECISION";                  // tiền tố dòng log do scripts/stash.py in ra
 const DECIDE_DAYS = 3;                                // file nguồn đã lưu bị dọn sau 3 ngày
 const MAGNET = /^magnet:\?xt=urn:btih:([A-Fa-f0-9]{40}|[A-Za-z2-7]{32})(&\S*)?$/;
@@ -132,6 +135,27 @@ async function decisionOf(env, r) {
   if (decisionCache.size > 300) decisionCache.clear();
   decisionCache.set(r.id, d);
   return d;
+}
+// Smart route: mỗi job encode (một phim) đã xong có một dòng log; đọc về, kiểm tra lại từng trường trước khi gửi cho trình duyệt.
+async function routesOf(env, r) {
+  if (routeCache.has(r.id)) return routeCache.get(r.id);
+  const jobs = ((await gh(env, `runs/${r.id}/jobs`)).jobs || [])
+    .filter((j) => j.status === "completed" && (j.steps || []).some((s) => s.name === ROUTE_STEP && s.conclusion === "success")).slice(0, 10);
+  const out = [];
+  for (const j of jobs) {
+    try {
+      const log = await ghRepo(env, `actions/jobs/${j.id}/logs`, undefined, true);
+      const hit = [...log.matchAll(new RegExp(`${ROUTE_MARK} (\\{.*\\})\\s*$`, "gm"))].at(-1);
+      if (!hit) continue;
+      const p = JSON.parse(hit[1]);
+      if (!["copy", "flash", "single"].includes(p.route)) continue;
+      const n = (v) => (Number.isFinite(+v) && +v >= 0 ? +v : null);
+      out.push({ id: String(p.id || "").slice(0, 64), route: p.route, codec: String(p.codec || "").slice(0, 20), w: n(p.w), h: n(p.h),
+        dur: n(p.dur), mbps: n(p.mbps), min: n(p.min), gb: n(p.gb), why: String(p.why || "").slice(0, 300) });
+    } catch { /* thiếu quyền đọc log hoặc log hết hạn: bỏ qua, không làm hỏng danh sách job */ }
+  }
+  if (r.status === "completed") { if (routeCache.size > 300) routeCache.clear(); routeCache.set(r.id, out); }
+  return out;
 }
 const supersededBy = (runs, r, id) => runs.some((o) => o.id !== r.id && o.created_at > r.created_at && tagOf(o.display_title) === id);
 const publicDecision = (d) => d && (d.error ? { error: d.error } : { id: d.id, keep: d.keep, est_min: d.est_min, codec: d.codec, w: d.w, h: d.h, dur: d.dur, bytes: d.bytes, reasons: d.reasons });
@@ -307,6 +331,7 @@ async function api(req, env, path) {
     if (jobsCache.data && Date.now() - jobsCache.at < 8000) return json(jobsCache.data);
     const { workflow_runs: runs } = await gh(env, "workflows/pipeline.yml/runs?per_page=100");
     let detail = 4;   // chỉ hỏi bước đang chạy của vài run đầu; album nhiều tập không làm hết hạn mức GitHub
+    let rprobe = 4;   // Smart route: tối đa vài run mỗi lần hỏi, kết quả của run đã xong được nhớ tạm
     let probe = 5;    // run "add" vừa xong thành công: xem có dừng chờ quyết định không (kết quả nhớ tạm, mỗi run hỏi một lần)
     const out = await Promise.all(runs.map(async (r) => {
       const job = { id: r.id, name: r.display_title, status: r.status, conclusion: r.conclusion, url: r.html_url, at: r.created_at, started: r.run_started_at, ended: r.updated_at };
@@ -315,6 +340,11 @@ async function api(req, env, path) {
         job.step = steps.find((s) => s.status === "in_progress")?.name;
         job.done = steps.filter((s) => s.status === "completed").length;
         job.total = steps.length;
+      }
+      if (/^add:/.test(r.display_title || "") && Date.now() - new Date(r.created_at) < DECIDE_DAYS * 864e5
+        && (routeCache.has(r.id) || (r.conclusion !== "cancelled" && rprobe-- > 0))) {
+        const rt = await routesOf(env, r).catch(() => []);
+        if (rt.length) job.route = rt;
       }
       if (r.status === "completed" && r.conclusion === "success" && /^add:/.test(r.display_title || "")
         && Date.now() - new Date(r.created_at) < DECIDE_DAYS * 864e5 && (decisionCache.has(r.id) || probe-- > 0)) {

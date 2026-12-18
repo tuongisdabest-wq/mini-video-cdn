@@ -169,10 +169,14 @@ const film=j=>S.films.find(f=>f.id==ttl(j)||f.title==ttl(j)||(vid(j)&&f.id==vid(
 const pending=()=>S.jobs.filter(j=>j.status!="completed").length;
 
 /* ---------- tổng quan ---------- */
+const ROUTES={copy:"Cắt nhanh",flash:"Siêu tốc",single:"Một job"};
+function routeTxt(r){if(!r||!r.length)return"";const c={};r.forEach(x=>c[x.route]=(c[x.route]||0)+1);
+ const t=Object.keys(c).map(k=>ROUTES[k]+(r.length>1?" ×"+c[k]:"")).join(", "),x=r[0];
+ return r.length==1?`<span title="${esc(x.why)}">${t} · ${esc(x.codec)} ${x.w||"?"}x${x.h||"?"} · ${x.mbps??"?"} Mbps · ~${x.min??"?"} phút · ~${x.gb??"?"} GB</span>`:`<span title="${esc(r.map(y=>y.id+": "+y.why).join("\n"))}">${t}</span>`}
 function logLines(d){return d.steps.filter(s=>s.started&&s.conclusion!="skipped"&&!/^(Set up|Complete|Post )/.test(s.name)).map(s=>`${new Date(s.started).toLocaleTimeString("vi",{hour12:false})} ${s.status!="completed"?"▸":s.conclusion=="success"?"✓":"✗"} ${s.name}${s.completed?" ("+dur((new Date(s.completed)-new Date(s.started))/1e3)+")":""}`)}
 function jobRows(list){return list.map(j=>{const s=st(j),f=film(j),w=S.jobs.filter(x=>st(x)=="wait").sort((a,b)=>new Date(a.at)-new Date(b.at)),pos=w.findIndex(x=>x.id==j.id)+1;
  const when=s=="wait"?"xếp thứ "+pos:s=="ask"?"chờ bạn":s=="run"?since(j):s=="bad"?`<button class="btn" data-a="retry" data-id="${j.id}">${ic("refresh")}Thử lại</button>`:ago(j.at);
- return `<div class="tr" data-a="job" data-id="${j.id}"><div class="nm">${f?thumb(f):av(ttl(j),String(j.id))}<div><b>${esc(ttl(j))}</b><small class="m ${STC[s]}">${[STX[s]+(s=="run"&&j.step?": "+esc(j.step):""),s=="bad"||s=="wait"?"":ago(j.at)].filter(Boolean).join(" · ")}</small></div></div>
+ return `<div class="tr" data-a="job" data-id="${j.id}"><div class="nm">${f?thumb(f):av(ttl(j),String(j.id))}<div><b>${esc(ttl(j))}</b><small class="m ${STC[s]}">${[STX[s]+(s=="run"&&j.step?": "+esc(j.step):""),routeTxt(j.route),s=="bad"||s=="wait"?"":ago(j.at)].filter(Boolean).join(" · ")}</small></div></div>
  <span class="chip d">${esc(f?CATS[f.category]:K[kind(j)]||kind(j))}</span><span class="d ${STC[s]}">${STX[s]}${s=="ok"?" ✓":""}</span><span class="d">${f&&f.bytes?gb(f.bytes):"-"}</span><span class="d">${when}</span>
  ${s=="bad"?`<span class="m"><button class="btn" data-a="retry" data-id="${j.id}">${ic("refresh")}Thử lại</button></span>`:`<span class="chip m">${esc(f?CATS[f.category]:K[kind(j)]||"")}</span>`}</div>`}).join("")||'<div class="tr mut">Chưa có job nào.</div>'}
 function pOver(){
