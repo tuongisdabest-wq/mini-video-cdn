@@ -175,7 +175,7 @@ jobs:
             if [ "$l" = a ]; then T="Cắt A test ${SEQ} (copy theo keyframe)"; else T="Cắt B test ${SEQ} (encode lại, keyframe 2s)"; fi
             gh workflow run pipeline.yml --ref "$GITHUB_REF_NAME" \
               -f action=add -f source_file="${ID}.mp4" -f video_id="$ID" -f title="$T" -f category=normal \
-              -f mode="cut-${l}" -f cap_mbps="$CAP" -f max_height=native -f on_reencode=auto
+              -f mode="cut-${l}" -f cap_mbps="$CAP" -f on_reencode=auto
             echo "- Đã gửi pipeline đăng **${ID}** (xem ở Thư viện sau vài phút; log chuẩn ở release \`cutlab\`)" >> "$GITHUB_STEP_SUMMARY"
           done
 

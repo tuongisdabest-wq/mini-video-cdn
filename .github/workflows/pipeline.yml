@@ -33,13 +33,8 @@ on:
         default: auto
       album:
         description: 'add, relabel: phim bộ/album, dạng JSON, vd {"type":"series","name":"Ten phim","season":1}'
-      max_height:
-        description: "auto: long = 1080, còn lại = 720 | native: giữ nguyên độ phân giải gốc (cắt nhanh được thì không bị ép xuống 720p)"
-        type: choice
-        options: [auto, "720", "1080", native]
-        default: auto
       on_reencode:
-        description: "add: khi cắt nhanh không được. ask = dừng, lưu file gốc, chờ bạn quyết định trên dashboard | auto = tự mã hóa lại | skip = bỏ qua phim này"
+        description: "add: khi cắt nhanh không được vì codec/profile/10-bit... (nguồn cao hơn 1080p hoặc hình nặng hơn cap_mbps thì luôn tự mã hóa, không hỏi). ask = dừng, lưu file gốc, chờ bạn quyết định trên dashboard | auto = tự mã hóa lại | skip = bỏ qua phim này"
         type: choice
         options: [ask, auto, skip]
         default: ask
@@ -52,9 +47,9 @@ on:
       pikpak_account:
         description: "add: tên tài khoản PikPak đã lưu ở dashboard (Cài đặt). Để trống = dùng secret PIKPAK_TOKEN"
       mode:
-        description: "auto = Smart route: tự dò nguồn rồi chọn cắt nhanh (copy) / siêu tốc (mã hóa song song nhiều máy) / một job, trần cap_mbps; mặc định giữ chất lượng gốc, trần 1080p | multi: luôn mã hóa 720p+1080p | cut-a / cut-b: HLS Segment Lab (A copy theo keyframe, B encode lại keyframe 2s), video_id phải là cuta-001 / cutb-001 | b: luôn mã hóa lại cách B (x264, mảnh 2s, trần cap_mbps); phim dài được chia nhiều đoạn mã hóa song song nhiều máy rồi ghép lại"
+        description: "auto = Smart route: tự dò nguồn rồi chọn cắt nhanh (copy) / siêu tốc (mã hóa song song nhiều máy) / một job, trần cap_mbps; mặc định giữ chất lượng gốc, trần 1080p | cut-a / cut-b: HLS Segment Lab (A copy theo keyframe, B encode lại keyframe 2s), video_id phải là cuta-001 / cutb-001 | b: luôn mã hóa lại cách B (x264, mảnh 2s, trần cap_mbps); phim dài được chia nhiều đoạn mã hóa song song nhiều máy rồi ghép lại"
         type: choice
-        options: [auto, multi, cut-a, cut-b, b]
+        options: [auto, cut-a, cut-b, b]
         default: auto
       cap_mbps:
         description: "Trần bitrate xem (Mbps): cách B và đường một job (auto/skip) bị giới hạn theo trần này; cut-a ghi vào log. Mặc định 5"
@@ -86,7 +81,7 @@ env:
   HAS_SOURCE_URL: ${{ inputs.source_url != '' || inputs.source_urls != '' }}
   SOURCE_FILE: ${{ inputs.source_file }}
   VIDEO_ID_INPUT: ${{ inputs.source_urls == '' && inputs.video_id || '' }}
-  MAX_HEIGHT_INPUT: ${{ inputs.max_height }}
+  MAX_HEIGHT: "1080"   # trần cố định theo cạnh ngắn (không còn tùy chọn 720p/1080p); nguồn thấp hơn giữ nguyên cỡ gốc
   ON_REENCODE: ${{ inputs.on_reencode }}
   TITLE: ${{ inputs.source_urls == '' && inputs.title || '' }}
   CATEGORY: ${{ inputs.category }}
@@ -159,10 +154,6 @@ jobs:
           fi
           echo "VIDEO_ID=$VIDEO_ID_INPUT" >> "$GITHUB_ENV"
           echo "SRC_NAME=$SOURCE_FILE" >> "$GITHUB_ENV"
-          H="$MAX_HEIGHT_INPUT"
-          if [ "$H" = auto ]; then H=1080; fi   # mặc định chất lượng gốc, trần 1080p
-          if [ "$H" = native ]; then H=4320; fi   # không loại video vì chiều cao
-          echo "MAX_HEIGHT=$H" >> "$GITHUB_ENV"
 
       - name: Báo đang xử lý
         if: env.BATCH_ID != ''
@@ -252,9 +243,7 @@ jobs:
               --target 2 --cap-mbps "${CAP_MBPS:-8}"
             rm -f work/input.mp4
           elif [ "$STAGED" = false ] || [ "$ROUTE" = single ]; then
-            python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT" --single --preset veryfast --cap-mbps "${CAP_MBPS:-5}"
-          elif [ "$MODE" = multi ]; then
-            python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT"
+            python3 scripts/transcode.py work/input.mp4 work/hls --preset veryfast --cap-mbps "${CAP_MBPS:-5}"
           else
             RC=0
             python3 scripts/fastcut.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT" || RC=$?
@@ -265,7 +254,7 @@ jobs:
               case "$ON_REENCODE" in
                 auto)
                   rm -f work/decision.json
-                  python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT" --single --preset veryfast --cap-mbps "${CAP_MBPS:-5}"
+                  python3 scripts/transcode.py work/input.mp4 work/hls --preset veryfast --cap-mbps "${CAP_MBPS:-5}"
                   ;;
                 skip)
                   python3 scripts/stash.py notice --skip
@@ -353,7 +342,7 @@ jobs:
       - name: Cài FFmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Mã hóa đoạn (cách B)
-        run: python3 scripts/chunkenc.py work "$VID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$IDX" --cap-mbps "${CAP_MBPS:-8}"
+        run: python3 scripts/chunkenc.py work "$VID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$IDX" --cap-mbps "${CAP_MBPS:-5}"
 
   bmerge:
     needs: [bplan, bchunks]
@@ -498,10 +487,6 @@ jobs:
           fi
           echo "VIDEO_ID=$VIDEO_ID_INPUT" >> "$GITHUB_ENV"
           echo "SRC_NAME=$SOURCE_FILE" >> "$GITHUB_ENV"
-          H="$MAX_HEIGHT_INPUT"
-          if [ "$H" = auto ]; then H=1080; fi   # mặc định chất lượng gốc, trần 1080p
-          if [ "$H" = native ]; then H=4320; fi   # không loại video vì chiều cao
-          echo "MAX_HEIGHT=$H" >> "$GITHUB_ENV"
 
       - name: Lấy mã video từ job mã hóa
         if: env.ACTION == 'add' && env.BATCH_ID == ''
@@ -572,8 +557,20 @@ jobs:
           if [ -z "$IDS" ] && [ "$ACTION" = add ]; then IDS="$VIDEO_ID"; fi
           if [ -z "$IDS" ]; then
             python3 scripts/verify.py "https://$SUB" ""
+          elif [ "$(wc -w <<< "$IDS")" -eq 1 ]; then
+            python3 scripts/verify.py "https://$SUB" "$IDS"
           else
-            for ID in $IDS; do python3 scripts/verify.py "https://$SUB" "$ID"; done
+            # Lô nhiều phim: kiểm song song (tối đa 4 phim một lúc) thay vì lần lượt; in log từng phim theo thứ tự,
+            # một phim lỗi thì cả bước lỗi (không cập nhật kho gói), y như trước
+            rm -rf work/verify && mkdir -p work/verify
+            export SUB
+            printf '%s\n' $IDS | xargs -P 4 -I{} sh -c 'python3 scripts/verify.py "https://$SUB" "{}" > "work/verify/{}.log" 2>&1; echo $? > "work/verify/{}.rc"'
+            FAIL=0
+            for ID in $IDS; do
+              echo "::group::Kiểm tra $ID"; cat "work/verify/$ID.log"; echo "::endgroup::"
+              if [ "$(cat "work/verify/$ID.rc" 2>/dev/null || echo 1)" != 0 ]; then echo "::error::Kiểm tra công khai lỗi: $ID"; FAIL=1; fi
+            done
+            [ "$FAIL" = 0 ]
           fi
 
       # Chỉ lưu/xoá gói sau khi deploy VÀ verify thành công
