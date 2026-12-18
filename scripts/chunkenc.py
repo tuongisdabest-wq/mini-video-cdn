@@ -20,7 +20,7 @@ Lệnh cho GitHub Actions (kho tạm riêng: release 'enc-work', tên file <mã>
 
 Mốc thời gian: mỗi đoạn được xẻ với mốc bắt đầu từ 0 (reset_timestamps), bộ nối concat cộng dồn đúng thời lượng
 từng đoạn nên mốc liền mạch, KHÔNG có EXT-X-DISCONTINUITY. Số khung hình đầu ra của từng đoạn phải bằng đầu vào,
-lệch là dừng (nguồn GOP hở có thể làm rơi khung ở đầu đoạn).
+lệch là dừng. split kiểm trước khung đầu mỗi đoạn, dời điểm cắt nếu rơi khung; không được thì staged=false (đi đường một job).
 Thư mục làm việc: biến WORK (mặc định work)."""
 import argparse, json, math, os, re, subprocess, sys, time
 from pathlib import Path
@@ -60,10 +60,12 @@ def count_packets(path):
     return int(r.stdout.strip().split(",")[0])
 
 
-def plan(src, chunk_min, min_total_min, max_chunks, max_chunk_bytes):
+def plan(src, chunk_min, min_total_min, max_chunks, max_chunk_bytes, slots=0, films=1):
     info = hls.probe(src)
     dur = hls.duration_of(info)
     n = 1 if dur < min_total_min * 60 else max(1, min(max_chunks, math.ceil(dur / (chunk_min * 60))))
+    if slots and n > 1:   # chia theo số máy rảnh: cả đợt chỉ cần ~slots đoạn là mọi máy đều bận một lượt, chia nhỏ hơn chỉ tốn phần cố định
+        n = max(1, min(n, slots // max(1, films)))
     n = max(n, math.ceil(Path(src).stat().st_size / max_chunk_bytes))   # mỗi đoạn phải lọt giới hạn 2 GiB của release
     cuts = []
     if n > 1:
@@ -103,31 +105,91 @@ def side_cmd(src, info):
     return cmd, audio, subs
 
 
+HEAD_SEC = 10      # chỉ đầu đoạn mới rơi khung (khung RASL sau CRA), nên chỉ cần kiểm vài giây đầu
+SPLIT_ROUNDS = 4   # số lần dời điểm cắt rồi xẻ lại tối đa
+
+
+def head_lost(path):
+    """Số khung bị decoder bỏ trong HEAD_SEC giây đầu = gói đọc được - khung giải mã được. 0 là đạt."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-count_packets", "-select_streams", "v:0",
+                        "-read_intervals", f"%+{HEAD_SEC}", "-show_entries", "stream=nb_read_packets,nb_read_frames",
+                        "-of", "csv=p=0", str(path)], capture_output=True, text=True, check=True)
+    fr, pk = (int(x) for x in r.stdout.strip().split(",")[:2])
+    return max(0, pk - fr)
+
+
+def bad_chunks(paths):
+    """Chỉ số các đoạn (trừ đoạn 0) bị rơi khung ở đầu, kiểm song song."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=max(1, os.cpu_count() or 1)) as ex:
+        lost = list(ex.map(head_lost, paths))
+    return [i for i, x in enumerate(lost) if i > 0 and x > 0]
+
+
+def cut_cmd(src, v, cuts):
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", str(src), "-map", f"0:{v['index']}",
+           "-c", "copy", "-an", "-sn"]
+    if v.get("codec_name") == "hevc":
+        cmd += ["-tag:v", "hvc1"]
+    if cuts:
+        cmd += ["-f", "segment", "-segment_times", ",".join(f"{c:.6f}" for c in cuts), "-segment_format", "mp4",
+                "-reset_timestamps", "1", str(CH / "c%03d.mp4")]
+    else:
+        cmd += [str(CH / "c000.mp4")]
+    return cmd
+
+
 def split(src):
+    """Xẻ hình thành đoạn, rồi KIỂM từng đoạn: đoạn nào bắt đầu ở keyframe hở (CRA) làm decoder rơi khung thì dời điểm cắt
+    sang keyframe kế và xẻ lại (tối đa SPLIT_ROUNDS lần). Vẫn không được thì trả False: phim này phải đi đường một job
+    (nguồn còn trên đĩa nên làm ngay trong job encode, không cần tải lại)."""
     p = json.loads((CH / "plan.json").read_text())
     info = hls.probe(src)
     v = hls.main_video(info)
     if not v:
         sys.exit("File không có luồng video")
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", str(src), "-map", f"0:{v['index']}",
-           "-c", "copy", "-an", "-sn"]
-    if v.get("codec_name") == "hevc":
-        cmd += ["-tag:v", "hvc1"]
-    if p["cuts"]:
-        cmd += ["-f", "segment", "-segment_times", ",".join(f"{c:.6f}" for c in p["cuts"]), "-segment_format", "mp4",
-                "-reset_timestamps", "1", str(CH / "c%03d.mp4")]
-    else:
-        cmd += [str(CH / "c000.mp4")]
-    sh(cmd, check=True)
+    cuts = list(p["cuts"])
+    keys = keyframes(src) if cuts else []
+    dur = p["duration"]
+    for rnd in range(SPLIT_ROUNDS + 1):
+        for f in CH.glob("c*.mp4"):
+            f.unlink()
+        sh(cut_cmd(src, v, cuts), check=True)
+        made = sorted(CH.glob("c*.mp4"))
+        if len(made) != len(cuts) + 1:
+            sys.exit(f"Xẻ ra {len(made)} đoạn, kế hoạch là {len(cuts) + 1}")
+        bad = bad_chunks(made) if cuts else []
+        if not bad:
+            break
+        print(f"Vòng {rnd + 1}: đoạn {bad} rơi khung ở đầu (keyframe hở), dời điểm cắt sang keyframe kế", flush=True)
+        if rnd == SPLIT_ROUNDS:
+            break
+        for i in sorted(bad, reverse=True):   # đoạn i bắt đầu ở cuts[i-1]
+            c = cuts[i - 1]
+            nxt = next((k for k in keys if k > c + 0.5), None)
+            limit = cuts[i] - 30 if i < len(cuts) else dur - 30
+            if nxt is None or nxt >= limit:
+                del cuts[i - 1]   # không còn chỗ: gộp đoạn này vào đoạn trước
+            else:
+                cuts[i - 1] = nxt
+        if not cuts:   # gộp hết điểm cắt mà vẫn lỗi
+            break
     made = sorted(CH.glob("c*.mp4"))
-    if len(made) != p["n"]:
-        sys.exit(f"Xẻ ra {len(made)} đoạn, kế hoạch là {p['n']}")
+    if bad:
+        for f in made:
+            f.unlink()
+        p.update(n=1, cuts=[], fallback=True)
+        (CH / "plan.json").write_text(json.dumps(p))
+        print(f"::warning::Không tìm được điểm cắt an toàn (nguồn {v.get('codec_name')} GOP hở): phim này đi đường một job")
+        return False
+    p.update(n=len(made), cuts=cuts)
     sc, audio, subs = side_cmd(src, info)
     if sc:
         sh(sc, check=True)
     p.update(has_side=bool(sc), width=v.get("width"), height=v.get("height"))
     (CH / "plan.json").write_text(json.dumps(p))
-    print(f"Đã xẻ {len(made)} đoạn" + (", tiếng/phụ đề ra side.mkv" if sc else ", phim không có tiếng/phụ đề"))
+    print(f"Đã xẻ {len(made)} đoạn, kiểm khung đầu đoạn đạt" + (", tiếng/phụ đề ra side.mkv" if sc else ", phim không có tiếng/phụ đề"))
+    return True
 
 
 def encode(i, cap, target):
@@ -350,6 +412,8 @@ def main():
     a.add_argument("--min-total-min", type=float, default=20)
     a.add_argument("--max-chunks", type=int, default=40)
     a.add_argument("--max-chunk-bytes", type=int, default=1_500_000_000)
+    a.add_argument("--slots", type=int, default=0, help="số máy chạy đoạn cùng lúc (bchunks max-parallel); 0 = không giới hạn")
+    a.add_argument("--films", type=int, default=1, help="số phim trong đợt, để chia slots")
     b = sp.add_parser("split")
     b.add_argument("input")
     c = sp.add_parser("encode")
@@ -377,12 +441,15 @@ def main():
     k.add_argument("--vid", help="chỉ xóa file của phim này (mặc định: cả lần chạy)")
     x = ap.parse_args()
     if x.cmd == "plan":
-        n = plan(x.input, x.chunk_min, x.min_total_min, x.max_chunks, x.max_chunk_bytes)
+        n = plan(x.input, x.chunk_min, x.min_total_min, x.max_chunks, x.max_chunk_bytes, x.slots, x.films)
         if out := os.environ.get("GITHUB_OUTPUT"):
             with open(out, "a") as f:
                 f.write(f"n={n}\nidx={json.dumps(list(range(n)))}\n")
     elif x.cmd == "split":
-        split(x.input)
+        ok = split(x.input)
+        if out := os.environ.get("GITHUB_OUTPUT"):
+            with open(out, "a") as f:
+                f.write(f"staged={'true' if ok else 'false'}\n")
     elif x.cmd == "stage-split":
         cmd_stage_split(x.video_id, x.version)
     elif x.cmd == "work":

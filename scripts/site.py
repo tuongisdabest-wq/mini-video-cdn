@@ -159,7 +159,8 @@ def estimate_new():
     v = main_video(info)
     if not v:
         fail("File không có luồng video")
-    ladder = pick(min(v["width"], v["height"]), int(os.environ.get("MAX_HEIGHT") or 1080))
+    ladder = pick(min(v["width"], v["height"]), int(os.environ.get("MAX_HEIGHT") or 1080),
+                  keep=os.environ.get("MODE") != "multi")   # một job giữ cỡ gốc; multi vẫn thang 720/1080
     t_audio, t_subs, _ = tracks(info)   # mỗi tiếng ≈ 192 kbps, mỗi phụ đề chỉ vài chục KB
     n_audio, n_sub = max(1, len(t_audio)), len(t_subs)
     mode = os.environ.get("MODE")

@@ -13,7 +13,21 @@ SEG = 6  # giây
 LADDER = [("720p", 720, 21, 4000, 160), ("1080p", 1080, 21, 6500, 160)]
 
 
-def pick(short_side, max_height):
+CAP_MBPS = 5.0   # trần bitrate xem (đường một job); cùng công thức với cách B trong chunkenc.py / seg_lab.py
+
+
+def cap_kbps(cap_mbps=CAP_MBPS):
+    """maxrate x264 từ trần Mbps của cả luồng: cap 5 -> 3840k."""
+    return int(max(500, (cap_mbps - 0.2) / 1.25 * 1000))
+
+
+def pick(short_side, max_height, keep=False, rate=None):
+    """keep=True (đường một job): nguồn không cao hơn max_height thì GIỮ cỡ gốc, không ép về 720/1080
+    (file 1920x800 giữ nguyên thay vì bị hạ xuống 720). rate = maxrate kbps; mặc định theo CAP_MBPS."""
+    rate = rate or cap_kbps()
+    if keep and short_side <= max_height:
+        s = short_side - short_side % 2
+        return [(f"{s}p", s, 21, rate, 160)]
     chosen = [r for r in LADDER if r[1] <= min(short_side, max_height)]
     if not chosen:  # video nhỏ hơn 720p: giữ cỡ gốc, không upscale
         s = short_side - short_side % 2
@@ -40,6 +54,7 @@ def main():
     ap.add_argument("outdir")
     ap.add_argument("--max-height", type=int, default=1080)
     ap.add_argument("--single", action="store_true", help="chỉ làm mức cao nhất")
+    ap.add_argument("--cap-mbps", type=float, default=CAP_MBPS, help="trần bitrate cho --single (mặc định 5 Mbps)")
     ap.add_argument("--preset", default="fast", help="preset x264 (veryfast = nhanh hơn, file nặng hơn chút)")
     ap.add_argument("--reason", default="", help="lý do mã hóa lại (mặc định tự suy ra)")
     a = ap.parse_args()
@@ -66,9 +81,9 @@ def main():
         forced = forced or f"fastcut không copy được: {from_fastcut}"
     reason = why(info, a.max_height, forced)
     audio, subs, skipped = tracks(info)
-    ladder = pick(min(video["width"], video["height"]), a.max_height)
-    if a.single:
-        ladder = ladder[-1:]
+    ladder = pick(min(video["width"], video["height"]), a.max_height, keep=a.single, rate=cap_kbps(a.cap_mbps))
+    if a.single:   # một mức: giữ cỡ gốc (nếu <= max_height), maxrate theo trần --cap-mbps
+        ladder = [(n, sd, crf, min(r, cap_kbps(a.cap_mbps)), ab) for n, sd, crf, r, ab in ladder[-1:]]
     fps = fps_of(video) or 24.0
     print("== Quyết định xử lý (transcode) ==")
     print(f"  Hình: {video.get('codec_name')} {video.get('profile')} {video['width']}x{video['height']} "
