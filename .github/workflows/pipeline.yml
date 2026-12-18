@@ -52,10 +52,13 @@ on:
       pikpak_account:
         description: "add: tên tài khoản PikPak đã lưu ở dashboard (Cài đặt). Để trống = dùng secret PIKPAK_TOKEN"
       mode:
-        description: "auto: cắt nhanh không mã hóa lại nếu video hợp (rất nhanh), không thì mã hóa 1 mức cao nhất | multi: luôn mã hóa 720p+1080p"
+        description: "auto: cắt nhanh không mã hóa lại nếu video hợp (rất nhanh), không thì mã hóa 1 mức cao nhất | multi: luôn mã hóa 720p+1080p | cut-a / cut-b: HLS Segment Lab (A copy theo keyframe, B encode lại keyframe 2s), video_id phải là cuta-001 / cutb-001"
         type: choice
-        options: [auto, multi]
+        options: [auto, multi, cut-a, cut-b]
         default: auto
+      cap_mbps:
+        description: "cut-a / cut-b: trần bitrate mỗi mảnh (Mbps), chỉ cách B dùng để giới hạn, cả hai cách đều ghi vào log"
+        default: "8"
 
 permissions:
   contents: write      # đọc/ghi release assets
@@ -90,6 +93,7 @@ env:
   ALBUM: ${{ inputs.album }}
   SITE_JOB: ${{ inputs.action != 'relabel' && inputs.action != 'backfill' }}
   MODE: ${{ inputs.mode }}
+  CAP_MBPS: ${{ inputs.cap_mbps }}
 
 jobs:
   # Job 1: tải + mã hóa + kiểm tra + đóng gói. Mỗi video một máy riêng, KHÔNG xếp hàng, chạy song song được.
@@ -209,7 +213,14 @@ jobs:
         id: enc
         run: |
           rm -f work/decision.json
-          if [ "$MODE" = multi ]; then
+          if [ "$MODE" = cut-a ] || [ "$MODE" = cut-b ]; then
+            # HLS Segment Lab: cắt đúng một cách, ra cấu trúc y hệt phim thường (master + video + meta) để đóng gói và đăng
+            [[ "$VIDEO_ID" == "cut${MODE#cut-}-"* ]] && [[ "$VIDEO_ID" =~ ^cut[ab]-[0-9]{3,}$ ]] \
+              || { echo "::error::Chế độ $MODE cần video_id dạng cut${MODE#cut-}-001"; exit 1; }
+            python3 scripts/seg_lab.py work/input.mp4 --out work/cutlab --id "$VIDEO_ID" --export work \
+              --target 2 --cap-mbps "${CAP_MBPS:-8}"
+            rm -f work/input.mp4
+          elif [ "$MODE" = multi ]; then
             python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT"
           else
             RC=0
@@ -237,6 +248,11 @@ jobs:
               exit "$RC"
             fi
           fi
+
+      # Log lúc cắt (bitrate từng mảnh, tua cục bộ...). Job probe sẽ gộp với log mạng thành <id>.log.json.
+      - name: Lưu log cắt A/B
+        if: ${{ (inputs.mode == 'cut-a' || inputs.mode == 'cut-b') && steps.enc.outputs.needs_decision != 'true' }}
+        run: python3 scripts/cutlab.py upload "work/cutlab/$VIDEO_ID/$VIDEO_ID.build.json"
 
       # Phim lẻ kèm file sub từ dashboard: gắn sau khi cắt xong. Sub lỗi chỉ bị bỏ kèm cảnh báo, phim vẫn được đăng.
       - name: Gắn sub mới
@@ -329,6 +345,7 @@ jobs:
       video_id: ${{ steps.done.outputs.video_id }}
       batch_ids: ${{ steps.done.outputs.batch_ids }}
       site_job: ${{ env.SITE_JOB }}
+      site_project: ${{ env.SITE_PROJECT }}
     steps:
       - uses: actions/checkout@v5
 
@@ -466,6 +483,42 @@ jobs:
         run: |
           echo "video_id=${VIDEO_ID:-}" >> "$GITHUB_OUTPUT"
           echo "batch_ids=${BATCH_IDS:-}" >> "$GITHUB_OUTPUT"
+
+  # Đo mạng cho bản cắt A/B sau khi đã deploy: phản hồi, khởi động, tốc độ tải, tua. Ngoài khóa deploy nên không chặn
+  # phim khác. Lỗi ở đây KHÔNG làm hỏng việc đăng phim; chỉ thiếu log mạng.
+  probe:
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.deploy.outputs.noop != 'true' && inputs.action == 'add' && (startsWith(inputs.mode, 'cut-') || contains(needs.deploy.outputs.batch_ids, 'cuta-') || contains(needs.deploy.outputs.batch_ids, 'cutb-')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SITE_PROJECT: ${{ needs.deploy.outputs.site_project }}
+      BATCH_IDS: ${{ needs.deploy.outputs.batch_ids }}
+      VIDEO_ID: ${{ needs.deploy.outputs.video_id }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Đo mạng và ghi log chuẩn cho cuta-NNN / cutb-NNN
+        run: |
+          [[ "$SITE_PROJECT" =~ ^[a-z0-9-]+$ ]] || { echo "::warning::Không biết site đã đăng, bỏ qua đo mạng"; exit 0; }
+          SUB=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$SITE_PROJECT" | jq -r .result.subdomain)
+          BASE="https://$SUB"
+          mkdir -p site/catalog
+          curl -fsS "$BASE/catalog/index.json" -o site/catalog/index.json
+          IDS="${BATCH_IDS//,/ }"
+          [ -n "$IDS" ] || IDS="$VIDEO_ID"
+          for ID in $IDS; do
+            [[ "$ID" =~ ^cut[ab]-[0-9]{3,}$ ]] || continue
+            python3 scripts/cut_probe.py "$BASE" "$ID" --upload --out cutlog --cap-mbps "${CAP_MBPS:-8}" || echo "::warning::Đo mạng $ID lỗi"
+          done
+      - name: Lưu log (bản sao trong Artifacts)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cut-logs
+          path: cutlog/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # Job 3: cập nhật trang chính, ngoài khóa deploy. Lượt mới hơn hủy lượt cũ vì hub luôn dựng lại từ toàn bộ kho.
   post:

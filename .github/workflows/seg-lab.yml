@@ -1,7 +1,10 @@
 name: HLS Segment Lab
 run-name: "seg-lab [${{ inputs.req }}]"
-# Giai đoạn 1: chỉ đo và cắt thử. KHÔNG deploy Pages, KHÔNG ghi release, KHÔNG đụng pipeline production.
-# Kết quả: bảng báo cáo hiện ngay ở trang chạy (Summary) + file report.md/report.json ở mục Artifacts.
+# Cắt thử A/B và đo. Mỗi lần test lấy một số thứ tự mới NNN (001, 002, ...):
+#   cách A -> video cuta-NNN, cách B -> video cutb-NNN
+# Hai bản được ĐĂNG vào Thư viện qua pipeline.yml (mode cut-a / cut-b) nên phát như HLS bình thường, xem được ngay.
+# Log chuẩn (bitrate, phản hồi, khởi động, tua, Mbps) nằm ở release 'cutlab', Artifacts "cut-logs" và Summary của run probe.
+# Job lab chỉ đọc (xử lý file lạ tải từ link); chỉ job seq / publish mới có quyền ghi.
 on:
   workflow_dispatch:
     inputs:
@@ -18,6 +21,10 @@ on:
         type: choice
         options: ["A,B", "A", "B"]
         default: "A,B"
+      publish:
+        description: "Đăng bản cắt vào Thư viện (cuta-NNN / cutb-NNN) để phát thử như HLS thường"
+        type: boolean
+        default: true
       req:
         description: "Mã yêu cầu do dashboard điền (để trống nếu chạy tay)"
         default: ""
@@ -26,11 +33,37 @@ permissions:
   contents: read
 
 jobs:
-  lab:
+  # Cấp số thứ tự test (ghi dấu seq-NNN vào release 'cutlab'). Số không bao giờ dùng lại.
+  seq:
+    name: seq
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      seq: ${{ steps.n.outputs.seq }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Cấp số test
+        id: n
+        run: python3 scripts/cutlab.py seq
+
+  lab:
+    name: lab
+    needs: seq
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      SEQ: ${{ needs.seq.outputs.seq }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Cài FFmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
@@ -57,7 +90,7 @@ jobs:
         env:
           CAP: ${{ inputs.cap_mbps }}
           MODES: ${{ inputs.modes }}
-        run: python3 scripts/seg_lab.py work/lab_input.mkv --out lab_out --target 2 --cap-mbps "$CAP" --modes "$MODES"
+        run: python3 scripts/seg_lab.py work/lab_input.mkv --out lab_out --target 2 --cap-mbps "$CAP" --modes "$MODES" --seq "$((10#$SEQ))"
 
       - name: Gửi kết quả cho dashboard   # một dòng JSON gọn; dashboard đọc lại từ log job
         run: |
@@ -65,7 +98,7 @@ jobs:
           import json
           d = json.load(open("lab_out/report.json"))
           for r in d.get("results", []):
-              r.pop("dir", None)
+              r.pop("dir", None); r.pop("hls", None); r.pop("base", None); r.pop("log", None)
           print("VCDN_SEGLAB " + json.dumps(d, ensure_ascii=False, separators=(",", ":")))
           PY
 
@@ -74,7 +107,23 @@ jobs:
         run: |
           [ -f lab_out/report.md ] && cat lab_out/report.md >> "$GITHUB_STEP_SUMMARY" || echo "Không có báo cáo (xem log bước trên)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lưu báo cáo (không lưu mảnh video)
+      # Bản cắt thử đã xử lý xong; pipeline sẽ cắt lại từ đúng đoạn clip này nên chỉ cần mang clip sang job đăng.
+      - name: Chuẩn bị clip cho bước đăng
+        if: ${{ inputs.publish }}
+        run: |
+          ffmpeg -hide_banner -loglevel error -y -i work/lab_input.mkv -c copy -movflags +faststart work/lab_clip.mp4 \
+            || cp work/lab_input.mkv work/lab_clip.mp4   # mp4 không nhận codec nào đó: giữ nguyên byte, ffprobe tự nhận dạng
+          ls -la work/lab_clip.mp4
+
+      - name: Lưu clip cho bước đăng
+        if: ${{ inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-clip
+          path: work/lab_clip.mp4
+          retention-days: 1
+
+      - name: Lưu báo cáo và log cắt (không lưu mảnh video)
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -82,5 +131,69 @@ jobs:
           path: |
             lab_out/report.md
             lab_out/report.json
+            lab_out/cut*/cut*.build.json
           if-no-files-found: ignore
           retention-days: 14
+
+  # Đưa clip lên release 'source' rồi gọi pipeline.yml cho từng cách: mỗi cách là một video thật trong Thư viện.
+  publish:
+    name: publish
+    needs: [seq, lab]
+    if: ${{ needs.lab.result == 'success' && inputs.publish }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SEQ: ${{ needs.seq.outputs.seq }}
+      MODES: ${{ inputs.modes }}
+      CAP: ${{ inputs.cap_mbps }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lab-clip
+          path: clip
+      - name: Đăng bản cắt vào Thư viện
+        run: |
+          SIZE=$(stat -c %s clip/lab_clip.mp4)
+          if [ "$SIZE" -ge 1900000000 ]; then
+            echo "::warning title=Không đăng được::Clip $SIZE byte, release chỉ nhận dưới 2 GiB. Giảm clip_minutes."
+            exit 0
+          fi
+          gh release view source >/dev/null 2>&1 || gh release create source --prerelease --notes "Kho file nguon tam: file da tai, cho quyet dinh (tu xoa sau vai ngay)"
+          IFS=',' read -ra M <<< "$MODES"
+          for m in "${M[@]}"; do
+            l=$(echo "$m" | tr 'A-Z' 'a-z')
+            [ "$l" = a ] || [ "$l" = b ] || continue
+            ID="cut${l}-${SEQ}"
+            cp clip/lab_clip.mp4 "${ID}.mp4"
+            gh release upload source "${ID}.mp4" --clobber
+            rm -f "${ID}.mp4"
+            if [ "$l" = a ]; then T="Cắt A test ${SEQ} (copy theo keyframe)"; else T="Cắt B test ${SEQ} (encode lại, keyframe 2s)"; fi
+            gh workflow run pipeline.yml --ref "$GITHUB_REF_NAME" \
+              -f action=add -f source_file="${ID}.mp4" -f video_id="$ID" -f title="$T" -f category=normal \
+              -f mode="cut-${l}" -f cap_mbps="$CAP" -f max_height=native -f on_reencode=auto
+            echo "- Đã gửi pipeline đăng **${ID}** (xem ở Thư viện sau vài phút; log chuẩn ở release \`cutlab\`)" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  # Lab hỏng: trả lại số test chưa dùng để lần sau không bị nhảy cóc.
+  unseq:
+    name: unseq
+    needs: [seq, lab]
+    if: ${{ always() && needs.seq.result == 'success' && needs.lab.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Trả lại số test
+        run: python3 scripts/cutlab.py release "${{ needs.seq.outputs.seq }}"
