@@ -414,7 +414,8 @@ async function api(req, env, path) {
     const r = ((await gh(env, "workflows/seg-lab.yml/runs?per_page=15")).workflow_runs || []).find((x) => x.display_title === `seg-lab [${id}]`);
     if (!r) return json({ status: "queued" });
     if (r.status !== "completed") return json({ status: r.status, url: r.html_url });
-    const job = ((await gh(env, `runs/${r.id}/jobs`)).jobs || [])[0];
+    const jobs = (await gh(env, `runs/${r.id}/jobs`)).jobs || [];
+    const job = jobs.find((j) => j.name === "lab") || jobs[0];   // run có thêm job seq/publish: lấy đúng job lab
     const log = job ? await ghRepo(env, `actions/jobs/${job.id}/logs`, undefined, true) : "";
     const hit = [...log.matchAll(/VCDN_SEGLAB (\{.*\})\s*$/gm)].at(-1);
     if (!hit) return json({ status: "completed", url: r.html_url, error: `Lab không ra báo cáo (kết quả: ${r.conclusion || "?"}). Xem log trên GitHub` });
