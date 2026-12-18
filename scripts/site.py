@@ -70,7 +70,11 @@ def fail(msg):
 
 STORE = re.compile(r"^hls-store(?:-(\d+))?$")
 SITE_FILES = 19000   # chừa dự phòng dưới 20.000
-MAX_SITES = 99       # 100 dự án Pages, 1 dành cho hub
+TEST_SITE = 99       # site cuối, dành riêng cho video test của HLS Segment Lab (cuta-NNN / cutb-NNN)
+MAX_SITES = TEST_SITE - 1   # 100 dự án Pages: 1 hub + 1 site test + tối đa 98 site phim thật
+
+def is_test(vid):
+    return bool(re.fullmatch(r"cut[ab]-\d+", vid or ""))
 
 def tag_of(n):
     return "hls-store" if n == 1 else f"hls-store-{n}"
@@ -93,7 +97,11 @@ def state(n, have):
 def choose(all_, vid, new, new_files, cap):
     """Video trùng tên ở lại site cũ; không thì site đầu tiên còn chỗ; hết chỗ thì mở site mới."""
     off = {int(x) for x in re.findall(r"\d+", os.environ.get("DISABLED_SITES") or "")}
+    if is_test(vid):
+        return TEST_SITE   # video test luôn ở site riêng, không đụng site phim thật
     for n, have in sorted(all_.items()):
+        if n == TEST_SITE:
+            continue   # phim thật không bao giờ vào site test
         best = groups(have)
         used = sum(have[p] for k, (_, ps) in best.items() if k != vid for p in ps)
         files = sum(v["files"] for k, v in state(n, have).items() if k != vid)
@@ -107,7 +115,7 @@ def choose(all_, vid, new, new_files, cap):
             return n
     if any(vid in groups(h) for h in all_.values()):
         return next(s for s, h in sorted(all_.items()) if vid in groups(h))
-    n = max(all_, default=0) + 1
+    n = max((k for k in all_ if k != TEST_SITE), default=0) + 1
     if n > MAX_SITES:
         fail(f"Đã hết {MAX_SITES} site. Xoá bớt phim hoặc tăng MAX_SITE_MB.")
     return n
@@ -242,7 +250,18 @@ def fetch():
     names = [n for parts in keep.values() for n in parts]
     if names:
         started = time.time()
-        gh("download", tag_of(n), "-D", str(store), *[x for n in names for x in ("-p", n)])
+        # Mạng GitHub thỉnh thoảng ngắt giữa chừng ("connection reset by peer"): thử lại, chỉ tải phần còn thiếu/dở dang
+        for attempt in range(4):
+            todo = [x for x in names if not (store / x).is_file() or (store / x).stat().st_size != have[x]]
+            if not todo:
+                break
+            try:
+                gh("download", tag_of(n), "-D", str(store), "--clobber", *[y for x in todo for y in ("-p", x)])
+            except subprocess.CalledProcessError:
+                if attempt == 3:
+                    raise
+                print(f"Tải kho gói lỗi (lần {attempt + 1}/4), thử lại sau {10 * (attempt + 1)}s...", flush=True)
+                time.sleep(10 * (attempt + 1))
         print(f"ĐO fetch: {len(names)} gói, {gb(old)} trong {time.time() - started:.1f}s")
 
 def split(path, prefix):
@@ -700,6 +719,8 @@ def claim(vid, ver):
         new, nf = int(x["new"]), int(x["new_files"])
         if e is not leader:
             o = owner.get(e["id"])
+            if is_test(e["id"]) != is_test(leader["id"]):
+                continue   # test và phim thật không chung một lần deploy (khác site)
             if fails(e) >= 2:
                 print(f"::warning::'{e['id']}' đã deploy lỗi 2 lần, giữ trong kho tạm, không tự gom")
                 continue
