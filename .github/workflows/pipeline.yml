@@ -52,13 +52,13 @@ on:
       pikpak_account:
         description: "add: tên tài khoản PikPak đã lưu ở dashboard (Cài đặt). Để trống = dùng secret PIKPAK_TOKEN"
       mode:
-        description: "auto: cắt nhanh không mã hóa lại nếu video hợp (rất nhanh), không thì mã hóa 1 mức cao nhất | multi: luôn mã hóa 720p+1080p | cut-a / cut-b: HLS Segment Lab (A copy theo keyframe, B encode lại keyframe 2s), video_id phải là cuta-001 / cutb-001 | b: luôn mã hóa lại cách B (x264, mảnh 2s, trần cap_mbps); phim dài được chia nhiều đoạn mã hóa song song nhiều máy rồi ghép lại"
+        description: "auto = Smart route: tự dò nguồn rồi chọn cắt nhanh (copy) / siêu tốc (mã hóa song song nhiều máy) / một job, trần cap_mbps; mặc định giữ chất lượng gốc, trần 1080p | multi: luôn mã hóa 720p+1080p | cut-a / cut-b: HLS Segment Lab (A copy theo keyframe, B encode lại keyframe 2s), video_id phải là cuta-001 / cutb-001 | b: luôn mã hóa lại cách B (x264, mảnh 2s, trần cap_mbps); phim dài được chia nhiều đoạn mã hóa song song nhiều máy rồi ghép lại"
         type: choice
         options: [auto, multi, cut-a, cut-b, b]
         default: auto
       cap_mbps:
-        description: "cut-a / cut-b / b: trần bitrate mỗi mảnh (Mbps), chỉ cách B dùng để giới hạn, cả hai cách đều ghi vào log"
-        default: "8"
+        description: "Trần bitrate xem (Mbps): cách B và đường một job (auto/skip) bị giới hạn theo trần này; cut-a ghi vào log. Mặc định 5"
+        default: "5"
 
 permissions:
   contents: write      # đọc/ghi release assets
@@ -160,7 +160,7 @@ jobs:
           echo "VIDEO_ID=$VIDEO_ID_INPUT" >> "$GITHUB_ENV"
           echo "SRC_NAME=$SOURCE_FILE" >> "$GITHUB_ENV"
           H="$MAX_HEIGHT_INPUT"
-          if [ "$H" = auto ]; then H=720; if [ "$CATEGORY" = long ]; then H=1080; fi; fi
+          if [ "$H" = auto ]; then H=1080; fi   # mặc định chất lượng gốc, trần 1080p
           if [ "$H" = native ]; then H=4320; fi   # không loại video vì chiều cao
           echo "MAX_HEIGHT=$H" >> "$GITHUB_ENV"
 
@@ -208,25 +208,40 @@ jobs:
           HAS_SOURCE_URL: ${{ inputs.source_url != '' || inputs.source_urls != '' || steps.stash.outputs.joined == 'true' }}   # đã ghép = coi như đã tải sẵn
         run: python3 scripts/site.py estimate
 
+      # Smart route (mode auto): dò nguồn rồi chọn copy / flash / single. Tên bước cố định: dashboard đọc dòng log VCDN_SMARTROUTE.
+      - name: Smart route
+        id: smart
+        if: inputs.action == 'add' && inputs.mode == 'auto'
+        run: python3 scripts/smartroute.py work/input.mp4
+
       - name: Chụp thumbnail
         run: python3 scripts/site.py thumb
 
       # Mode b: KHÔNG mã hóa ở đây. Xẻ hình thành các đoạn (stream copy), tiếng + phụ đề làm một lần, đẩy lên kho enc-work.
       # Các job bchunks mã hóa từng đoạn song song, job bmerge ghép lại rồi đóng gói như phim thường.
       - name: Chia đoạn để mã hóa song song (mode b)
-        if: inputs.action == 'add' && inputs.mode == 'b'
+        id: chunk
+        if: inputs.action == 'add' && (inputs.mode == 'b' || steps.smart.outputs.route == 'flash')
         run: |
           NFILES=1
           if [ -n "$FILE_INDEX" ]; then NFILES=$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import registry as r; print(len(r.event_links()))'); fi
           MAXC=$(( 250 / NFILES )); [ "$MAXC" -le 40 ] || MAXC=40; [ "$MAXC" -ge 1 ] || MAXC=1   # matrix tối đa 256 job cho cả đợt
-          python3 scripts/chunkenc.py plan work/input.mp4 --chunk-min "${CHUNK_MIN:-10}" --min-total-min "${CHUNK_MIN_TOTAL:-20}" --max-chunks "$MAXC"
-          python3 scripts/chunkenc.py split work/input.mp4
-          rm -f work/input.mp4
-          python3 scripts/chunkenc.py stage-split "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # B_SLOTS = max-parallel của bchunks: chia để cả đợt vừa đủ một lượt máy (CHUNK_MIN là độ dài đoạn tối thiểu)
+          python3 scripts/chunkenc.py plan work/input.mp4 --chunk-min "${CHUNK_MIN:-10}" --min-total-min "${CHUNK_MIN_TOTAL:-20}" --max-chunks "$MAXC" --slots "${B_SLOTS:-20}" --films "$NFILES"
+          python3 scripts/chunkenc.py split work/input.mp4   # kiểm khung đầu đoạn; ghi staged=true|false
+          if grep -q '^staged=true' "$GITHUB_OUTPUT"; then
+            rm -f work/input.mp4
+            python3 scripts/chunkenc.py stage-split "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          else
+            echo "::warning::Không chia đoạn an toàn được: phim này mã hóa bằng một job (nguồn giữ nguyên trên đĩa)"
+          fi
 
       - name: Chuyển mã video mới
         id: enc
-        if: ${{ inputs.mode != 'b' }}
+        if: ${{ steps.chunk.outputs.staged != 'true' }}
+        env:
+          STAGED: ${{ steps.chunk.outputs.staged }}   # false = muốn chia đoạn (mode b / route flash) nhưng không chia an toàn được -> một job
+          ROUTE: ${{ steps.smart.outputs.route }}
         run: |
           rm -f work/decision.json
           if [ "$MODE" = cut-a ] || [ "$MODE" = cut-b ]; then
@@ -236,6 +251,8 @@ jobs:
             python3 scripts/seg_lab.py work/input.mp4 --out work/cutlab --id "$VIDEO_ID" --export work \
               --target 2 --cap-mbps "${CAP_MBPS:-8}"
             rm -f work/input.mp4
+          elif [ "$STAGED" = false ] || [ "$ROUTE" = single ]; then
+            python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT" --single --preset veryfast --cap-mbps "${CAP_MBPS:-5}"
           elif [ "$MODE" = multi ]; then
             python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT"
           else
@@ -248,7 +265,7 @@ jobs:
               case "$ON_REENCODE" in
                 auto)
                   rm -f work/decision.json
-                  python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT" --single --preset veryfast
+                  python3 scripts/transcode.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT" --single --preset veryfast --cap-mbps "${CAP_MBPS:-5}"
                   ;;
                 skip)
                   python3 scripts/stash.py notice --skip
@@ -272,14 +289,14 @@ jobs:
 
       # Phim lẻ kèm file sub từ dashboard: gắn sau khi cắt xong. Sub lỗi chỉ bị bỏ kèm cảnh báo, phim vẫn được đăng.
       - name: Gắn sub mới
-        if: inputs.mode != 'b' && steps.enc.outputs.needs_decision != 'true' && (inputs.sub_ops != '' || inputs.magnet_files != '')
+        if: steps.chunk.outputs.staged != 'true' && steps.enc.outputs.needs_decision != 'true' && (inputs.sub_ops != '' || inputs.magnet_files != '')
         env:
           DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
           DASH_URL: ${{ vars.DASH_URL }}
         run: python3 scripts/subedit.py apply work/hls work/meta.json
 
       - name: Chuyển mã, kiểm tra và đóng gói
-        if: inputs.mode != 'b' && steps.enc.outputs.needs_decision != 'true'
+        if: steps.chunk.outputs.staged != 'true' && steps.enc.outputs.needs_decision != 'true'
         run: |
           python3 scripts/verify.py --dir work/hls   # lỗi thì dừng trước khi deploy
           python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
@@ -305,7 +322,7 @@ jobs:
   # Job deploy vẫn chỉ chạy MỘT lần cho cả đợt (gom qua claim) nên không cần ghép phim 1 trước khi phim khác mã hóa xong.
   bplan:
     needs: encode
-    if: ${{ !cancelled() && inputs.action == 'add' && inputs.mode == 'b' && needs.encode.result != 'skipped' }}
+    if: ${{ !cancelled() && inputs.action == 'add' && (inputs.mode == 'b' || inputs.mode == 'auto') && needs.encode.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -387,6 +404,7 @@ jobs:
           python3 scripts/site.py stage-up "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
       - name: Dọn kho enc-work của phim này
+        if: always()   # lỗi cũng dọn: chạy lại có RUN_ATTEMPT mới nên file cũ không dùng lại được
         run: python3 scripts/chunkenc.py clean "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --vid "$VIDEO_ID"
 
       - name: Báo lỗi vào sổ đăng ký
@@ -443,11 +461,14 @@ jobs:
   # mà phim đã được đăng thì thoát ngay (NOOP). Album 10 tập chỉ còn 1-2 lần deploy thay vì 10.
   deploy:
     needs: [manifest, encode, bmerge, plan, repack]
-    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped') && needs.encode.outputs.needs_decision != 'true' && needs.manifest.result != 'failure' && needs.plan.result != 'failure' && (inputs.action != 'add' || inputs.mode != 'b' || needs.bmerge.result == 'success') && (inputs.action != 'repack' || (needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '')) }}
+    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped' || (inputs.source_urls != '' && needs.encode.result == 'failure')) && needs.encode.outputs.needs_decision != 'true' && needs.manifest.result != 'failure' && needs.plan.result != 'failure' && (inputs.action != 'add' || (inputs.mode != 'b' && inputs.mode != 'auto') || needs.bmerge.result == 'success' || needs.bmerge.result == 'skipped' || (inputs.source_urls != '' && needs.bmerge.result == 'failure')) && (inputs.action != 'repack' || (needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '')) }}
     concurrency:
       group: vcdn-deploy
       cancel-in-progress: false
       queue: max   # xếp hàng đủ, không hủy job đang chờ
+    env:
+      # Đợt nhiều phim mà có phim lỗi: tự đăng phần đã xong (như action=release). Chỉ phim đã vào kho tạm đủ gói mới được đăng.
+      RELEASE: ${{ inputs.action == 'release' || (inputs.source_urls != '' && (needs.encode.result == 'failure' || needs.bmerge.result == 'failure')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     outputs:
@@ -478,7 +499,7 @@ jobs:
           echo "VIDEO_ID=$VIDEO_ID_INPUT" >> "$GITHUB_ENV"
           echo "SRC_NAME=$SOURCE_FILE" >> "$GITHUB_ENV"
           H="$MAX_HEIGHT_INPUT"
-          if [ "$H" = auto ]; then H=720; if [ "$CATEGORY" = long ]; then H=1080; fi; fi
+          if [ "$H" = auto ]; then H=1080; fi   # mặc định chất lượng gốc, trần 1080p
           if [ "$H" = native ]; then H=4320; fi   # không loại video vì chiều cao
           echo "MAX_HEIGHT=$H" >> "$GITHUB_ENV"
 
