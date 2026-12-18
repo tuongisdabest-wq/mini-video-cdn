@@ -1,20 +1,30 @@
 #!/usr/bin/env python3
 """HLS Segment Lab - Giai đoạn 1 (chạy riêng, KHÔNG đụng pipeline/CDN production).
 
-  python seg_lab.py <file | URL> [--out lab_out] [--target 2] [--cap-mbps 8] [--modes A,B]
+  python seg_lab.py <file | URL> [--out lab_out] [--target 2] [--cap-mbps 8] [--modes A,B] [--seq N | --id cuta-001]
 
-Làm 3 việc:
+Làm 4 việc:
   1. ĐO bitrate nguồn: trung bình, đỉnh theo cửa sổ 2s, khoảng cách keyframe (GOP).
   2. Cắt thử hai cách, mỗi cách một thư mục riêng:
        A = remux/stream copy, mảnh căn theo keyframe sẵn có (không encode lại)
        B = encode lại H.264, ép keyframe mỗi <target>s, giới hạn bitrate bằng maxrate/bufsize
   3. ĐO output thật từng mảnh (từ playlist + kích thước file) và in bảng A/B + khuyến nghị.
+  4. Mỗi cách xuất ra ĐÚNG cấu trúc HLS của phim thường (master.m3u8, video/index.m3u8, init.mp4, meta.json)
+     nên phát được như HLS bình thường và đăng được qua pipeline. Tên: cuta-NNN (cách A), cutb-NNN (cách B);
+     NNN tăng theo từng lần test (--seq). Mỗi cách có một log JSON <id>.build.json (bitrate, từng mảnh, tua cục bộ).
 
 Chỉ dùng thư viện chuẩn + ffmpeg/ffprobe. Chỉ đọc nguồn, không ghi đè/xóa gì ngoài thư mục --out.
 """
-import argparse, csv, io, ipaddress, json, re, shutil, socket, statistics, subprocess, sys, time
+import argparse, csv, io, ipaddress, json, os, random, re, shutil, socket, statistics, subprocess, sys, time
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hls   # dùng lại finalize/Track của pipeline để ra đúng cấu trúc HLS
+
+LOG_SCHEMA = "vcdn-cutlog/1"
+PAGES_LIMIT = 24 * 1024 * 1024   # Cloudflare Pages: file dưới 25 MiB
 
 
 # ----------------------------------------------------------------------------- an toàn nguồn
@@ -114,21 +124,63 @@ def source_report(src, win):
 
 
 # ----------------------------------------------------------------------------- cắt
-def hls_cmd(src, outdir, target, vopts, aopts):
-    return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", src,
+def cut_id(mode, seq):
+    return f"cut{mode.lower()}-{seq:03d}"
+
+
+def parse_id(cid):
+    m = re.fullmatch(r"cut([ab])-(\d{3,})", cid or "")
+    if not m:
+        sys.exit(f"--id phải có dạng cuta-001 hoặc cutb-001, nhận được '{cid}'")
+    return m[1].upper(), int(m[2])
+
+
+def next_local_seq(root):
+    """Chạy tay (không có CI): đếm theo file .seq trong thư mục --out."""
+    f = root / ".seq"
+    n = int(f.read_text().strip() or 0) + 1 if f.exists() else 1
+    f.write_text(str(n))
+    return n
+
+
+def hls_cmd(src, vdir, target, vopts, aopts):
+    """Một lần ffmpeg: hình + tiếng gộp chung trong mảnh fMP4, ghi thẳng vào <hls>/video/ như pipeline."""
+    return (["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", src,
              "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1", "-sn"]
             + vopts + aopts +
             ["-f", "hls", "-hls_time", str(target), "-hls_playlist_type", "vod",
              "-hls_segment_type", "fmp4", "-hls_flags", "independent_segments",
              "-hls_fmp4_init_filename", "init.mp4",
-             "-hls_segment_filename", str(outdir / "segment_%05d.m4s"), str(outdir / "index.m3u8")])
+             "-hls_segment_filename", str(vdir / "segment_%05d.m4s"), str(vdir / "index.m3u8")])
 
 
-def run_mode(mode, src, root, target, cap, v, audio):
-    out = root / f"mode_{mode}_{target:g}s"
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
-    aac_ok = audio and audio[0].get("codec_name") == "aac" and int(audio[0].get("channels") or 2) <= 2
+def ffmpeg_version():
+    r = sh(["ffmpeg", "-version"])
+    return (r.stdout.splitlines() or [""])[0][:80]
+
+
+def audio_track(audio, aac_ok):
+    """Track giả lập như hls.tracks() để finalize() ghi meta + CODECS; tiếng luôn gộp trong mảnh hình."""
+    if not audio:
+        return []
+    a = audio[0]
+    ch = int(a.get("channels") or 2)
+    t = hls.Track("audio", a["index"], a.get("codec_name") or "aac", hls.lang_code({k.lower(): v for k, v in (a.get("tags") or {}).items()}),
+                  "Âm thanh", "audio/a1", default=True, channels=ch)
+    t.action = "copy" if aac_ok else "aac"
+    t.note = "AAC copy" if aac_ok else f"{t.codec} -> AAC stereo 128k"
+    return [t]
+
+
+def run_mode(mode, src, root, target, cap, info, v, audio, cid):
+    """Cắt một cách vào <root>/<cid>/hls (cấu trúc y hệt phim thường). Trả về dict kết quả, lỗi thì có 'error'."""
+    base = root / cid
+    shutil.rmtree(base, ignore_errors=True)
+    out = base / "hls"
+    vdir = out / "video"
+    vdir.mkdir(parents=True)
+    aac_ok = bool(audio) and audio[0].get("codec_name") == "aac" and int(audio[0].get("channels") or 2) <= 2 \
+        and audio[0].get("profile") == "LC"
     aopts = [] if not audio else (["-c:a", "copy"] if aac_ok else
                                   ["-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"])
     if mode == "A":
@@ -144,12 +196,26 @@ def run_mode(mode, src, root, target, cap, v, audio):
                  "-maxrate", f"{maxr}k", "-bufsize", f"{maxr // 2}k",
                  "-force_key_frames", f"expr:gte(t,n_forced*{target})", "-sc_threshold", "0"] + vf
         note = f"encode lại x264 veryfast CRF20, maxrate {maxr}k, bufsize {maxr // 2}k, keyframe mỗi {target:g}s (mục tiêu mảnh <= {cap:g} Mbps)"
+    cmd = hls_cmd(src, vdir, target, vopts, aopts)
     t0 = time.time()
-    r = sh(hls_cmd(src, out, target, vopts, aopts))
+    r = sh(cmd)
     elapsed = time.time() - t0
     if r.returncode:
-        return {"mode": mode, "error": r.stderr.strip()[-400:]}
-    return {"mode": mode, "dir": str(out), "note": note, "process_s": round(elapsed, 1)}
+        return {"mode": mode, "id": cid, "error": r.stderr.strip()[-400:]}
+    res = {"mode": mode, "id": cid, "dir": str(vdir), "hls": str(out), "base": str(base), "note": note,
+           "process_s": round(elapsed, 1), "ffmpeg_cmd": cmd, "ffmpeg_warnings": r.stderr.strip().splitlines()[-10:]}
+    try:   # master.m3u8 + kiểm tra init/keyframe đầu + meta, đúng như fastcut.py/transcode.py
+        fps = hls.fps_of(v)
+        duration = float(info["format"].get("duration") or 0)
+        tracks = audio_track(audio, aac_ok)
+        meta, _ = hls.finalize(Path(src), out, info, v, fps, ["video"], tracks, [], [], duration,
+                               {"mode": f"cut-{mode.lower()}", "segment": target, "lab_id": cid,
+                                "video": {"action": "copy" if mode == "A" else "encode", "note": note}}, muxed=True)
+        (base / "meta.json").write_text(json.dumps(meta))
+        res["meta"] = meta
+    except (hls.Unsuitable, hls.BadInput, subprocess.CalledProcessError, KeyError, ValueError) as e:
+        res["error"] = f"Không dựng được master/meta: {e}"
+    return res
 
 
 # ----------------------------------------------------------------------------- đo output
@@ -163,6 +229,12 @@ def read_playlist(d):
     return segs
 
 
+def assemble(d, name, tmp):
+    with open(tmp, "wb") as o:
+        o.write((d / "init.mp4").read_bytes())
+        o.write((d / name).read_bytes())
+
+
 def decodable_sample(d, segs, n=20):
     """Ghép init.mp4 + mảnh, kiểm tra mảnh bắt đầu bằng keyframe và giải mã sạch (lấy mẫu n mảnh)."""
     if not segs:
@@ -172,9 +244,7 @@ def decodable_sample(d, segs, n=20):
     bad_key = bad_dec = ts_warn = 0
     tmp = d / "_chk.mp4"
     for name, _, _ in chosen:
-        with open(tmp, "wb") as o:
-            o.write((d / "init.mp4").read_bytes())
-            o.write((d / name).read_bytes())
+        assemble(d, name, tmp)
         k = sh(["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
                 "-show_entries", "packet=flags", "-of", "csv=p=0", str(tmp)])
         if not k.stdout.strip().startswith("K"):
@@ -189,7 +259,35 @@ def decodable_sample(d, segs, n=20):
     return len(chosen), bad_key, bad_dec, ts_warn
 
 
-def measure(res, cap, target):
+def local_seek(d, segs, seed):
+    """Tua cục bộ: với vài vị trí, đo thời gian giải mã ra khung hình đầu tiên của mảnh chứa vị trí đó
+    (đĩa cục bộ, không có mạng; gồm cả ~vài chục ms khởi động ffmpeg). Mạng thì do cut_probe.py đo sau khi deploy."""
+    if not segs:
+        return []
+    starts, t = [], 0.0
+    for _, dur, _ in segs:
+        starts.append(t)
+        t += dur
+    total = t
+    rnd = random.Random(seed)
+    points = [0.0, 0.25, 0.5, 0.75, 0.97] + [rnd.random() for _ in range(3)]
+    tmp = d / "_seek.mp4"
+    out = []
+    for frac in points:
+        pos = frac * total
+        i = max(j for j, s0 in enumerate(starts) if s0 <= pos)
+        name, dur, size = segs[i]
+        assemble(d, name, tmp)
+        t0 = time.perf_counter()
+        r = sh(["ffmpeg", "-v", "error", "-nostdin", "-i", str(tmp), "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"])
+        ms = (time.perf_counter() - t0) * 1000
+        out.append({"at_s": round(pos, 2), "seg": i, "seg_kb": round(size / 1e3), "seg_dur_s": dur,
+                    "first_frame_ms": round(ms), "ok": r.returncode == 0 and not r.stderr.strip()})
+    tmp.unlink(missing_ok=True)
+    return out
+
+
+def measure(res, cap, target, seed=0):
     d = Path(res["dir"])
     segs = read_playlist(d)
     stat = segs[:-1] if len(segs) > 1 and segs[-1][1] < 0.5 * target else segs   # mảnh đuôi quá ngắn làm sai số đo
@@ -197,9 +295,10 @@ def measure(res, cap, target):
     durs = [s[1] for s in stat]
     mbps = [s[2] * 8 / s[1] / 1e6 for s in stat if s[1]]
     n_chk, bad_key, bad_dec, ts_warn = decodable_sample(d, segs)
+    init_b = (d / "init.mp4").stat().st_size
     res.update({
         "segments": len(segs), "tail_skipped": len(segs) - len(stat),
-        "total_mb": round((sum(sizes) + (d / "init.mp4").stat().st_size) / 1e6, 1),
+        "total_mb": round((sum(s[2] for s in segs) + init_b) / 1e6, 1),
         "seg_kb_avg": round(statistics.mean(sizes) / 1e3) if sizes else 0,
         "seg_kb_max": round(max(sizes) / 1e3) if sizes else 0,
         "dur_min": round(min(durs), 2), "dur_avg": round(statistics.mean(durs), 2), "dur_max": round(max(durs), 2),
@@ -208,7 +307,35 @@ def measure(res, cap, target):
         "peak_mbps": round(max(mbps), 2),
         "segs_over_cap": sum(m > cap for m in mbps), "segs_over_cap_pct": round(100 * sum(m > cap for m in mbps) / len(mbps), 1),
         "checked": n_chk, "no_keyframe_start": bad_key, "decode_errors": bad_dec, "dts_warnings": ts_warn,
+        "max_seg_over_pages_limit": any(s[2] > PAGES_LIMIT for s in segs),
     })
+    # --- log chuẩn từng cách (JSON), ghi ra <base>/<id>.build.json
+    t, rows = 0.0, []
+    for i, (name, dur, size) in enumerate(segs):
+        rows.append({"i": i, "file": name, "start_s": round(t, 3), "dur_s": dur, "bytes": size,
+                     "mbps": round(size * 8 / dur / 1e6, 3) if dur else None})
+        t += dur
+    total_b, total_d = sum(s[2] for s in segs), sum(s[1] for s in segs)
+    res["_log"] = {
+        "schema": LOG_SCHEMA, "kind": "build", "id": res["id"], "mode": res["mode"],
+        "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "ci": {"run_id": os.environ.get("GITHUB_RUN_ID"), "repo": os.environ.get("GITHUB_REPOSITORY"),
+               "ffmpeg": ffmpeg_version()},
+        "params": {"target_s": target, "cap_mbps": cap, "note": res["note"], "ffmpeg_cmd": res["ffmpeg_cmd"],
+                   "process_s": res["process_s"]},
+        "output": {"segments": len(segs), "duration_s": round(total_d, 2), "total_mb": res["total_mb"],
+                   "init_kb": round(init_b / 1e3, 1), "seg_kb_avg": res["seg_kb_avg"], "seg_kb_max": res["seg_kb_max"],
+                   "dur_min_s": res["dur_min"], "dur_avg_s": res["dur_avg"], "dur_max_s": res["dur_max"],
+                   "within_target_pct": res["within_target_pct"], "over_pages_limit": res["max_seg_over_pages_limit"]},
+        "bitrate_mbps": {"stream_avg": round(total_b * 8 / max(total_d, 0.001) / 1e6, 3),
+                         "seg_avg": res["avg_mbps"], "seg_p50": round(pct(mbps, 50), 2), "seg_p95": res["p95_mbps"],
+                         "seg_peak": res["peak_mbps"], "cap": cap, "segs_over_cap": res["segs_over_cap"],
+                         "segs_over_cap_pct": res["segs_over_cap_pct"]},
+        "integrity": {"sampled": n_chk, "no_keyframe_start": bad_key, "decode_errors": bad_dec, "dts_warnings": ts_warn},
+        "ffmpeg_warnings": res.get("ffmpeg_warnings", []),
+        "local_seek": local_seek(d, segs, seed),
+        "segments_detail": rows,
+    }
     return res
 
 
@@ -243,10 +370,11 @@ def verdict(src_rep, results, cap, win):
 
 
 def table(src_rep, results, cap, win):
-    keys = [("segments", "Số mảnh"), ("dur_min", "Ngắn nhất / dài nhất (s)"), ("dur_avg", "Trung bình (s)"),
+    keys = [("id", "Mã video (Thư viện)"), ("segments", "Số mảnh"), ("dur_min", "Ngắn nhất / dài nhất (s)"), ("dur_avg", "Trung bình (s)"),
             ("within_target_pct", "% mảnh ~2s"), ("seg_kb_avg", "KB/mảnh TB"), ("seg_kb_max", "KB/mảnh max"),
             ("avg_mbps", "Mbps TB"), ("p95_mbps", "Mbps p95"), ("peak_mbps", "Mbps đỉnh"),
             ("segs_over_cap_pct", f"% mảnh > {cap:g}M"), ("total_mb", "Tổng MB"), ("process_s", "Xử lý (s)"),
+            ("seek_ms_p50", "Tua cục bộ p50 (ms, khung đầu)"),
             ("no_keyframe_start", "Mảnh không bắt đầu keyframe"), ("decode_errors", "Mảnh lỗi giải mã"),
             ("dts_warnings", "Mảnh có cảnh báo dts (nhẹ)")]
     ok = [r for r in results if "error" not in r]
@@ -269,14 +397,25 @@ def main():
     ap.add_argument("--target", type=float, default=2.0)
     ap.add_argument("--cap-mbps", type=float, default=8.0, help="trần bitrate muốn giữ (CDN chạy tốt dưới ~10 Mbps)")
     ap.add_argument("--modes", default="A,B")
+    ap.add_argument("--seq", type=int, help="số thứ tự lần test -> cuta-NNN / cutb-NNN (bỏ trống: tự đếm trong --out/.seq)")
+    ap.add_argument("--id", help="chỉ cắt đúng một bản, ví dụ cuta-001 (pipeline dùng); suy ra --modes và --seq")
+    ap.add_argument("--export", help="chuyển bản cắt (chỉ khi --id) sang <thư mục>/hls và <thư mục>/meta.json để pipeline đóng gói")
     a = ap.parse_args()
 
     check_source(a.source)
     root = Path(a.out)
     root.mkdir(parents=True, exist_ok=True)
+    if a.id:
+        mode_one, seq = parse_id(a.id)
+        a.modes = mode_one
+    else:
+        seq = a.seq if a.seq else next_local_seq(root)
+    modes = [m.strip() for m in a.modes.upper().split(",") if m.strip() in ("A", "B")]
+    print(f"Lần test #{seq:03d}: " + ", ".join(cut_id(m, seq) for m in modes), flush=True)
 
     print("== 1. ĐO NGUỒN ==", flush=True)
     rep, v, audio, gops = source_report(a.source, a.target)
+    info = probe_source(a.source)[0]
     for k, val in rep.items():
         print(f"  {k}: {val}")
     peak = rep.get(f"video_peak_{a.target:g}s_mbps") or 0
@@ -284,27 +423,53 @@ def main():
         print(f"  !! Đỉnh {peak} Mbps vượt trần {a.cap_mbps:g} Mbps -> remux không đủ, cần B để giảm bitrate")
 
     results = []
-    for m in a.modes.upper().split(","):
-        m = m.strip()
-        if m not in ("A", "B"):
-            continue
-        print(f"\n== 2{m}. CẮT CÁCH {m} ==", flush=True)
-        res = run_mode(m, a.source, root, a.target, a.cap_mbps, v, audio)
+    for m in modes:
+        cid = cut_id(m, seq)
+        print(f"\n== 2{m}. CẮT CÁCH {m} -> {cid} ==", flush=True)
+        res = run_mode(m, a.source, root, a.target, a.cap_mbps, info, v, audio, cid)
+        if "error" not in res:
+            measure(res, a.cap_mbps, a.target, seed=seq)
+            if res["max_seg_over_pages_limit"]:
+                res["error"] = "Có mảnh vượt 24 MiB, Cloudflare Pages sẽ từ chối. Giảm --target hoặc dùng cách B"
         if "error" in res:
             print("  LỖI:", res["error"])
         else:
-            measure(res, a.cap_mbps, a.target)
-            print(f"  {res['note']} -> {res['segments']} mảnh, {res['process_s']}s")
+            log = res.pop("_log")
+            seeks = [x["first_frame_ms"] for x in log["local_seek"]]
+            res["seek_ms_p50"] = round(statistics.median(seeks)) if seeks else None
+            log["source"] = rep
+            log["seq"] = seq
+            (Path(res["base"]) / f"{cid}.build.json").write_text(json.dumps(log, ensure_ascii=False, indent=1))
+            res["log"] = str(Path(res["base"]) / f"{cid}.build.json")
+            print(f"  {res['note']} -> {res['segments']} mảnh, {res['process_s']}s, tua cục bộ p50 {res['seek_ms_p50']}ms")
+            print(f"  Log: {res['log']}")
         results.append(res)
 
-    md = ["# HLS Segment Lab - báo cáo", "", "## Nguồn", "```", json.dumps(rep, ensure_ascii=False, indent=1), "```",
+    md = [f"# HLS Segment Lab - báo cáo (test #{seq:03d})", "", "## Nguồn", "```", json.dumps(rep, ensure_ascii=False, indent=1), "```",
           "", "## So sánh A/B", "", table(rep, results, a.cap_mbps, a.target), "", "## Kết luận sơ bộ", ""]
-    md += [f"- {l}" for l in verdict(rep, results, a.cap_mbps, a.target)]
+    vd = verdict(rep, results, a.cap_mbps, a.target)
+    md += [f"- {l}" for l in vd]
+    ids = [r["id"] for r in results if "error" not in r]
+    if ids:
+        md += ["", f"Bản cắt phát được như HLS thường: {', '.join(ids)} (master.m3u8 + video/index.m3u8)."]
     (root / "report.md").write_text("\n".join(md) + "\n")
-    (root / "report.json").write_text(json.dumps({"source": rep, "results": results,
-                                                  "verdict": verdict(rep, results, a.cap_mbps, a.target)}, ensure_ascii=False, indent=1))
+    slim = [{k: v2 for k, v2 in r.items() if k not in ("ffmpeg_cmd", "meta", "ffmpeg_warnings", "_log")} for r in results]
+    (root / "report.json").write_text(json.dumps({"seq": seq, "ids": ids, "source": rep, "results": slim,
+                                                  "verdict": vd}, ensure_ascii=False, indent=1))
+    if a.export:
+        ok = [r for r in results if "error" not in r]
+        if not (a.id and ok):
+            sys.exit("--export cần --id và bản cắt phải thành công")
+        ex = Path(a.export)
+        shutil.rmtree(ex / "hls", ignore_errors=True)
+        ex.mkdir(parents=True, exist_ok=True)
+        shutil.move(ok[0]["hls"], ex / "hls")
+        shutil.copy(Path(ok[0]["base"]) / "meta.json", ex / "meta.json")
+        print(f"Đã chuyển {a.id} sang {ex}/hls để đóng gói")
     print("\n" + "\n".join(md[md.index("## So sánh A/B"):]))
-    print(f"\nĐã ghi {root}/report.md và report.json. Output thử nằm trong {root}/mode_*; production không bị đổi.")
+    print(f"\nĐã ghi {root}/report.md và report.json. Output nằm trong {root}/cut?-{seq:03d}/hls (phát được như HLS thường).")
+    if a.id and any("error" in r for r in results):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

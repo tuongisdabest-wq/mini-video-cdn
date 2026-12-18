@@ -154,7 +154,13 @@ def estimate_new():
     ladder = pick(min(v["width"], v["height"]), int(os.environ.get("MAX_HEIGHT") or 1080))
     t_audio, t_subs, _ = tracks(info)   # mỗi tiếng ≈ 192 kbps, mỗi phụ đề chỉ vài chục KB
     n_audio, n_sub = max(1, len(t_audio)), len(t_subs)
-    if os.environ.get("MODE") == "multi":
+    mode = os.environ.get("MODE")
+    if mode in ("cut-a", "cut-b"):   # HLS Segment Lab: A = copy (≈ file gốc), B = encode lại, bị chặn bởi trần Mbps
+        cap = float(os.environ.get("CAP_MBPS") or 8)
+        new = int(Path("work/input.mp4").stat().st_size * 1.06) if mode == "cut-a" else int(dur * cap * 1e6 / 8 * 1.05)
+        new += int(dur * 24000)   # tiếng
+        fast = True
+    elif mode == "multi":
         kbps = sum(r[3] for r in ladder) + AUDIO_KBPS * n_audio
         new = int(dur * kbps * 1000 / 8 * 1.05)
     else:  # auto: cắt nhanh (dung lượng ≈ file gốc) hoặc mã hóa 1 mức cao nhất
@@ -168,7 +174,9 @@ def estimate_new():
         except BadInput as e:
             fail(f"File nguồn hỏng hoặc không đọc được: {e}")
     seg_len, n_video, muxed = 6, 1, False   # auto chỉ tạo 1 mức hình
-    if os.environ.get("MODE") == "multi":
+    if mode in ("cut-a", "cut-b"):   # mảnh 2 giây, tiếng gộp trong mảnh hình (seg_lab.py)
+        seg_len, muxed = 2, True
+    elif mode == "multi":
         n_video = len(ladder)
     elif fast:   # cùng cách chọn độ dài mảnh và gộp tiếng như fastcut.py
         avg = Path("work/input.mp4").stat().st_size / max(dur, 1)
