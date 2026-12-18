@@ -170,27 +170,43 @@ def attrs(line):
 
 
 def pick_variant(text, base, max_h):
-    """Master playlist: lấy bản cao nhất không vượt max_h; kèm playlist tiếng nếu tách riêng."""
+    """Master playlist: lấy bản cao nhất không vượt max_h; kèm MỌI playlist tiếng và phụ đề của nhóm đó."""
     lines = [s.strip() for s in text.splitlines() if s.strip()]
-    variants, audio = [], {}
+    variants, media = [], []
     for i, s in enumerate(lines):
         if s.startswith("#EXT-X-MEDIA:"):
             a = attrs(s)
-            if a.get("TYPE") == "AUDIO" and a.get("URI") and (a.get("DEFAULT") == "YES" or a["GROUP-ID"] not in audio):
-                audio[a["GROUP-ID"]] = urljoin(base, a["URI"])
+            if a.get("TYPE") in ("AUDIO", "SUBTITLES") and a.get("URI"):
+                media.append({"type": a["TYPE"], "group": a.get("GROUP-ID", ""), "url": urljoin(base, a["URI"]),
+                              "lang": a.get("LANGUAGE", ""), "name": a.get("NAME", ""),
+                              "default": a.get("DEFAULT") == "YES", "forced": a.get("FORCED") == "YES"})
         elif s.startswith("#EXT-X-STREAM-INF:"):
             a = attrs(s)
             uri = next((x for x in lines[i + 1:] if not x.startswith("#")), None)
             res = a.get("RESOLUTION", "0x0").lower().split("x")
             if uri:
                 variants.append((min(int(res[0]), int(res[1])), int(a.get("BANDWIDTH") or 0),
-                                 urljoin(base, uri), a.get("AUDIO")))
+                                 urljoin(base, uri), a.get("AUDIO"), a.get("SUBTITLES")))
     if not variants:
         raise Fail("Master playlist không có biến thể nào")
     ok = [v for v in variants if v[0] <= max_h]
     best = max(ok, key=lambda v: v[:2]) if ok else min(variants, key=lambda v: v[:2])
-    print(f"{len(variants)} biến thể, chọn {best[0] or '?'}p, {best[1] // 1000} kbps")
-    return best[2], audio.get(best[3])
+
+    def pick(kind, group):
+        items = [m for m in media if m["type"] == kind]
+        groups = {m["group"] for m in items}
+        if group is None and len(groups) == 1:      # variant không khai báo nhóm nhưng chỉ có một nhóm
+            group = next(iter(groups))
+        seen, out = set(), []
+        for m in items:
+            if m["group"] == group and m["url"] not in seen:
+                seen.add(m["url"])
+                out.append(m)
+        return out
+    audio, subs = pick("AUDIO", best[3]), pick("SUBTITLES", best[4])
+    print(f"{len(variants)} biến thể, chọn {best[0] or '?'}p, {best[1] // 1000} kbps; "
+          f"{len(audio)} tiếng riêng, {len(subs)} phụ đề", flush=True)
+    return best[2], audio, subs
 
 
 def fetch_media(text, base, folder, meter):
@@ -234,7 +250,7 @@ def fetch_media(text, base, folder, meter):
             url = urljoin(base, s)
             ext = Path(urlsplit(url).path).suffix.lower()
             rng = parse_range(byterange, url) if byterange else None
-            s = local(s, rng, ext if ext in (".ts", ".m4s", ".mp4", ".aac", ".m4a") else ".ts")
+            s = local(s, rng, ext if ext in (".ts", ".m4s", ".mp4", ".aac", ".m4a", ".vtt", ".webvtt") else ".ts")
             byterange = None
         out.append(s)
 
@@ -256,31 +272,68 @@ def fetch_media(text, base, folder, meter):
     return playlist
 
 
+def _lang3(code):
+    """ffmpeg/mkv muốn mã ngôn ngữ ISO 639-2; mã 2 chữ thì để nguyên, hls.py tự chuẩn hóa khi đọc lại."""
+    return re.sub(r"[^A-Za-z0-9-]", "", code or "")[:12]
+
+
 def fetch_hls(url, meter):
+    """Bộ tải tự viết: hình + TẤT CẢ tiếng + TẤT CẢ phụ đề của master -> work/input.mp4 (thực chất là MKV)."""
     global STAGE
     max_h = int(os.environ.get("MAX_HEIGHT") or 1080)
     STAGE = "playlist chính"
     text, base = get_text(url)
     if not text.startswith("#EXTM3U"):
         raise Fail("Link không trả về playlist HLS hợp lệ")
-    audio_url = None
+    audio, subs = [], []
     if "#EXT-X-STREAM-INF" in text:
-        video_url, audio_url = pick_variant(text, base, max_h)
+        video_url, audio, subs = pick_variant(text, base, max_h)
         STAGE = "playlist hình"
         text, base = get_text(video_url)
     tmp = WORK / "hlssrc"
-    playlists = [fetch_media(text, base, tmp / "v", meter)]
-    if audio_url:
-        STAGE = "playlist tiếng"
-        playlists.append(fetch_media(*get_text(audio_url), tmp / "a", meter))
+    shutil.rmtree(tmp, ignore_errors=True)
+    inputs = [fetch_media(text, base, tmp / "v", meter)]          # input 0 = hình
+    a_meta, s_meta = [], []
+    for i, m in enumerate(audio):
+        STAGE = f"playlist tiếng {i + 1}"
+        inputs.append(fetch_media(*get_text(m["url"]), tmp / f"a{i}", meter))
+        a_meta.append(m)
+    if not a_meta:
+        print("Không có playlist tiếng riêng: dùng tiếng nằm sẵn trong luồng hình (nếu có)", flush=True)
+    for i, m in enumerate(subs):
+        STAGE = f"phụ đề {i + 1}"
+        try:      # một phụ đề lỗi không được làm hỏng cả video
+            inputs.append(fetch_media(*get_text(m["url"]), tmp / f"s{i}", meter))
+            s_meta.append(m)
+        except Fail as e:
+            print(f"Bỏ phụ đề '{m['name'] or i + 1}': {e}", flush=True)
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
-    for p in playlists:
+    for p in inputs:
         cmd += ["-allowed_extensions", "ALL", "-protocol_whitelist", "file,crypto,data", "-i", str(p)]
-    cmd += ["-map", "0:v:0", "-map", "1:a:0" if audio_url else "0:a?", "-c", "copy",
-            "-movflags", "+faststart", str(OUT)]
+    cmd += ["-map", "0:v:0"]
+    if a_meta:
+        for i in range(len(a_meta)):
+            cmd += ["-map", f"{1 + i}:a:0"]
+    else:
+        cmd += ["-map", "0:a?"]
+    for i in range(len(s_meta)):
+        cmd += ["-map", f"{1 + len(a_meta) + i}:s:0"]
+    cmd += ["-c:v", "copy", "-c:a", "copy"]
+    if s_meta:
+        cmd += ["-c:s", "srt"]
+    for n, m in enumerate(a_meta):
+        cmd += [f"-metadata:s:a:{n}", f"language={_lang3(m['lang']) or 'und'}",
+                f"-metadata:s:a:{n}", f"title={m['name']}",
+                f"-disposition:a:{n}", "default" if m["default"] else "0"]
+    for n, m in enumerate(s_meta):
+        cmd += [f"-metadata:s:s:{n}", f"language={_lang3(m['lang']) or 'und'}",
+                f"-metadata:s:s:{n}", f"title={m['name']}",
+                f"-disposition:s:{n}", "forced" if m["forced"] else "0"]
+    cmd += ["-map_metadata", "-1", "-f", "matroska", str(OUT)]     # MKV chứa được nhiều tiếng + sub; tên file giữ nguyên
     if subprocess.run(cmd).returncode:
         raise Fail("FFmpeg không ghép được playlist (codec hoặc mảnh lỗi)")
-    shutil.rmtree(tmp)
+    print(f"Đã ghép: 1 hình, {len(a_meta)} tiếng riêng, {len(s_meta)} phụ đề", flush=True)
+    shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _redact(line, secrets):
@@ -319,8 +372,9 @@ def run_ytdlp(url, referer, meter):
         cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--no-warnings", "--newline",
                "--concurrent-fragments", str(THREADS), "--retries", "10", "--fragment-retries", "30",
                "--retry-sleep", "fragment:exp=1:20", "--user-agent", UA,
-               "-f", f"bv*[height<={max_h}]+ba/b[height<={max_h}]/bv*+ba/b",
-               "--merge-output-format", "mp4/mkv", "--hls-prefer-native",
+               "-f", f"bv*[height<={max_h}]+mergeall[vcodec=none]/bv*[height<={max_h}]+ba/b[height<={max_h}]/bv*+ba/b",
+               "--audio-multistreams", "--write-subs", "--sub-langs", "all,-live_chat", "--embed-subs",
+               "--merge-output-format", "mkv", "--hls-prefer-native",
                "-o", str(out_dir / "video.%(ext)s")]
         for k, v in {**BASE_HEADERS, **auth_headers(url)}.items():
             if k.lower() != "user-agent":
@@ -354,8 +408,29 @@ def run_ytdlp(url, referer, meter):
     return False
 
 
+def _has_side_tracks(url):
+    """True nếu master khai báo tiếng/phụ đề tách riêng (EXT-X-MEDIA có URI)."""
+    try:
+        text, _ = get_text(url)
+    except Exception:
+        return False
+    return text.startswith("#EXTM3U") and bool(re.search(r"#EXT-X-MEDIA:[^\n]*URI=", text))
+
+
 def fetch_m3u8(url, referer, meter):
-    """Thử yt-dlp trước; nếu hỏng thì chạy bộ tải HLS tự viết."""
+    """Master có nhiều tiếng/phụ đề -> bộ tải tự viết (giữ đủ track) trước, yt-dlp dự phòng.
+    Còn lại -> yt-dlp trước, bộ tải tự viết dự phòng."""
+    if _has_side_tracks(url):
+        print("Master có tiếng/phụ đề tách riêng: dùng bộ tải giữ đủ track", flush=True)
+        try:
+            fetch_hls(url, meter)
+            return
+        except Fail as e:
+            print(f"Bộ tải giữ đủ track thất bại ({e}); thử yt-dlp (có thể mất track)", flush=True)
+            shutil.rmtree(WORK / "hlssrc", ignore_errors=True)
+            if run_ytdlp(url, referer, meter):
+                return
+            raise
     try:
         if run_ytdlp(url, referer, meter):
             return
