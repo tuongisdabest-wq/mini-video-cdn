@@ -131,3 +131,27 @@ trùng tên với video đã có sẽ thay video cũ.
 
 Cắt nhanh chỉ cắt được ở keyframe của video gốc, nên mảnh có thể dài hơn số giây đã chọn nếu keyframe thưa.
 Giới hạn thời gian của workflow là 360 phút (mức tối đa của GitHub).
+
+## 8. HLS Segment Lab: A/B phát được như HLS thường, có log chuẩn
+
+Chạy từ dashboard (HLS Lab) hoặc `gh workflow run seg-lab.yml -f source_url=... -f clip_minutes=5`.
+Mỗi lần test lấy một số thứ tự mới (001, 002, ... không bao giờ dùng lại, ghi ở release `cutlab`):
+
+- **Cách A** (copy theo keyframe, không encode lại) -> video `cuta-001`
+- **Cách B** (encode lại H.264, keyframe mỗi 2 giây, bitrate bị chặn bởi trần Mbps) -> video `cutb-001`
+
+Hai bản được đăng vào Thư viện qua `pipeline.yml` (`mode` = `cut-a` / `cut-b`), nên có `master.m3u8`, `video/index.m3u8`,
+`init.mp4` giống phim thường và phát được trên trình phát của dashboard. Tắt đăng bằng `-f publish=false`.
+Chạy tay một bản: `gh workflow run pipeline.yml -f action=add -f source_file=x.mp4 -f video_id=cuta-001 -f mode=cut-a`.
+
+Log (mỗi bản một file, trong release `cutlab`, Artifacts `cut-logs` và Summary của job `probe`):
+
+| File | Nội dung |
+|---|---|
+| `cuta-NNN.build.json` | lúc cắt: lệnh ffmpeg, thời gian xử lý, bitrate từng mảnh (TB, p50, p95, đỉnh, số mảnh vượt trần), độ dài mảnh, kiểm tra keyframe/giải mã, tua cục bộ (giải mã khung đầu) |
+| `cuta-NNN.log.json` / `.log.md` | log gộp: phần trên + **đo mạng** sau deploy: TTFB master/playlist/init/mảnh, thời gian khởi động, Mbps tải thật từng mảnh mẫu và tỉ lệ realtime, tua lạnh/nóng 8 vị trí, Range (206/200), cache |
+| `cutlab-NNN.compare.md` | bảng so sánh A và B cùng số test |
+
+Lưu ý khi đọc số: đo mạng chạy từ máy chủ GitHub tới Pages nên chỉ dùng để so A với B, không phải tốc độ ở máy người xem.
+Pages không có Range, người xem phải tải trọn mảnh mới tua được: mảnh càng nặng (thường là cách A) tua càng chậm.
+Dashboard cần deploy lại (`gh workflow run dashboard.yml`) để bảng Lab hiện mã video và nhận đúng job lab.
