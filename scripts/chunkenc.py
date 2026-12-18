@@ -198,8 +198,10 @@ def encode(i, cap, target):
     out = ENC / f"e{i:03d}.mp4"
     info = hls.probe(src)
     v = hls.main_video(info)
-    h = int(v.get("height") or 1080)
-    vf = "scale=-2:1080,format=yuv420p" if h > 1080 else "format=yuv420p"
+    short = min(int(v.get("width") or 0), int(v.get("height") or 0)) or 1080
+    # trần 1080p theo cạnh ngắn (như transcode.py), video dọc 1080x1920 không bị ép nhỏ đi
+    vf = ("scale=w='if(gt(iw,ih),-2,1080)':h='if(gt(iw,ih),1080,-2)',setsar=1,format=yuv420p"
+          if short > 1080 else "format=yuv420p")
     maxr = int(max(500, (cap - 0.2) / 1.25 * 1000))   # cùng công thức với seg_lab.py cách B
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", str(src), "-map", f"0:{v['index']}",
            "-an", "-sn", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "20",

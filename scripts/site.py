@@ -10,7 +10,8 @@ import meta
 import registry
 from fastcut import Unsuitable, check
 from hls import AUDIO_KBPS, LIMIT, MUX_AUDIO, SEG_TRY, BadInput, duration_of, main_video, pick_seg, tracks
-from transcode import pick, probe
+from transcode import cap_kbps, pick, probe
+from smartroute import video_mbps
 
 MAX_FILE = 25 * 1024 * 1024   # giới hạn Cloudflare Pages
 MAX_FILES = 20000             # giới hạn Cloudflare Pages Free
@@ -159,8 +160,8 @@ def estimate_new():
     v = main_video(info)
     if not v:
         fail("File không có luồng video")
-    ladder = pick(min(v["width"], v["height"]), int(os.environ.get("MAX_HEIGHT") or 1080),
-                  keep=os.environ.get("MODE") != "multi")   # một job giữ cỡ gốc; multi vẫn thang 720/1080
+    cap_auto = float(os.environ.get("CAP_MBPS") or 5) or 5
+    ladder = pick(min(v["width"], v["height"]), rate=cap_kbps(cap_auto))   # một mức: giữ cỡ gốc, trần 1080p
     t_audio, t_subs, _ = tracks(info)   # mỗi tiếng ≈ 192 kbps, mỗi phụ đề chỉ vài chục KB
     n_audio, n_sub = max(1, len(t_audio)), len(t_subs)
     mode = os.environ.get("MODE")
@@ -174,13 +175,12 @@ def estimate_new():
         ceil_v = dur * max(0.5, (cap - 0.2) / 1.25) * 1e6 / 8 * 1.05   # trần: mọi mảnh ở mức maxrate
         new = int(min(ceil_v, Path("work/input.mp4").stat().st_size * 1.3)) + int(dur * 24000 * n_audio)
         fast = True   # nguồn bị xóa sau khi xẻ đoạn
-    elif mode == "multi":
-        kbps = sum(r[3] for r in ladder) + AUDIO_KBPS * n_audio
-        new = int(dur * kbps * 1000 / 8 * 1.05)
-    else:  # auto: cắt nhanh (dung lượng ≈ file gốc) hoặc mã hóa 1 mức cao nhất
+    else:  # auto: cắt nhanh (dung lượng ≈ file gốc) hoặc mã hóa 1 mức, trần CAP_MBPS
         top = ladder[-1]
         try:   # cắt nhanh được: dung lượng ≈ file gốc (cộng phần tiếng có thể mã hóa lại)
-            check(info, int(os.environ.get("MAX_HEIGHT") or 1080))
+            check(info, 1080)
+            if video_mbps(info, v, dur, "work/input.mp4") > cap_auto:   # hình nặng hơn trần: smartroute sẽ mã hóa lại
+                raise Unsuitable("hình nặng hơn trần Mbps", "bitrate")
             new = int(Path("work/input.mp4").stat().st_size * 1.06 + dur * 24000 * n_audio)
             fast = True
         except Unsuitable:   # sẽ mã hóa lại: lấy mức tối đa
@@ -192,8 +192,6 @@ def estimate_new():
         seg_len, muxed = 2, True
     elif mode == "b":   # mảnh 2 giây (chunkenc.py -> fastcut --seg 2), tiếng gộp nếu chỉ có 1 tiếng
         seg_len, muxed = 2, MUX_AUDIO and len(t_audio) == 1
-    elif mode == "multi":
-        n_video = len(ladder)
     elif fast:   # cùng cách chọn độ dài mảnh và gộp tiếng như fastcut.py
         avg = Path("work/input.mp4").stat().st_size / max(dur, 1)
         seg_len = pick_seg(avg)
@@ -249,7 +247,7 @@ def fetch():
     need = old + (1 if fast or staged else 2) * new + overlap + RESERVE   # staged: gói mới đã nằm trên đĩa, đã trừ khỏi chỗ trống
     limit = max(cap, int(new * 1.02)) if not old else cap
     print(f"Site cũ {gb(old)}, video mới (ước tính tối đa) {gb(new)}, đĩa trống {gb(avail)}, trần mỗi site {gb(limit)}")
-    hint = "Hãy xoá bớt video, chọn max_height=720 hoặc dùng video ngắn hơn."
+    hint = "Hãy xoá bớt video cũ hoặc dùng video ngắn hơn."
     if need > avail:
         fail(f"Quá tải đĩa: cần {gb(need)}, chỉ còn {gb(avail)}. {hint}")
     if action != "delete" and old + new > limit:

@@ -6,10 +6,10 @@
 
 Sau deploy: playlist, init, mảnh đầu mỗi luồng, rồi HEAD song song MỌI mảnh.
 Trên đĩa: đọc lướt cả video (-c copy) và giải mã 3 đoạn 10 giây; đặt VERIFY_FULL=1 để giải mã hết."""
-import json, os, re, subprocess, sys, time, urllib.error, urllib.request
+import http.client, json, os, re, subprocess, sys, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlsplit
 
 ATTR = re.compile(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)')
 
@@ -22,8 +22,41 @@ def get(url, rng=None):
         return r.status or 200, r.headers, r.read()
 
 
+_TL = threading.local()
+
+
+def head_fast(url):
+    """HEAD qua kết nối giữ sẵn của luồng (không bắt tay TLS lại cho từng mảnh). Chỉ để xác nhận mảnh ổn:
+    None = ổn; mọi trường hợp khác trả về chuỗi, và head() hỏi lại bằng urllib để có kết luận chắc chắn."""
+    u = urlsplit(url)
+    key = (u.scheme, u.netloc)
+    conns = _TL.__dict__.setdefault("conns", {})
+    path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+    for attempt in (0, 1):   # kết nối giữ sẵn có thể bị server đóng: mở lại một lần
+        c = conns.get(key)
+        if c is None:
+            cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+            c = conns[key] = cls(u.netloc, timeout=30)
+        try:
+            c.request("HEAD", path, headers={"User-Agent": "vcdn-verify/1"})
+            r = c.getresponse()
+            r.read()
+            ctype = (r.getheader("content-type") or "").lower()
+            return None if r.status == 200 and "text/html" not in ctype else f"HTTP {r.status}"
+        except Exception:   # noqa: BLE001
+            c.close()
+            conns.pop(key, None)
+    return "lỗi kết nối"
+
+
 def head(url):
     """HEAD một mảnh. Trả về None nếu ổn, ngược lại là lý do lỗi."""
+    if head_fast(url) is None:
+        return None
+    return head_slow(url)
+
+
+def head_slow(url):
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "vcdn-verify/1"}, method="HEAD")
         with urllib.request.urlopen(req, timeout=30) as r:

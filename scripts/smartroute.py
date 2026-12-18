@@ -3,32 +3,34 @@
 
   smartroute.py [input=work/input.mp4]
 
-Đầu vào (biến môi trường): MAX_HEIGHT, CAP_MBPS (mặc định 5), ON_REENCODE, SMART_COPY_MBPS (6), SMART_SHORT_MIN (20),
-SMART_FLASH_MIN (40), SMART_FLASH_HEVC (0).
+Chất lượng: GIỮ CHẤT LƯỢNG GỐC, trần cố định 1080p (theo cạnh ngắn, không upscale) và trần bitrate hình CAP_MBPS (mặc định 5).
+Không còn lựa chọn 720p/1080p. Nguồn cao hơn 1080p tự hạ xuống 1080p; hình nặng hơn CAP_MBPS tự mã hóa xuống trần đó.
+Đầu vào (biến môi trường): CAP_MBPS (mặc định 5), ON_REENCODE, SMART_SHORT_MIN (20), SMART_FLASH_MIN (40), SMART_FLASH_HEVC (0).
 Đầu ra: work/smartplan.json, step output route = copy | flash | single, và một dòng log 'VCDN_SMARTROUTE {json}' cho dashboard.
 
-  copy    chạy fastcut như cũ (copy nếu được; không được thì theo on_reencode: ask / auto / skip)
+  copy    chạy fastcut (copy nếu được; không được thì theo on_reencode: ask / auto / skip)
   flash   mã hóa song song nhiều máy (cách B: chunkenc.py). Không chia an toàn được thì tự lùi về single trong job encode
-  single  một job: transcode.py --single --preset veryfast, trần CAP_MBPS
+  single  một job: transcode.py --preset veryfast, trần CAP_MBPS
 
 Quy tắc, xét từ trên xuống:
-  0. nguồn hỏng                                  -> dừng, mã 3
-  1. max_height=native (người dùng muốn giữ gốc) -> copy
-  2. nguồn cao hơn trần max_height               -> copy (fastcut dừng, báo 'Cần quyết định' theo on_reencode)
-  3. fastcut copy được và hình <= ~6 Mbps        -> copy
-  4. không copy được mà on_reencode != auto      -> copy (giữ đúng hành vi hỏi / bỏ qua)
-  5. còn lại là phải mã hóa lại: < 20 phút       -> single
-  6. HEVC (nghi GOP hở)                          -> single (SMART_FLASH_HEVC=1 để cho đi flash khi đã kiểm chứng trên phim thật)
-  7. H.264 và >= 40 phút                         -> flash
-  8. còn lại                                     -> single"""
+  0. nguồn hỏng                                                  -> dừng, mã 3
+  1. không copy được vì lý do KHÁC chiều cao (codec, profile, 10-bit, xen kẽ...) mà on_reencode != auto
+                                                                  -> copy (fastcut dừng, báo 'Cần quyết định' hoặc bỏ qua theo on_reencode)
+  2. copy được và hình <= CAP_MBPS                               -> copy (giữ nguyên chất lượng gốc, nhanh nhất)
+  3. còn lại là phải mã hóa lại (hình > CAP_MBPS, nguồn cao hơn 1080p, hoặc on_reencode=auto): < 20 phút -> single
+  4. HEVC (nghi GOP hở)                                          -> single (SMART_FLASH_HEVC=1 để cho đi flash khi đã kiểm chứng trên phim thật)
+  5. H.264 và >= 40 phút                                         -> flash
+  6. còn lại                                                     -> single
+Nguồn cao hơn 1080p không bao giờ hỏi: luôn tự mã hóa xuống 1080p."""
 import json, math, os, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hls
-from hls import BadInput, Unsuitable, NATIVE_HEIGHT
+from hls import BadInput, Unsuitable
 
 LABEL = {"copy": "Cắt nhanh", "flash": "Siêu tốc", "single": "Một job"}
+MAX_HEIGHT = 1080   # trần cố định theo cạnh ngắn (hls.check cho dung sai +16 px)
 REENCODE_X = 4.4   # như fastcut.py: tốc độ mã hóa so với thời gian thực, chỉ là gần đúng
 
 
@@ -56,35 +58,32 @@ def decide(info, path, env=os.environ):
     dur_min = dur / 60
     codec = v.get("codec_name")
     w, h = int(v.get("width") or 0), int(v.get("height") or 0)
-    mh = env.get("MAX_HEIGHT") or "1080"
-    max_height = NATIVE_HEIGHT if mh in ("native", "0") else int(float(mh))
     cap = fenv(env, "CAP_MBPS", 5) or 5
-    copy_mbps = fenv(env, "SMART_COPY_MBPS", 6)
     reencode = env.get("ON_REENCODE") or "ask"
     mbps = video_mbps(info, v, dur, path)
 
     blockers, copy_ok = [], True
     try:
-        hls.check(info, max_height)
+        hls.check(info, MAX_HEIGHT)
     except Unsuitable as e:
         copy_ok = False
         blockers.append({"code": getattr(e, "code", "other"), "detail": str(e)})
 
     warnings = []
-    if min(w, h) > 1080 and max_height >= NATIVE_HEIGHT:
-        warnings.append(f"nguồn {w}x{h} cao hơn 1080p, đang giữ gốc (native)")
+    tall = bool(blockers) and blockers[0]["code"] == "height"     # cao hơn 1080p: luôn tự hạ xuống, không hỏi
+    other = bool(blockers) and not tall                            # lý do khác chiều cao: theo on_reencode
 
-    if max_height >= NATIVE_HEIGHT:
-        route, why = "copy", "max_height=native: giữ chất lượng gốc, để fastcut xử lý"
-    elif blockers and blockers[0]["code"] == "height":
-        route, why = "copy", f"nguồn {w}x{h} cao hơn trần {max_height}p: để fastcut dừng và báo theo on_reencode ({reencode})"
-    elif copy_ok and mbps <= copy_mbps:
-        route, why = "copy", f"copy được, hình {mbps:.1f} Mbps <= {copy_mbps:g} Mbps: giữ nguyên chất lượng gốc, nhanh nhất"
-    elif not copy_ok and reencode != "auto":
+    if other and reencode != "auto":
         route, why = "copy", f"không copy được ({blockers[0]['detail']}): làm theo on_reencode={reencode}"
+    elif copy_ok and mbps <= cap:
+        route, why = "copy", f"copy được, hình {mbps:.1f} Mbps <= {cap:g} Mbps: giữ nguyên chất lượng gốc, nhanh nhất"
     else:
-        need = f"hình {mbps:.1f} Mbps nặng hơn {copy_mbps:g} Mbps, mã hóa lại xuống trần {cap:g} Mbps" if copy_ok \
-            else f"không copy được ({blockers[0]['detail']}), mã hóa lại"
+        if tall:
+            need = f"nguồn {w}x{h} cao hơn trần {MAX_HEIGHT}p: hạ xuống {MAX_HEIGHT}p, mã hóa lại (trần {cap:g} Mbps)"
+        elif not copy_ok:
+            need = f"không copy được ({blockers[0]['detail']}), mã hóa lại"
+        else:
+            need = f"hình {mbps:.1f} Mbps nặng hơn trần {cap:g} Mbps, mã hóa lại xuống trần này"
         if dur_min < fenv(env, "SMART_SHORT_MIN", 20):
             route, why = "single", f"{need}; phim {dur_min:.0f} phút quá ngắn để chia song song"
         elif codec == "hevc" and env.get("SMART_FLASH_HEVC") != "1":
@@ -104,7 +103,7 @@ def decide(info, path, env=os.environ):
         size = dur * maxrate * 1000 / 8 * 1.05
         minutes = round(dur_min / REENCODE_X) if route == "single" else round(17 + max(10, dur_min / 12) / REENCODE_X)
     return {
-        "video_id": env.get("VIDEO_ID", ""), "route": route, "label": LABEL[route], "cap_mbps": cap, "max_height": max_height,
+        "video_id": env.get("VIDEO_ID", ""), "route": route, "label": LABEL[route], "cap_mbps": cap, "max_height": MAX_HEIGHT,
         "source": {"codec": codec, "profile": v.get("profile"), "pix_fmt": v.get("pix_fmt"), "width": w, "height": h,
                    "duration_min": round(dur_min, 1), "video_mbps": round(mbps, 1)},
         "copy_ok": copy_ok, "copy_blockers": blockers, "reasons": [why], "warnings": warnings,

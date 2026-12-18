@@ -257,7 +257,7 @@ def check(info, max_height):
     if any(int(r) % 360 for r in rot):
         raise Unsuitable("video bị xoay bằng metadata, HLS sẽ mất thông tin xoay", "rotation")
     if max_height < NATIVE_HEIGHT and min(v["width"], v["height"]) > max_height + 16:
-        raise Unsuitable(f"video {v['width']}x{v['height']} lớn hơn max_height={max_height}", "height")
+        raise Unsuitable(f"video {v['width']}x{v['height']} cao hơn trần {max_height}p", "height")
     fps = fps_of(v)
     if not fps:
         raise Unsuitable("không xác định được khung hình/giây", "fps")

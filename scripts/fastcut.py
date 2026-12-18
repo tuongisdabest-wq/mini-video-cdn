@@ -20,7 +20,7 @@ def height_arg(v):
 
 
 def write_decision(path, src, info, max_height, exc):
-    """Ghi lý do không cắt nhanh được. keep=True khi CHỈ vướng chiều cao (bỏ giới hạn thì copy được)."""
+    """Ghi lý do không cắt nhanh được. keep luôn False: không còn đường 'giữ nguyên' vì chiều cao (nguồn cao hơn 1080p tự hạ xuống)."""
     code = getattr(exc, "code", "other")
     reasons = [{"code": code, "detail": str(exc) or type(exc).__name__}]
     keep = False
@@ -32,14 +32,6 @@ def write_decision(path, src, info, max_height, exc):
                  width=v.get("width"), height=v.get("height"), duration=round(duration_of(info), 1))
     except Exception:  # noqa: BLE001 - thiếu thông tin thì để trống, không làm hỏng việc ghi quyết định
         pass
-    if code == "height":
-        try:
-            check(info, NATIVE_HEIGHT)
-            keep = True
-        except Unsuitable as e2:   # còn lý do khác nữa: giữ nguyên cũng không xong
-            reasons.append({"code": getattr(e2, "code", "other"), "detail": str(e2)})
-        except Exception:  # noqa: BLE001
-            pass
     dur = d["duration"] or 0
     try:
         size = Path(src).stat().st_size
