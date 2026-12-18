@@ -483,7 +483,7 @@ async function api(req, env, path) {
       if (driveId(url) === "" && ["drive.google.com", "docs.google.com"].includes(url.hostname) && url.pathname.includes("/folders/")) return json({ error: "Dán link từng file, chưa hỗ trợ link thư mục" }, 400);
     }
     if (["series", "album"].includes(type) && !slug(name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
-    if (!CATS.includes(body.category) || !HEIGHTS.includes(body.max_height) || !["auto", "multi"].includes(body.mode))
+    if (!CATS.includes(body.category) || !HEIGHTS.includes(body.max_height) || !["auto", "multi", "b"].includes(body.mode))
       return json({ error: "Thiếu loại, chất lượng hoặc chế độ" }, 400);
     const on_reencode = body.on_reencode === undefined ? "ask" : body.on_reencode;
     if (!REENCODE.includes(on_reencode)) return json({ error: "Lựa chọn 'Khi phải mã hóa lại' không hợp lệ" }, 400);
