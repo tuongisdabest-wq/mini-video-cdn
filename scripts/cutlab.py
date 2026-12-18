@@ -8,7 +8,7 @@
   cutlab.py download NAME [-D]  tải một file log về thư mục -D (mặc định .)
   cutlab.py exists NAME         thoát 0 nếu release đã có file đó
 
-Release 'cutlab' chứa: seq-NNN (file rỗng, đánh dấu số đã cấp), cuta-NNN.build.json, cuta-NNN.log.json,
+Release 'cutlab' chứa: seq-NNN (file 2 byte, đánh dấu số đã cấp), cuta-NNN.build.json, cuta-NNN.log.json,
 cuta-NNN.log.md, cutb-NNN.*, cutlab-NNN.compare.md."""
 import argparse, json, os, re, subprocess, sys, time
 from pathlib import Path
@@ -52,7 +52,7 @@ def seq():
     n = top_seq(assets()) + 1
     for _ in range(10):
         mark = Path(f"seq-{n:03d}")
-        mark.write_bytes(b"")
+        mark.write_bytes(b"1\n")   # KHÔNG được rỗng: uploads.github.com trả HTTP 400 'Bad Content-Length' với file 0 byte
         r = gh("upload", TAG, str(mark), check=False)
         mark.unlink()
         if r.returncode == 0:
