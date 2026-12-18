@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""Mã hóa cách B song song: chia phim thành nhiều đoạn, mỗi đoạn một runner, rồi ghép lại.
+
+  chunkenc.py plan   <input> [--chunk-min 10] [--min-total-min 20] [--max-chunks 40] [--max-chunk-bytes 1.5e9]
+        dò keyframe, chọn điểm chia; ghi work/chunks/plan.json; in n=<số đoạn> (n=1: phim ngắn, đừng chia)
+  chunkenc.py split  <input>
+        xẻ HÌNH thành đoạn c000.mp4... bằng stream copy tại keyframe sẵn có (nhanh);
+        tiếng + phụ đề chữ làm MỘT lần cho cả phim ra side.mkv (không mã hóa tiếng riêng từng đoạn)
+  chunkenc.py encode <i> [--cap-mbps 8] [--target 2]
+        mã hóa đoạn i theo cách B (x264 veryfast CRF20 + VBV, keyframe mỗi 2s) -> work/enc/e<i>.mp4
+  chunkenc.py merge  [--target 2]
+        nối các đoạn (copy) + side.mkv -> full.mkv, rồi dựng HLS bằng fastcut.py (copy, mảnh 2s) -> work/hls, work/meta.json
+
+Lệnh cho GitHub Actions (kho tạm riêng: release 'enc-work', tên file <mã>.<run>-<lần>.<phần>):
+  chunkenc.py stage-split <mã> <ver>      đẩy đoạn + side + plan + estimate + thumb + ids lên kho, xóa bản trên đĩa
+  chunkenc.py work <mã> <ver> <i>         tải đoạn i, mã hóa, đẩy kết quả, xóa đoạn nguồn
+  chunkenc.py matrix <ver>                gom mọi phim của lần chạy -> đầu ra chunks/films cho matrix
+  chunkenc.py fetch-merge <mã> <ver>      tải đoạn đã mã hóa + side + estimate + thumb về work/
+  chunkenc.py clean <ver>                 xóa mọi file của lần chạy khỏi kho
+
+Mốc thời gian: mỗi đoạn được xẻ với mốc bắt đầu từ 0 (reset_timestamps), bộ nối concat cộng dồn đúng thời lượng
+từng đoạn nên mốc liền mạch, KHÔNG có EXT-X-DISCONTINUITY. Số khung hình đầu ra của từng đoạn phải bằng đầu vào,
+lệch là dừng (nguồn GOP hở có thể làm rơi khung ở đầu đoạn).
+Thư mục làm việc: biến WORK (mặc định work)."""
+import argparse, json, math, os, re, subprocess, sys, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hls
+
+WORK = Path(os.environ.get("WORK") or "work")
+CH = WORK / "chunks"
+ENC = WORK / "enc"
+
+
+def sh(cmd, **kw):
+    print("+", " ".join(map(str, cmd)), flush=True)
+    return subprocess.run(cmd, **kw)
+
+
+def keyframes(src):
+    """Mốc (giây) của mọi keyframe hình, tăng dần."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,dts_time,flags",
+                        "-of", "csv=p=0", str(src)], capture_output=True, text=True, check=True)
+    out = []
+    for row in r.stdout.splitlines():
+        p = row.split(",")
+        if len(p) >= 3 and "K" in p[2]:
+            t = p[0] if p[0] not in ("", "N/A") else p[1]
+            try:
+                out.append(float(t))
+            except ValueError:
+                pass
+    return sorted(out)
+
+
+def count_packets(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries",
+                        "stream=nb_read_packets", "-of", "csv=p=0", str(path)], capture_output=True, text=True, check=True)
+    return int(r.stdout.strip().split(",")[0])
+
+
+def plan(src, chunk_min, min_total_min, max_chunks, max_chunk_bytes):
+    info = hls.probe(src)
+    dur = hls.duration_of(info)
+    n = 1 if dur < min_total_min * 60 else max(1, min(max_chunks, math.ceil(dur / (chunk_min * 60))))
+    n = max(n, math.ceil(Path(src).stat().st_size / max_chunk_bytes))   # mỗi đoạn phải lọt giới hạn 2 GiB của release
+    cuts = []
+    if n > 1:
+        keys = keyframes(src)
+        t0 = keys[0] if keys else 0.0
+        for i in range(1, n):
+            want = t0 + dur * i / n
+            k = min(keys, key=lambda x: abs(x - want))
+            if k > t0 and (not cuts or k > cuts[-1] + 30):   # mỗi đoạn ít nhất 30 giây
+                cuts.append(k)
+        n = len(cuts) + 1
+    CH.mkdir(parents=True, exist_ok=True)
+    (CH / "plan.json").write_text(json.dumps({"n": n, "cuts": cuts, "duration": dur}))
+    print(f"Phim {dur / 60:.1f} phút -> {n} đoạn, điểm chia: {[round(c, 2) for c in cuts]}")
+    return n
+
+
+def side_cmd(src, info):
+    """Tiếng + phụ đề chữ -> side.mkv: tiếng đưa về AAC đúng một lần cho cả phim (giống hls.tracks())."""
+    audio, subs, skipped = hls.tracks(info)
+    hls.describe(audio, subs, skipped)
+    if not audio and not subs:
+        return None, audio, subs
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", str(src)]
+    for t in audio:
+        cmd += ["-map", f"0:{t.index}"]
+    for t in subs:
+        cmd += ["-map", f"0:{t.index}"]
+    for j, t in enumerate(audio):
+        if t.action == "copy":
+            cmd += [f"-c:a:{j}", "copy"]
+        else:
+            cmd += [f"-c:a:{j}", "aac", f"-b:a:{j}", f"{hls.AUDIO_KBPS}k", f"-ac:a:{j}", "2", f"-ar:a:{j}", "48000"]
+    if subs:
+        cmd += ["-c:s", "srt"]
+    cmd += ["-map_chapters", "-1", str(WORK / "side.mkv")]
+    return cmd, audio, subs
+
+
+def split(src):
+    p = json.loads((CH / "plan.json").read_text())
+    info = hls.probe(src)
+    v = hls.main_video(info)
+    if not v:
+        sys.exit("File không có luồng video")
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", str(src), "-map", f"0:{v['index']}",
+           "-c", "copy", "-an", "-sn"]
+    if v.get("codec_name") == "hevc":
+        cmd += ["-tag:v", "hvc1"]
+    if p["cuts"]:
+        cmd += ["-f", "segment", "-segment_times", ",".join(f"{c:.6f}" for c in p["cuts"]), "-segment_format", "mp4",
+                "-reset_timestamps", "1", str(CH / "c%03d.mp4")]
+    else:
+        cmd += [str(CH / "c000.mp4")]
+    sh(cmd, check=True)
+    made = sorted(CH.glob("c*.mp4"))
+    if len(made) != p["n"]:
+        sys.exit(f"Xẻ ra {len(made)} đoạn, kế hoạch là {p['n']}")
+    sc, audio, subs = side_cmd(src, info)
+    if sc:
+        sh(sc, check=True)
+    p.update(has_side=bool(sc), width=v.get("width"), height=v.get("height"))
+    (CH / "plan.json").write_text(json.dumps(p))
+    print(f"Đã xẻ {len(made)} đoạn" + (", tiếng/phụ đề ra side.mkv" if sc else ", phim không có tiếng/phụ đề"))
+
+
+def encode(i, cap, target):
+    src = CH / f"c{i:03d}.mp4"
+    ENC.mkdir(parents=True, exist_ok=True)
+    out = ENC / f"e{i:03d}.mp4"
+    info = hls.probe(src)
+    v = hls.main_video(info)
+    h = int(v.get("height") or 1080)
+    vf = "scale=-2:1080,format=yuv420p" if h > 1080 else "format=yuv420p"
+    maxr = int(max(500, (cap - 0.2) / 1.25 * 1000))   # cùng công thức với seg_lab.py cách B
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", str(src), "-map", f"0:{v['index']}",
+           "-an", "-sn", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "20",
+           "-maxrate", f"{maxr}k", "-bufsize", f"{maxr // 2}k",
+           "-force_key_frames", f"expr:gte(t,n_forced*{target:g})", "-sc_threshold", "0",
+           "-fps_mode", "passthrough", "-video_track_timescale", "90000", str(out)]
+    sh(cmd, check=True)
+    a, b = count_packets(src), count_packets(out)
+    print(f"Đoạn {i}: {a} gói vào, {b} khung ra")
+    if a != b:
+        sys.exit(f"::error::Đoạn {i} lệch số khung hình ({a} vào, {b} ra): nguồn GOP hở hoặc lỗi giải mã. "
+                 "Chạy phim này bằng cách một job như cũ.")
+    src.unlink(missing_ok=True)   # giải phóng đĩa
+
+
+def merge(target):
+    p = json.loads((CH / "plan.json").read_text())
+    parts = [ENC / f"e{i:03d}.mp4" for i in range(p["n"])]
+    miss = [x.name for x in parts if not x.exists()]
+    if miss:
+        sys.exit(f"Thiếu đoạn đã mã hóa: {miss}")
+    lst = WORK / "concat.txt"
+    lst.write_text("".join(f"file '{x.resolve()}'\n" for x in parts))
+    full = WORK / "full.mkv"
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", str(lst)]
+    if p.get("has_side"):
+        cmd += ["-i", str(WORK / "side.mkv")]
+    cmd += ["-map", "0:v:0"] + (["-map", "1"] if p.get("has_side") else []) + ["-c", "copy", str(full)]
+    sh(cmd, check=True)
+    for x in parts:
+        x.unlink(missing_ok=True)
+    out = WORK / "hls"
+    # fastcut: hình H.264 đã chuẩn nên chỉ đóng gói (copy); ép mảnh = target giây, giữ nguyên độ phân giải
+    r = sh([sys.executable, str(Path(__file__).resolve().parent / "fastcut.py"), str(full), str(out),
+            "--max-height", "native", "--seg", f"{target:g}"])
+    if r.returncode:
+        sys.exit(f"::error::Dựng HLS từ bản ghép lỗi (mã {r.returncode})")
+    meta = json.loads((WORK / "meta.json").read_text())
+    meta.update(mode="chunk-b", chunks=p["n"])
+    meta["video"] = {"codec": "h264", "action": "encode", "reason": f"cách B song song, {p['n']} đoạn"}
+    (WORK / "meta.json").write_text(json.dumps(meta))
+    full.unlink(missing_ok=True)
+    (WORK / "side.mkv").unlink(missing_ok=True)
+    print(json.dumps(meta, ensure_ascii=False))
+
+
+# ----------------------------------------------------------------------------- kho tạm enc-work (chỉ dùng trong CI)
+TAG = "enc-work"
+MAX_ASSET = 1_900_000_000   # release chỉ nhận file dưới 2 GiB
+
+
+def gh(*args, check=True):
+    """gh release ...; kho lấy từ biến GH_REPO (workflow đã đặt)."""
+    return subprocess.run(["gh", "release", *args], check=check, capture_output=True, text=True)
+
+
+def gh_retry(*args, tries=4):
+    for i in range(tries):
+        try:
+            return gh(*args)
+        except subprocess.CalledProcessError as e:
+            if i == tries - 1:
+                sys.exit(f"::error::gh release {args[0]} lỗi: {(e.stderr or '').strip()[-300:]}")
+            print(f"gh release {args[0]} lỗi (lần {i + 1}/{tries}), thử lại...", flush=True)
+            time.sleep(10 * (i + 1))
+
+
+def ensure_release():
+    if gh("view", TAG, check=False).returncode:
+        gh("create", TAG, "--prerelease", "--notes", "Kho tam: doan phim cho ma hoa song song (tu xoa)",
+           check=False)   # job khác vừa tạo xong thì bỏ qua lỗi
+
+
+def listing():
+    r = gh_retry("view", TAG, "--json", "assets")
+    return {a["name"]: a["size"] for a in json.loads(r.stdout)["assets"]}
+
+
+def put(paths):
+    for p in paths:
+        p = Path(p)
+        if p.stat().st_size > MAX_ASSET:
+            sys.exit(f"::error::{p.name} nặng {p.stat().st_size / 1e9:.2f} GB, vượt giới hạn 2 GiB của release")
+        gh_retry("upload", TAG, str(p), "--clobber")
+
+
+def get(names, dest):
+    Path(dest).mkdir(parents=True, exist_ok=True)
+    for i in range(0, len(names), 10):
+        gh_retry("download", TAG, "-D", str(dest), "--clobber", *[y for n in names[i:i + 10] for y in ("-p", n)])
+
+
+def drop(names):
+    for n in names:
+        gh("delete-asset", TAG, n, "-y", check=False)
+
+
+def cmd_stage_split(vid, ver):
+    ensure_release()
+    ids = {"file_index": os.environ.get("FILE_INDEX", ""), "video_id": vid, "src_name": os.environ.get("SRC_NAME", "")}
+    (WORK / "ids.json").write_text(json.dumps(ids, ensure_ascii=False), encoding="utf-8")
+    pre = f"{vid}.{ver}."
+    parts = sorted(CH.glob("c*.mp4"))
+    for c in parts:   # đoạn trước, file chỉ dẫn sau cùng: có ids.json nghĩa là phim đã đủ
+        put([_copy_named(c, pre + c.name)])
+        c.unlink()
+        _cleanup_up()
+    for src, name in ((WORK / "side.mkv", "side.mkv"), (CH / "plan.json", "plan.json"), (WORK / "estimate.json", "estimate.json"),
+                      (WORK / "thumb.jpg", "thumb.jpg")):
+        if src.exists():
+            put([_copy_named(src, pre + name)])
+            _cleanup_up()
+    put([_copy_named(WORK / "ids.json", pre + "ids.json")])
+    _cleanup_up()
+    print(f"Đã đẩy {len(parts)} đoạn của {vid} lên kho {TAG}")
+
+
+def _copy_named(src, name):
+    """Liên kết cứng (không tốn thêm đĩa) với tên trên kho; trả về đường dẫn để upload."""
+    tmp = WORK / "up"
+    tmp.mkdir(parents=True, exist_ok=True)
+    dst = tmp / name
+    dst.unlink(missing_ok=True)
+    os.link(src, dst)
+    return dst
+
+
+def _cleanup_up():
+    for f in (WORK / "up").glob("*"):
+        f.unlink(missing_ok=True)
+
+
+def cmd_work(vid, ver, i, cap, target):
+    pre = f"{vid}.{ver}."
+    name = f"{pre}c{i:03d}.mp4"
+    CH.mkdir(parents=True, exist_ok=True)
+    get([name], CH)
+    (CH / name).rename(CH / f"c{i:03d}.mp4")
+    encode(i, cap, target)
+    out = ENC / f"e{i:03d}.mp4"
+    put([_copy_named(out, f"{pre}e{i:03d}.mp4")])
+    _cleanup_up()
+    drop([name])
+    print(f"Đoạn {i} của {vid}: đã mã hóa và đẩy lên kho")
+
+
+def cmd_matrix(ver):
+    have = listing()
+    films, chunks = [], []
+    for name in sorted(have):
+        m = re.fullmatch(rf"(.+)\.{re.escape(ver)}\.ids\.json", name)
+        if not m:
+            continue
+        vid = m[1]
+        get([name, f"{vid}.{ver}.plan.json"], WORK / "m")
+        ids = json.loads((WORK / "m" / name).read_text(encoding="utf-8"))
+        n = json.loads((WORK / "m" / f"{vid}.{ver}.plan.json").read_text())["n"]
+        films.append({"f": ids["file_index"], "vid": vid, "src": ids["src_name"], "n": n})
+        chunks += [{"vid": vid, "i": i, "f": ids["file_index"]} for i in range(n)]
+    films.sort(key=lambda x: (int(x["f"]) if str(x["f"]).isdigit() else 0, x["vid"]))
+    order = {x["vid"]: k for k, x in enumerate(films)}
+    chunks.sort(key=lambda c: (order[c["vid"]], c["i"]))   # hết phim này mới tới phim sau: cả đội xúm vào một phim
+    if len(chunks) > 256:
+        sys.exit(f"::error::Tổng {len(chunks)} đoạn vượt giới hạn 256 job của matrix. Giảm số phim trong đợt.")
+    print(f"{len(films)} phim, {len(chunks)} đoạn")
+    if out := os.environ.get("GITHUB_OUTPUT"):
+        with open(out, "a") as f:
+            f.write(f"films={json.dumps(films, ensure_ascii=False)}\nchunks={json.dumps(chunks)}\n")
+
+
+def cmd_fetch_merge(vid, ver):
+    have = listing()
+    pre = f"{vid}.{ver}."
+    plan_name = pre + "plan.json"
+    if plan_name not in have:
+        sys.exit(f"::error::Kho {TAG} không có kế hoạch của {vid}.{ver}")
+    get([plan_name], WORK / "m")
+    n = json.loads((WORK / "m" / plan_name).read_text())["n"]
+    need = [f"{pre}e{i:03d}.mp4" for i in range(n)]
+    miss = [x for x in need if x not in have]
+    if miss:
+        sys.exit(f"::error::Thiếu {len(miss)}/{n} đoạn đã mã hóa của {vid} (job mã hóa đoạn lỗi?)")
+    get(need, ENC)
+    for i in range(n):
+        (ENC / f"{pre}e{i:03d}.mp4").rename(ENC / f"e{i:03d}.mp4")
+    extra = [pre + x for x in ("side.mkv", "estimate.json", "thumb.jpg") if pre + x in have]
+    get(extra, WORK / "m")
+    CH.mkdir(parents=True, exist_ok=True)
+    (WORK / "m" / plan_name).rename(CH / "plan.json")
+    for x in ("side.mkv", "estimate.json", "thumb.jpg"):
+        if (WORK / "m" / (pre + x)).exists():
+            (WORK / "m" / (pre + x)).rename(WORK / x)
+    print(f"Đã tải {n} đoạn đã mã hóa của {vid}")
+
+
+def cmd_clean(ver, vid=None):
+    try:
+        have = listing()
+    except SystemExit:
+        return
+    drop([n for n in have if (n.startswith(f"{vid}.{ver}.") if vid else f".{ver}." in n)])
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    a = sp.add_parser("plan")
+    a.add_argument("input")
+    a.add_argument("--chunk-min", type=float, default=10)
+    a.add_argument("--min-total-min", type=float, default=20)
+    a.add_argument("--max-chunks", type=int, default=40)
+    a.add_argument("--max-chunk-bytes", type=int, default=1_500_000_000)
+    b = sp.add_parser("split")
+    b.add_argument("input")
+    c = sp.add_parser("encode")
+    c.add_argument("index", type=int)
+    c.add_argument("--cap-mbps", type=float, default=8.0)
+    c.add_argument("--target", type=float, default=2.0)
+    d = sp.add_parser("merge")
+    d.add_argument("--target", type=float, default=2.0)
+    e = sp.add_parser("stage-split")
+    e.add_argument("video_id")
+    e.add_argument("version")
+    f = sp.add_parser("work")
+    f.add_argument("video_id")
+    f.add_argument("version")
+    f.add_argument("index", type=int)
+    f.add_argument("--cap-mbps", type=float, default=8.0)
+    f.add_argument("--target", type=float, default=2.0)
+    g = sp.add_parser("matrix")
+    g.add_argument("version")
+    h = sp.add_parser("fetch-merge")
+    h.add_argument("video_id")
+    h.add_argument("version")
+    k = sp.add_parser("clean")
+    k.add_argument("version")
+    k.add_argument("--vid", help="chỉ xóa file của phim này (mặc định: cả lần chạy)")
+    x = ap.parse_args()
+    if x.cmd == "plan":
+        n = plan(x.input, x.chunk_min, x.min_total_min, x.max_chunks, x.max_chunk_bytes)
+        if out := os.environ.get("GITHUB_OUTPUT"):
+            with open(out, "a") as f:
+                f.write(f"n={n}\nidx={json.dumps(list(range(n)))}\n")
+    elif x.cmd == "split":
+        split(x.input)
+    elif x.cmd == "stage-split":
+        cmd_stage_split(x.video_id, x.version)
+    elif x.cmd == "work":
+        cmd_work(x.video_id, x.version, x.index, x.cap_mbps, x.target)
+    elif x.cmd == "matrix":
+        cmd_matrix(x.version)
+    elif x.cmd == "fetch-merge":
+        cmd_fetch_merge(x.video_id, x.version)
+    elif x.cmd == "clean":
+        cmd_clean(x.version, x.vid)
+    elif x.cmd == "encode":
+        encode(x.index, x.cap_mbps, x.target)
+    else:
+        merge(x.target)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except hls.BadInput as e:
+        print(f"::error title=File nguồn hỏng::{e}")
+        sys.exit(3)

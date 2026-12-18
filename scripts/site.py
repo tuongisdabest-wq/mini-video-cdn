@@ -168,6 +168,11 @@ def estimate_new():
         new = int(Path("work/input.mp4").stat().st_size * 1.06) if mode == "cut-a" else int(dur * cap * 1e6 / 8 * 1.05)
         new += int(dur * 24000)   # tiếng
         fast = True
+    elif mode == "b":   # mã hóa cách B song song (chunkenc.py): hình bị chặn bởi trần Mbps, thường nhỏ hơn nguồn
+        cap = float(os.environ.get("CAP_MBPS") or 8)
+        ceil_v = dur * max(0.5, (cap - 0.2) / 1.25) * 1e6 / 8 * 1.05   # trần: mọi mảnh ở mức maxrate
+        new = int(min(ceil_v, Path("work/input.mp4").stat().st_size * 1.3)) + int(dur * 24000 * n_audio)
+        fast = True   # nguồn bị xóa sau khi xẻ đoạn
     elif mode == "multi":
         kbps = sum(r[3] for r in ladder) + AUDIO_KBPS * n_audio
         new = int(dur * kbps * 1000 / 8 * 1.05)
@@ -184,6 +189,8 @@ def estimate_new():
     seg_len, n_video, muxed = 6, 1, False   # auto chỉ tạo 1 mức hình
     if mode in ("cut-a", "cut-b"):   # mảnh 2 giây, tiếng gộp trong mảnh hình (seg_lab.py)
         seg_len, muxed = 2, True
+    elif mode == "b":   # mảnh 2 giây (chunkenc.py -> fastcut --seg 2), tiếng gộp nếu chỉ có 1 tiếng
+        seg_len, muxed = 2, MUX_AUDIO and len(t_audio) == 1
     elif mode == "multi":
         n_video = len(ladder)
     elif fast:   # cùng cách chọn độ dài mảnh và gộp tiếng như fastcut.py

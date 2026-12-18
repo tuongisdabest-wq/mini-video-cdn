@@ -59,11 +59,11 @@ def decision_log(plan, copy_note):
     describe(plan.audio, plan.subs, plan.skipped)
 
 
-def attempt(src, out, info, plan, mux):
+def attempt(src, out, info, plan, mux, force_seg=None):
     """Cắt một lần (thử mảnh dài trước, ngắn dần cho tới khi mọi mảnh dưới LIMIT). Trả về meta."""
     v = plan.v
     avg = src.stat().st_size / max(plan.duration, 1)   # byte/giây, ước lượng độ dài mảnh ban đầu
-    start = pick_seg(avg)   # nhắm mảnh vài MB cho lên hình và tua nhanh; LIMIT chỉ là trần cứng
+    start = force_seg or pick_seg(avg)   # nhắm mảnh vài MB cho lên hình và tua nhanh; LIMIT chỉ là trần cứng (force_seg: ép độ dài mảnh)
     opts = [("c", "copy")] + ([("tag", "hvc1")] if plan.vcodec == "hevc" else [])
     adirs = [] if mux else [t.dir for t in plan.audio]   # gộp tiếng thì không có thư mục tiếng riêng
     for seg in SEG_TRY[SEG_TRY.index(start):]:
@@ -90,6 +90,7 @@ def main():
     ap.add_argument("input")
     ap.add_argument("outdir")
     ap.add_argument("--max-height", type=height_arg, default=1080, help="số hoặc 'native' (không giới hạn chiều cao)")
+    ap.add_argument("--seg", type=int, choices=SEG_TRY, help="ép độ dài mảnh (giây) thay vì tự chọn theo bitrate")
     a = ap.parse_args()
     src, out = Path(a.input), Path(a.outdir)
     info = None
@@ -102,12 +103,12 @@ def main():
         # phim 1 tiếng: gộp tiếng vào mảnh hình; lỗi thì tự quay lại cách tách riêng như cũ
         mux = MUX_AUDIO and len(plan.audio) == 1
         try:
-            meta = attempt(src, out, info, plan, mux)
+            meta = attempt(src, out, info, plan, mux, a.seg)
         except (Unsuitable, subprocess.CalledProcessError, KeyError, ValueError) as e:
             if not mux:
                 raise
             print(f"::warning title=Gộp tiếng lỗi::{e}. Quay lại cách tách tiếng riêng.", flush=True)
-            meta = attempt(src, out, info, plan, False)
+            meta = attempt(src, out, info, plan, False, a.seg)
     except BadInput as e:
         shutil.rmtree(out, ignore_errors=True)
         (out.parent / "meta.json").unlink(missing_ok=True)
