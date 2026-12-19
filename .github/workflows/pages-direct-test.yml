@@ -74,7 +74,7 @@ jobs:
           URL=$(grep '^DEPLOY_URL=' out2.txt | cut -d= -f2)
           OK=0
           for i in $(seq 1 36); do
-            CODE=$(curl -sS -o body.txt -w '%{http_code}' "$URL/index.html" || echo 000)
+            CODE=$(curl -sSL -o body.txt -w '%{http_code}' "$URL/index.html" || echo 000)
             if [ "$CODE" = 200 ] && grep -q phien-ban-B body.txt; then OK=1; break; fi
             echo "lần $i: HTTP $CODE, nội dung: $(head -c 120 body.txt | tr '\n' ' ')"
             sleep 5
