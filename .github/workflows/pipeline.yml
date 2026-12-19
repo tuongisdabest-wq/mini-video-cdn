@@ -452,10 +452,13 @@ jobs:
     needs: [manifest, encode, bmerge, plan, repack]
     if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped' || (inputs.source_urls != '' && needs.encode.result == 'failure')) && needs.encode.outputs.needs_decision != 'true' && needs.manifest.result != 'failure' && needs.plan.result != 'failure' && (inputs.action != 'add' || (inputs.mode != 'b' && inputs.mode != 'auto') || needs.bmerge.result == 'success' || needs.bmerge.result == 'skipped' || (inputs.source_urls != '' && needs.bmerge.result == 'failure')) && (inputs.action != 'repack' || (needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '')) }}
     concurrency:
-      group: vcdn-deploy
+      # Mặc định: MỘT hàng chung 'vcdn-deploy' (như cũ). Đặt biến PARALLEL_DEPLOY=true thì mỗi run một nhóm riêng,
+      # việc chặn deploy trùng chuyển sang khóa từng site trong D1 (scripts/coord.py). Cần D1 + DASH_URL + DASH_PASSWORD.
+      group: vcdn-deploy${{ vars.PARALLEL_DEPLOY == 'true' && format('-{0}-{1}', github.run_id, github.run_attempt) || '' }}
       cancel-in-progress: false
       queue: max   # xếp hàng đủ, không hủy job đang chờ
     env:
+      PARALLEL_DEPLOY: ${{ vars.PARALLEL_DEPLOY }}
       # Đợt nhiều phim mà có phim lỗi: tự đăng phần đã xong (như action=release). Chỉ phim đã vào kho tạm đủ gói mới được đăng.
       RELEASE: ${{ inputs.action == 'release' || (inputs.source_urls != '' && (needs.encode.result == 'failure' || needs.bmerge.result == 'failure')) }}
     runs-on: ubuntu-24.04
@@ -502,6 +505,11 @@ jobs:
       - name: Nhận lô phim cần đăng
         if: env.ACTION == 'add' || env.ACTION == 'repack'
         run: python3 scripts/site.py claim "${VIDEO_ID:-}" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+      # Chế độ song song: giành khóa đăng của site rồi chọn lại lô bằng số liệu mới nhất. Chế độ thường: bỏ qua.
+      - name: Giành khóa site (D1)
+        if: env.PARALLEL_DEPLOY == 'true' && env.SITE_JOB == 'true' && env.NOOP != 'true'
+        run: python3 scripts/site.py coord-lock "${VIDEO_ID:-}" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
       - uses: actions/setup-node@v5
         if: env.NOOP != 'true'
@@ -608,6 +616,10 @@ jobs:
         if: env.BATCH_ID != '' && env.NOOP != 'true'
         run: python3 scripts/site.py registry-done
 
+      - name: Tự đăng phần dư của đợt (D1)
+        if: success() && env.BATCH_ID != '' && env.NOOP != 'true'
+        run: python3 scripts/site.py coord-leftover
+
       - name: Ghi dấu lỗi cho gói chưa đăng
         if: failure() && env.ACTION == 'add' && env.BATCH_ID == ''
         run: python3 scripts/site.py stage-fail
@@ -623,6 +635,13 @@ jobs:
         env:
           VIDEO_ID: ${{ needs.encode.outputs.video_id }}   # không dùng VIDEO_ID chung: bước gom lô có thể đổi sang phim khác
         run: python3 scripts/stash.py clean
+
+      # Luôn chạy: ghi phim đã đăng / trả phim về hàng chờ, nhả khóa site. Lỗi ở đây chỉ cảnh báo.
+      - name: Nhả khóa và ghi sổ điều phối (D1)
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 scripts/site.py coord-finish "$JOB_STATUS" || echo "::warning::coord-finish lỗi"
 
       - name: Chuyển thông tin cho job post
         id: done
