@@ -72,11 +72,18 @@ jobs:
           # master.m3u8 của phim mới giống hệt phim cũ nên cùng hash, Cloudflare đã có: chỉ còn 2 file thật sự mới
           grep -q "Đã upload 2 file mới" out2.txt || { echo "::error::Mong upload đúng 2 file (index.html mới và seg0.m4s phim mới)"; exit 1; }
           URL=$(grep '^DEPLOY_URL=' out2.txt | cut -d= -f2)
+          OK=0
           for i in $(seq 1 36); do
-            curl -fsS "$URL/index.html" | grep -q phien-ban-B && break
+            CODE=$(curl -sS -o body.txt -w '%{http_code}' "$URL/index.html" || echo 000)
+            if [ "$CODE" = 200 ] && grep -q phien-ban-B body.txt; then OK=1; break; fi
+            echo "lần $i: HTTP $CODE, nội dung: $(head -c 120 body.txt | tr '\n' ' ')"
             sleep 5
           done
-          curl -fsS "$URL/index.html" | grep -q phien-ban-B
+          if [ "$OK" != 1 ]; then
+            echo "::group::Chẩn đoán"; curl -sSI "$URL/index.html" || true; curl -sSI "$URL/" || true
+            curl -sSI "$URL/videos/t2/1/seg0.m4s" || true; echo "mong: $(cat B/index.html)"; echo "::endgroup::"
+            echo "::error::Site không phát đúng index.html bản B"; exit 1
+          fi
           curl -fsSI "$URL/videos/t/1/master.m3u8" | grep -i '^content-type:.*mpegurl'
           curl -fsS "$URL/videos/t2/1/seg0.m4s" -o got.m4s
           cmp got.m4s B/videos/t2/1/seg0.m4s
