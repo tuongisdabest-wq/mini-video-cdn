@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           [[ "$PROJ" =~ ^[a-z0-9-]{1,58}$ ]] || { echo "::error::Tên dự án không hợp lệ: $PROJ"; exit 1; }
           mkdir -p A/videos/t/1
-          echo "<html>phien-ban-A</html>" > A/index.html
+          echo "<html>phien-ban-A-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}</html>" > A/index.html
           printf '#EXTM3U\n#EXT-X-ENDLIST\n' > A/videos/t/1/master.m3u8
           head -c 200000 /dev/urandom > A/videos/t/1/seg0.m4s
           cp web/_headers A/_headers
@@ -59,7 +59,7 @@ jobs:
           set -euo pipefail
           # B = A đổi index.html + thêm phim mới; NEW chỉ giữ file đổi/mới (mô phỏng: gói cũ không có trên máy)
           cp -r A B
-          echo "<html>phien-ban-B</html>" > B/index.html
+          echo "<html>phien-ban-B-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}</html>" > B/index.html
           mkdir -p B/videos/t2/1
           head -c 150000 /dev/urandom > B/videos/t2/1/seg0.m4s
           printf '#EXTM3U\n#EXT-X-ENDLIST\n' > B/videos/t2/1/master.m3u8
@@ -72,7 +72,7 @@ jobs:
           # master.m3u8 của phim mới giống hệt phim cũ nên cùng hash, Cloudflare đã có: chỉ còn 2 file thật sự mới
           grep -q "Đã upload 2 file mới" out2.txt || { echo "::error::Mong upload đúng 2 file (index.html mới và seg0.m4s phim mới)"; exit 1; }
           URL=$(grep '^DEPLOY_URL=' out2.txt | cut -d= -f2)
-          for i in $(seq 1 12); do
+          for i in $(seq 1 36); do
             curl -fsS "$URL/index.html" | grep -q phien-ban-B && break
             sleep 5
           done
