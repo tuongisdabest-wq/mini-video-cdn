@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Thử LOGIC của pagesdeploy.py với máy chủ giả (không cần mạng, không cần blake3).
+Chỉ chứng minh luồng gọi, chia lô, mã thoát, manifest. KHÔNG chứng minh hash khớp Cloudflare:
+việc đó do workflow pages-direct-test.yml kiểm với dự án Pages thật."""
+import base64, hashlib, json, os, subprocess, sys, tempfile, threading, unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import pagesdeploy as pd
+
+
+class Fake:
+    def __init__(self):
+        self.have, self.uploads, self.deployments, self.calls = set(), [], [], []
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+    def reply(self, result):
+        b = json.dumps({"success": True, "errors": [], "result": result}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    def body(self):
+        return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+
+    def do_GET(self):
+        self.server.f.calls.append(("GET", self.path))
+        self.reply({"jwt": "JWT"}) if self.path.endswith("/upload-token") else self.send_error(404)
+
+    def do_POST(self):
+        f, raw = self.server.f, self.body()
+        f.calls.append(("POST", self.path))
+        if self.path.endswith("/check-missing"):
+            self.reply([h for h in json.loads(raw)["hashes"] if h not in f.have])
+        elif self.path.endswith("/pages/assets/upload"):
+            items = json.loads(raw); f.uploads.append([i["key"] for i in items])
+            f.have.update(i["key"] for i in items); self.reply(None)
+        elif self.path.endswith("/upsert-hashes"):
+            self.reply(None)
+        elif self.path.endswith("/deployments"):
+            f.deployments.append(raw); self.reply({"url": "https://x.pages.dev"})
+        else:
+            self.send_error(404)
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.srv = HTTPServer(("127.0.0.1", 0), H); self.srv.f = Fake()
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        pd.API = f"http://127.0.0.1:{self.srv.server_port}"
+        os.environ.update(CLOUDFLARE_ACCOUNT_ID="acct", CLOUDFLARE_API_TOKEN="tok")
+        # thay hàm băm bằng blake2b CHỈ trong test này
+        pd.new_hasher = lambda: hashlib.blake2b(digest_size=32)
+        self.tmp = Path(tempfile.mkdtemp()); os.chdir(self.tmp)
+
+    def tearDown(self): self.srv.shutdown()
+
+    def tree(self, name, files):
+        root = self.tmp / name
+        for rel, data in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True); (root / rel).write_bytes(data)
+        return root
+
+    def args(self, manifests, local, specials=None):
+        class A: pass
+        a = A(); a.project, a.manifest, a.local, a.specials, a.branch = "p", manifests, local, specials, "main"
+        return a
+
+    def test_hash_skips_special_and_prefix(self):
+        r = self.tree("s", {"index.html": b"x", "_headers": b"h", "v/a.m4s": b"1"})
+        m = pd.hash_dir(r)
+        self.assertEqual(sorted(m), ["/index.html", "/v/a.m4s"])
+        self.assertEqual(sorted(pd.hash_dir(r / "v", "/videos/id/1")), ["/videos/id/1/a.m4s"])
+
+    def test_second_deploy_uploads_only_new(self):
+        old = self.tree("old", {"index.html": b"i", "_headers": b"/*\n  X: 1", "videos/a/1/s0.m4s": b"A" * 10, "videos/a/1/master.m3u8": b"m"})
+        Path("m_old.json").write_text(json.dumps(pd.hash_dir(old)))
+        pd.deploy(self.args(["m_old.json"], [str(old)], str(old)))
+        self.assertEqual(sum(map(len, self.srv.f.uploads)), 3)
+        # đợt 2: phim cũ chỉ có manifest (KHÔNG có file cục bộ), phim mới có file
+        new = self.tree("new", {"videos/b/1/s0.m4s": b"B" * 10, "videos/b/1/master.m3u8": b"mb"})
+        Path("m_new.json").write_text(json.dumps(pd.hash_dir(new)))
+        before = len(self.srv.f.uploads)
+        pd.deploy(self.args(["m_old.json", "m_new.json"], [str(new)], str(old)))
+        sent = [k for b in self.srv.f.uploads[before:] for k in b]
+        self.assertEqual(len(sent), 2)
+        dep = self.srv.f.deployments[-1]
+        self.assertIn(b'name="manifest"', dep); self.assertIn(b'name="_headers"', dep)
+        self.assertIn(b"/videos/a/1/s0.m4s", dep); self.assertIn(b"/videos/b/1/s0.m4s", dep)
+
+    def test_missing_old_file_exits_3(self):
+        old = self.tree("old", {"videos/a/1/s0.m4s": b"A"})
+        Path("m.json").write_text(json.dumps(pd.hash_dir(old)))   # Cloudflare chưa có, máy cũng không có file
+        with self.assertRaises(SystemExit) as c:
+            pd.deploy(self.args(["m.json"], [str(self.tmp / "none")]))
+        self.assertEqual(c.exception.code, 3)
+        self.assertEqual(json.loads(Path("need.json").read_text()), ["/videos/a/1/s0.m4s"])
+        self.assertEqual(self.srv.f.deployments, [])   # không được deploy dở
+
+    def test_buckets_split(self):
+        r = self.tree("s", {f"f{i}.m4s": bytes([i]) * 5 for i in range(5)})
+        pd.BUCKET_FILES = 2
+        try:
+            Path("m.json").write_text(json.dumps(pd.hash_dir(r)))
+            pd.deploy(self.args(["m.json"], [str(r)]))
+        finally:
+            pd.BUCKET_FILES = 2000
+        self.assertEqual([len(b) for b in self.srv.f.uploads], [2, 2, 1])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
