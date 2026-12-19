@@ -532,6 +532,11 @@ jobs:
         if: (env.ACTION == 'add' || env.ACTION == 'repack') && env.NOOP != 'true'
         run: python3 scripts/site.py stage-down "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
+      # blake3 để băm file (deploy nhanh bằng manifest). Cài lỗi thì chỉ mất đường nhanh, không hỏng deploy.
+      - name: Cài blake3 (băm file cho deploy nhanh)
+        if: env.SITE_JOB == 'true' && env.NOOP != 'true'
+        run: python3 -m pip install -q --user --break-system-packages blake3 || echo "::warning::Không cài được blake3, dùng đường deploy cũ"
+
       - name: Kiểm tra quá tải và tải kho gói
         if: env.SITE_JOB == 'true' && env.NOOP != 'true'
         run: python3 scripts/site.py fetch
@@ -543,6 +548,19 @@ jobs:
       - name: Deploy Cloudflare Pages
         if: env.SITE_JOB == 'true' && env.NOOP != 'true'
         run: |
+          # Đường nhanh (FAST=true): không tải kho cũ, chỉ upload file Cloudflare còn thiếu rồi tạo deployment bằng manifest.
+          # Lỗi bất kỳ thì tải lại kho cũ, dựng lại site và dùng wrangler như trước.
+          if [ "$FAST" = true ]; then
+            set +e
+            python3 scripts/pagesdeploy.py deploy --project "$SITE_PROJECT" --manifest work/manifest-old.json work/manifest-local.json \
+              --local site --specials site
+            RC=$?
+            set -e
+            [ "$RC" -ne 0 ] || exit 0
+            echo "::warning::Deploy nhanh thoát mã $RC, rơi về đường cũ (tải kho + wrangler)"
+            FORCE_SLOW=true python3 scripts/site.py fetch
+            python3 scripts/site.py build
+          fi
           if ! OUT=$(npx --yes wrangler@4 pages project create "$SITE_PROJECT" --production-branch=main 2>&1); then
             echo "$OUT"; echo "$OUT" | grep -qiE "already exists|8000002" || exit 1
           fi
