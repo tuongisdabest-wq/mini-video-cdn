@@ -124,6 +124,7 @@ textarea.in{min-height:130px;resize:vertical;font:inherit;padding-top:12px;white
 <div class="bulk" id="bulk" hidden></div>
 <div class="sheet" id="sheet" hidden><div></div></div>
 <div class="sheet" id="subm" hidden><div></div></div>
+<div class="sheet" id="zipm" hidden><div></div></div>
 <div class="pl" id="pl" hidden><b id="plt"></b><video id="plv" controls playsinline></video><button class="btn" data-a="closepl">Đóng</button></div>
 <div id="toast" role="status" hidden></div>
 <script>
@@ -225,7 +226,7 @@ function groupCards(){const q=S.q.trim().toLowerCase();
  const l=groups().filter(g=>(!S.sec||(S.sec=="tv"?g.type=="series":S.sec=="video"&&g.type=="album"))&&g.name.toLowerCase().includes(q)&&(S.flt=="all"||g.items.some(f=>f.category==S.flt)));
  return l.length?`<div class="grps">${l.map(g=>`<button class="grp" data-a="group" data-id="${esc(g.id)}">${g.cover.thumb?`<img src="${esc(g.cover.thumb)}" alt="" loading="lazy">`:`<span class="ph" style="background:${PAL[g.id.length%PAL.length]}">${esc(g.name[0].toUpperCase())}</span>`}<b>${esc(g.name)}</b><small>${KIND[g.type]} · ${g.items.length} ${g.type=="series"?"tập":"video"}</small></button>`).join("")}</div>`:""}
 function groupHead(){const g=groups().find(x=>x.id==S.group);if(!g)return"";
- return `<div class="tools" style="margin-bottom:12px"><button class="btn" data-a="group" data-id="">← Thư viện</button><b style="flex-basis:100%;font-size:21px">${esc(g.name)}</b><button class="btn pri" data-a="more">${ic("plus")}Thêm ${g.type=="series"?"tập":"video"}</button><button class="btn" data-a="selg">Chọn tất cả</button></div>`}
+ return `<div class="tools" style="margin-bottom:12px"><button class="btn" data-a="group" data-id="">← Thư viện</button><b style="flex-basis:100%;font-size:21px">${esc(g.name)}</b><button class="btn pri" data-a="more">${ic("plus")}Thêm ${g.type=="series"?"tập":"video"}</button><button class="btn" data-a="selg">Chọn tất cả</button>${g.type=="series"?`<button class="btn" data-a="zipsub" data-id="${esc(g.id)}">Gắn sub từ zip</button>`:""}</div>`}
 function pLib(first){
  if(first)$("#page").innerHTML=`<div class="head"><div><h1>Thư viện</h1><p id="libSub"></p></div><div class="tools"><button class="btn sq" data-a="view" data-id="list" aria-label="Dạng danh sách">${ic("rows")}</button><button class="btn sq" data-a="view" data-id="grid" aria-label="Dạng lưới">${ic("grid")}</button><a class="btn pri add" href="#them-phim" aria-label="Thêm phim">${ic("plus")}</a></div></div>
  <div class="tools"><div class="srch"><span>${ic("search")}</span><input class="in" id="lq" placeholder="Tìm theo tên hoặc mã" aria-label="Tìm phim" value="${esc(S.q)}"></div>
@@ -1029,6 +1030,65 @@ function drawSub(){const el=$("#subm"),m=S.subm;el.hidden=!m;if(!m)return;
  <div class="card" style="display:grid;gap:12px"><h2>Thêm sub mới</h2><input class="in" id="xf" type="file" accept=".srt,.vtt,.ass,.ssa">${subForm("x")}<small>.srt, .vtt, .ass, .ssa. Sub dạng ảnh (PGS, VobSub) không dùng được.</small></div>
  <small>Mỗi lần lưu, link master của phim đổi (chép lại link mới sau khi xong). Không mã hóa lại.</small>
  <button class="btn pri" style="min-height:48px" data-a="subsave"${m.subs?"":" disabled"}>Lưu thay đổi</button>`}
+/*zipsub:begin*/
+/* gắn sub hàng loạt từ file zip cho phim bộ: đọc zip ngay trên máy (không cần thư viện), ghép tên file với số tập */
+async function zipRead(buf){
+ const dv=new DataView(buf.buffer,buf.byteOffset,buf.byteLength),td=new TextDecoder();let e=-1;
+ for(let i=buf.length-22;i>=Math.max(0,buf.length-65557);i--)if(dv.getUint32(i,true)==0x06054b50){e=i;break}
+ if(e<0)throw new Error("Không đọc được file zip");
+ const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);
+ if(n==0xffff||p==0xffffffff)throw new Error("Zip dạng ZIP64 hoặc quá lớn, hãy nén lại");
+ const out=[];
+ for(let k=0;k<n;k++){
+  if(p+46>buf.length||dv.getUint32(p,true)!=0x02014b50)throw new Error("File zip hỏng");
+  const flag=dv.getUint16(p+8,true),method=dv.getUint16(p+10,true),csize=dv.getUint32(p+20,true),usize=dv.getUint32(p+24,true),
+   nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),off=dv.getUint32(p+42,true),
+   name=td.decode(buf.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
+  if(name.endsWith("/")||/(^|\/)(__MACOSX\/|\.)/.test(name)||!/\.(srt|vtt|ass|ssa)$/i.test(name))continue;   // thư mục, rác của macOS, file không phải sub
+  if(flag&1)throw new Error("Zip có mật khẩu, hãy giải nén rồi nén lại không mật khẩu");
+  if(usize>2e6){out.push({name,err:"file sub quá lớn (tối đa 2 MB)"});continue}
+  if(off+30>buf.length||dv.getUint32(off,true)!=0x04034b50)throw new Error("File zip hỏng");
+  const start=off+30+dv.getUint16(off+26,true)+dv.getUint16(off+28,true),raw=buf.subarray(start,start+csize);
+  if(method==0)out.push({name,data:raw});
+  else if(method==8)out.push({name,data:new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer())});
+  else out.push({name,err:"kiểu nén không hỗ trợ"})}
+ return out}
+/* items: các tập của bộ phim ({id,season,episode}). Trả {ok:[{f,x,name}], skip:[{name,why}]} */
+function zipMatch(entries,items,max=50){
+ const seasons=new Set(items.map(f=>f.season||1)),only=seasons.size==1?[...seasons][0]:0,by=new Map(items.map(f=>[`${f.season||1}:${f.episode}`,f]));
+ const ok=[],skip=[],used=new Set();
+ for(const x of entries){const parts=x.name.split("/"),base=parts.at(-1);
+  if(x.err){skip.push({name:base,why:x.err});continue}
+  const stem=base.replace(/\.[^.]+$/,""),n=mgNum(stem);for(const d of parts.slice(0,-1).reverse())n.s=n.s||mgNum(d).s;
+  if(!n.e){const m=/(?<![a-z])e(\d{1,4})(?!\d)/i.exec(stem);if(m)n.e=+m[1]}   // "E01" đứng riêng
+  const s=n.s||only;
+  if(!n.e){skip.push({name:base,why:"không thấy số tập trong tên file"});continue}
+  if(!s){skip.push({name:base,why:"zip không ghi season mà bộ có nhiều season"});continue}
+  const f=by.get(`${s}:${n.e}`);
+  if(!f){skip.push({name:base,why:`bộ chưa có S${s} tập ${n.e}`});continue}
+  if(used.has(f.id)){skip.push({name:base,why:`trùng tập S${s}·${n.e} với file trước`});continue}
+  if(ok.length>=max){skip.push({name:base,why:`vượt ${max} tập một lần, chia zip làm nhiều lần`});continue}
+  used.add(f.id);ok.push({f,x,name:base})}
+ ok.sort((a,b)=>epSort(a.f,b.f));return{ok,skip}}
+/*zipsub:end*/
+function zipOpen(gid){const g=groups().find(x=>x.id==gid);if(!g)return;S.zip={gid,name:g.name,ok:[],skip:[],busy:false};drawZip(true)}
+function drawZip(shell){const el=$("#zipm"),z=S.zip;el.hidden=!z;if(!z)return;
+ if(shell)el.firstElementChild.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2 style="word-break:break-word">Gắn sub từ zip: ${esc(z.name)}</h2><button class="btn" data-a="zipclose">Đóng</button></div>
+ <div class="card" style="display:grid;gap:12px"><h2>1. Chọn file zip</h2><input class="in" id="zf" type="file" accept=".zip,application/zip"><small>Trong zip: các file .srt, .vtt, .ass, .ssa, tên có số tập (ví dụ Ten.S01E05.srt, Tap 5.vtt, 05.srt). Zip không ghi season thì lấy season của bộ nếu bộ chỉ có một season.</small></div>
+ <div id="zprev"></div>
+ <div class="card" style="display:grid;gap:12px"><h2>2. Cách hiện trong player (áp cho mọi tập)</h2>${subForm("z")}</div>
+ <small>Mỗi tập là một job riêng trong Hàng đợi, link master của từng tập sẽ đổi sau khi xong (chép lại link mới). Không mã hóa lại.</small>
+ <button class="btn pri" style="min-height:48px" data-a="zipgo" disabled>Gắn sub</button>`;
+ const pv=$("#zprev");if(!pv)return;
+ pv.innerHTML=!z.ok.length&&!z.skip.length?"":`<div class="card"><h2>Ghép được ${z.ok.length} tập</h2>${z.ok.map(m=>`<div style="padding:6px 0;border-bottom:1px solid var(--line)"><b>S${m.f.season||1} · Tập ${m.f.episode}</b> <small>← ${esc(m.name)}</small></div>`).join("")||'<p class="mut">Chưa ghép được tập nào.</p>'}
+  ${z.skip.length?`<h2 style="margin-top:14px">Bỏ qua ${z.skip.length} file</h2>${z.skip.map(m=>`<div style="padding:6px 0;border-bottom:1px solid var(--line)"><small>${esc(m.name)}: ${esc(m.why)}</small></div>`).join("")}`:""}</div>`;
+ const b=$('#zipm [data-a="zipgo"]');b.disabled=z.busy||!z.ok.length;b.textContent=z.ok.length?`Gắn sub cho ${z.ok.length} tập`:"Gắn sub"}
+document.addEventListener("change",async e=>{if(e.target.id!="zf"||!S.zip)return;const z=S.zip,f=e.target.files[0];if(!f)return;
+ try{if(f.size>60e6)throw new Error("Zip quá lớn (tối đa 60 MB)");say("Đang đọc zip…");
+  const entries=await zipRead(new Uint8Array(await f.arrayBuffer())),g=groups().find(x=>x.id==z.gid);
+  if(!entries.length)throw new Error("Zip không có file sub (.srt, .vtt, .ass, .ssa)");
+  Object.assign(z,zipMatch(entries,g?g.items:[]));say("")}catch(err){z.ok=[];z.skip=[];say(err.message)}
+ drawZip()});
 const act=async(fn,ok)=>{say("Đang gửi…");try{await fn();say(ok)}catch(e){say(e.message)}};
 document.addEventListener("click",async e=>{const t=e.target.closest("[data-a]");if(!t){if(S.menu&&!e.target.closest(".pop")){S.menu=false;bulk()}return}
  const a=t.dataset.a,id=t.dataset.id;
@@ -1056,6 +1116,15 @@ document.addEventListener("click",async e=>{const t=e.target.closest("[data-a]")
  else if(a=="bcat"){S.menu=S.menu=="cat"?false:"cat";bulk()}
  else if(a=="bset"){const ids=[...S.sel];S.menu=false;S.sel.clear();drawLib();act(async()=>{for(const i of ids)await call("/api/relabel","POST",{id:i,category:id})},`Đã gửi ${ids.length} lệnh đổi loại. Vài phút nữa phim sẽ cập nhật.`).then(later)}
  else if(a=="bsub")subOpen([...S.sel][0]);
+ else if(a=="zipsub")zipOpen(id);
+ else if(a=="zipclose"){S.zip=null;drawZip()}
+ else if(a=="zipgo"){const z=S.zip;if(!z||!z.ok.length||z.busy)return;z.busy=true;t.disabled=true;
+  const lang=$("#zl").value,nm=$("#zn").value.trim()||SLANG[lang],off=+($("#zo").value||0),def=$("#zd").checked,total=z.ok.length;let n=0;
+  try{for(const m of z.ok){say(`Đang gửi ${n+1}/${total}…`);let bin="";const b=m.x.data;for(let i=0;i<b.length;i+=0x8000)bin+=String.fromCharCode(...b.subarray(i,i+0x8000));
+    const {key}=await call("/api/subfile","POST",{name:m.name,data:btoa(bin)});
+    await call("/api/subedit","POST",{id:m.f.id,add:[{key,lang,name:nm,offset:off,default:def}]});n++}
+   say(`Đã gửi ${n} lệnh gắn sub. Xem Hàng đợi (mỗi tập một job).`);S.zip=null;drawZip();later()}
+  catch(err){z.ok=z.ok.slice(n);z.busy=false;say(`Mới gửi được ${n}/${total} tập. ${err.message}`);drawZip();if(n)later()}}
  else if(a=="subclose"){S.subm=null;drawSub()}
  else if(a=="suball")$$("#subm [data-sdir]").forEach(x=>x.checked=true);
  else if(a=="subsave"){const m=S.subm;if(!m||!m.subs)return;const rm=$$("#subm [data-sdir]:checked").map(x=>x.dataset.sdir);t.disabled=true;
@@ -1095,7 +1164,7 @@ document.addEventListener("submit",async e=>{e.preventDefault();
   const b=$("#go");b.disabled=true;
   await act(async()=>{const subfile=await subPick("a",ONE(d.kind)&&l.length==1);await call("/api/movies","POST",{no_subs:$("#ns").checked,subfile,type:d.kind,name:d.name.trim(),season:d.season,titles:l.map(u=>(S.titles[u]||"").trim()),links:l,category:d.cat,on_reencode:d.re,mode:d.mode,pikpak:l.some(x=>srcOf(x)=="PikPak")?d.pk:""});try{if(bad.length)localStorage.setItem("cdnmini.draft",JSON.stringify({...d,url:bad.join("\n")}));else localStorage.removeItem("cdnmini.draft");localStorage.setItem("cdnmini.pk",d.pk)}catch{}location.hash="#hang-doi";later()},`Đã gửi ${l.length} link. Job hiện trong Hàng đợi sau vài giây.`);b.disabled=false}});
 addEventListener("hashchange",()=>{if(!$("#shell").hidden)route()});
-document.addEventListener("keydown",e=>{if(e.key=="Escape"){if(!$("#pl").hidden)stopPl();else if(S.subm){S.subm=null;drawSub()}else if(S.sheet){S.sheet=null;drawSheet()}}});
+document.addEventListener("keydown",e=>{if(e.key=="Escape"){if(!$("#pl").hidden)stopPl();else if(S.zip){S.zip=null;drawZip()}else if(S.subm){S.subm=null;drawSub()}else if(S.sheet){S.sheet=null;drawSheet()}}});
 matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>{if((localStorage.getItem("cdnmini.theme")||"auto")=="auto")document.documentElement.dataset.theme=matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"});
 setInterval(()=>$$("[data-since]").forEach(e=>e.textContent=dur((Date.now()-new Date(e.dataset.since))/1e3)),1000);
 setInterval(()=>{if(!document.hidden&&!$("#shell").hidden)refresh()},10000);

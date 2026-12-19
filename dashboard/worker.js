@@ -190,6 +190,110 @@ async function registry(env, body) {
   return json({ batch_id: batch, expected_count: results.length, counts, files: results });
 }
 
+// ---- điều phối D1: theo dõi phim chờ đăng, nhận lô nguyên tử, khóa đăng theo từng site, tự đăng phần dư của đợt.
+// Mọi thao tác ghi lặp lại vẫn an toàn. Gói phim vẫn nằm ở release GitHub; D1 chỉ giữ thông tin.
+const COORD_STATUS = ["ready", "claimed", "deployed"];
+const MAX_RELEASE_TRIES = 6;   // một đợt tự đăng phần dư tối đa bấy nhiêu lần
+async function coordInit(env) {
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS films (video_id TEXT, ver TEXT, batch_id TEXT, site INTEGER, size_bytes INTEGER,
+      new_bytes INTEGER, new_files INTEGER, status TEXT, claimed_by TEXT, claim_until INTEGER, updated_at TEXT, PRIMARY KEY (video_id, ver))`),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS site_locks (site INTEGER PRIMARY KEY, owner TEXT, until INTEGER)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS batch_ctl (batch_id TEXT PRIMARY KEY, tries INTEGER, updated_at TEXT)"),
+  ]);
+}
+const int = (v) => (Number.isFinite(+v) && +v >= 0 ? Math.floor(+v) : 0);
+const VID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const VER = /^\d+-\d+$/;
+const OWNER = /^[\w.-]{1,80}$/;
+async function coord(env, body) {
+  if (!env.DB) return json({ error: "Chưa gắn D1 (binding DB)" }, 503);
+  await coordInit(env);
+  const now = Date.now(), iso = new Date(now).toISOString(), owner = String(body.owner || "");
+  const needOwner = () => (OWNER.test(owner) ? null : json({ error: "owner không hợp lệ" }, 400));
+  const items = (Array.isArray(body.items) ? body.items : []).slice(0, 100)
+    .filter((i) => VID.test(String(i.id)) && VER.test(String(i.ver)));
+  const ttl = Math.min(Math.max(int(body.ttl) || 5400, 60), 4 * 3600) * 1000;
+  switch (body.op) {
+    case "ready": {   // job mã hóa đã đẩy đủ gói lên kho tạm
+      if (!items.length) return json({ error: "Thiếu phim" }, 400);
+      await env.DB.batch(items.map((i) => env.DB.prepare(
+        `INSERT INTO films (video_id, ver, batch_id, size_bytes, new_bytes, new_files, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'ready', ?)
+         ON CONFLICT(video_id, ver) DO UPDATE SET batch_id = excluded.batch_id, size_bytes = excluded.size_bytes, new_bytes = excluded.new_bytes,
+           new_files = excluded.new_files, updated_at = excluded.updated_at WHERE films.status != 'deployed'`)
+        .bind(i.id, i.ver, String(i.batch || ""), int(i.size), int(i.new), int(i.new_files), iso)));
+      return json({ ok: true });
+    }
+    case "claim": {   // nhận phim nguyên tử: chỉ phim còn 'ready' (hoặc của chính owner, hoặc claim đã hết hạn) mới được cấp
+      const bad = needOwner(); if (bad) return bad;
+      await env.DB.batch(items.flatMap((i) => [
+        env.DB.prepare(`INSERT OR IGNORE INTO films (video_id, ver, batch_id, size_bytes, new_bytes, new_files, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'ready', ?)`)
+          .bind(i.id, i.ver, String(i.batch || ""), int(i.size), int(i.new), int(i.new_files), iso),
+        env.DB.prepare(`UPDATE films SET status = 'claimed', claimed_by = ?, claim_until = ?, updated_at = ?
+          WHERE video_id = ? AND ver = ? AND (status = 'ready' OR (status = 'claimed' AND (claimed_by = ? OR claim_until < ?)))`)
+          .bind(owner, now + ttl, iso, i.id, i.ver, owner, now),
+      ]));
+      const { results } = await env.DB.prepare("SELECT video_id, ver FROM films WHERE status = 'claimed' AND claimed_by = ?").bind(owner).all();
+      const mine = new Set(results.map((r) => `${r.video_id}.${r.ver}`));
+      return json({ granted: items.filter((i) => mine.has(`${i.id}.${i.ver}`)).map((i) => ({ id: i.id, ver: i.ver })) });
+    }
+    case "unclaim": {   // nhả phim của owner về hàng chờ (deploy lỗi, hoặc chọn lại lô)
+      const bad = needOwner(); if (bad) return bad;
+      await env.DB.prepare("UPDATE films SET status = 'ready', claimed_by = NULL, claim_until = NULL, updated_at = ? WHERE status = 'claimed' AND claimed_by = ?")
+        .bind(iso, owner).run();
+      return json({ ok: true });
+    }
+    case "done": {   // đã đăng xong
+      const bad = needOwner(); if (bad) return bad;
+      const site = int(body.site);
+      await env.DB.batch(items.map((i) => env.DB.prepare(
+        "UPDATE films SET status = 'deployed', site = ?, claimed_by = NULL, claim_until = NULL, updated_at = ? WHERE video_id = ? AND ver = ?")
+        .bind(site, iso, i.id, i.ver)));
+      return json({ ok: true });
+    }
+    case "lock": {   // khóa đăng của một site; cùng owner gọi lại là gia hạn
+      const bad = needOwner(); if (bad) return bad;
+      const site = int(body.site);
+      if (!site) return json({ error: "site không hợp lệ" }, 400);
+      await env.DB.prepare("INSERT OR IGNORE INTO site_locks (site, owner, until) VALUES (?, NULL, 0)").bind(site).run();
+      await env.DB.prepare("UPDATE site_locks SET owner = ?, until = ? WHERE site = ? AND (owner = ? OR owner IS NULL OR until < ?)")
+        .bind(owner, now + ttl, site, owner, now).run();
+      const row = await env.DB.prepare("SELECT owner, until FROM site_locks WHERE site = ?").bind(site).first();
+      return json({ granted: row.owner === owner, holder: row.owner, until: row.until });
+    }
+    case "unlock": {
+      const bad = needOwner(); if (bad) return bad;
+      await env.DB.prepare("UPDATE site_locks SET owner = NULL, until = 0 WHERE site = ? AND owner = ?").bind(int(body.site), owner).run();
+      return json({ ok: true });
+    }
+    case "leftover": {   // đợt còn phim chưa đăng: tự chạy action=release, tối đa MAX_RELEASE_TRIES lần
+      const batch = String(body.batch_id || "");
+      if (!/^\d{1,20}$/.test(batch)) return json({ error: "batch_id không hợp lệ" }, 400);
+      if (!body.progress) return json({ dispatched: false, reason: "lượt này không đăng được phim nào, dừng để khỏi lặp" });
+      await env.DB.prepare("INSERT OR IGNORE INTO batch_ctl (batch_id, tries, updated_at) VALUES (?, 0, ?)").bind(batch, iso).run();
+      const upd = await env.DB.prepare("UPDATE batch_ctl SET tries = tries + 1, updated_at = ? WHERE batch_id = ? AND tries < ?")
+        .bind(iso, batch, MAX_RELEASE_TRIES).run();
+      if (!upd.meta?.changes) return json({ dispatched: false, reason: `đã tự đăng ${MAX_RELEASE_TRIES} lần, dừng` });
+      await run(env, { action: "release", batch_id: batch });
+      return json({ dispatched: true });
+    }
+    default:
+      return json({ error: "Lệnh không hợp lệ" }, 400);
+  }
+}
+async function coordStatus(env) {
+  if (!env.DB) return json({ films: [], locks: [], error: "Chưa gắn D1 (binding DB)" });
+  await coordInit(env);
+  const now = Date.now();
+  const [films, locks] = await Promise.all([
+    env.DB.prepare("SELECT * FROM films WHERE status != 'deployed' OR updated_at > ? ORDER BY updated_at DESC LIMIT 200")
+      .bind(new Date(now - 7 * 864e5).toISOString()).all(),
+    env.DB.prepare("SELECT site, owner, until FROM site_locks WHERE owner IS NOT NULL AND until > ?").bind(now).all(),
+  ]);
+  const counts = Object.fromEntries(COORD_STATUS.map((s) => [s, films.results.filter((f) => f.status === s).length]));
+  return json({ counts, films: films.results, locks: locks.results });
+}
+
 const SCAN_ID = /^[a-f0-9]{8}$/;
 const SCAN_MAX = 40;   // số magnet tối đa một lần quét (khớp scripts/magnet_scan.py)
 const SCAN_TTL = 7 * 86400;
@@ -232,6 +336,11 @@ async function api(req, env, path) {
       return json({ error: "Sai khóa" }, 401);
     }
     return registry(env, await req.json().catch(() => ({})));
+  }
+  if (path === "/api/runner/coord" && method === "POST") {
+    const denied = await runnerOk(req, env);
+    if (denied) return denied;
+    return coord(env, await req.json().catch(() => ({})));
   }
   if (path === "/api/runner/meta" && method === "POST") {
     const denied = await runnerOk(req, env);
@@ -315,6 +424,7 @@ async function api(req, env, path) {
     if (!r.ok) throw new Error(`Không đọc được catalog: HTTP ${r.status}`);
     return json(await r.json());
   }
+  if (path === "/api/coord" && method === "GET") return coordStatus(env);
   if (path === "/api/sites" && method === "GET") {
     const r = await fetch(`${env.HUB_URL}/catalog/sites.json?t=${Date.now()}`);
     if (r.status === 404) return json({ sites: [] });
