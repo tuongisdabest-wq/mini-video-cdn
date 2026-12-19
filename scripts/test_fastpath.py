@@ -130,6 +130,9 @@ class Fast(unittest.TestCase):
         self.assertEqual(env_of(d).get("FAST"), "false")
         self.publish(d, kw)
         self.assertTrue((self.gh / "hls-store" / "hashes.json").exists())
+        # gói kiểu cũ <id>.tar (không mang số run, như phim 'demo' ở site thật) vẫn phải đi đường nhanh
+        self.sh(d, "stage-clean", "a", ver_a, **kw)   # như workflow: dọn kho tạm sau khi đăng
+        pk = next((self.gh / "hls-store").glob("a.*of*.tar")); pk.rename(self.gh / "hls-store" / "a.tar")
         # --- phim b: site đã có hash -> đường nhanh, KHÔNG tải gói cũ
         ver_b, _ = self.encode("b", 4)
         d, out, dl, kw = self.deploy("b", ver_b, "dep-b")

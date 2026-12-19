@@ -315,14 +315,16 @@ def fast_plan(n, have, keep, ids, action):
         return False
     best = groups(have)
     if set(st) - set(ids) != set(keep):
-        print("Deploy nhanh tắt: state.json lệch với kho gói")
+        print(f"Deploy nhanh tắt: state.json lệch với kho gói ({sorted(set(st) - set(ids) ^ set(keep))[:5]})")
         return False
     for k in keep:
         ver = best[k][0]
-        want = f"{ver[0]}-{ver[1]}"
         h = hs.get(k) or {}
-        if st[k].get("version") != want or h.get("version") != want or len(h.get("files") or {}) != st[k].get("files"):
-            print(f"Deploy nhanh tắt: hash của '{k}' không khớp phiên bản/số file")
+        sv, hv = st[k].get("version"), h.get("version")
+        # state.json và hashes.json do CÙNG một lần build ghi nên phải trùng phiên bản. Gói kiểu cũ (<id>.tar, ver 0-0)
+        # không mang số run nên không so với tên gói; phim mới hơn thì so thêm.
+        if sv != hv or not h.get("files") or (tuple(ver) != (0, 0) and sv != f"{ver[0]}-{ver[1]}"):
+            print(f"Deploy nhanh tắt: '{k}' không khớp (state {sv!r}, hash {hv!r}, gói {ver}, {len(h.get('files') or {})} hash)")
             return False
     return True
 
