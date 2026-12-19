@@ -336,7 +336,7 @@ def run(src, wanted="", get_torrent=None, list_only=False):
     wanted, _, subs = (wanted or "").partition(":")   # "5:12,13" = video số 5 kèm sub số 12, 13
     f = pick(files, wanted)
     ids = {int(x) for x in subs.split(",") if x.strip().isdigit()}
-    extra = [x for x in files if x["i"] in ids and x["path"].lower().endswith(SUB_EXT) and 0 < x["size"] <= 2_000_000]
+    extra = [x for x in files if x["i"] in ids and x["path"].lower().endswith(SUB_EXT) and 0 < x["size"] <= 5_000_000]
     shutil.rmtree(SUBS, ignore_errors=True)
     size, maxb = f["size"], int(os.environ.get("MAX_SOURCE_BYTES") or 30_000_000_000)
     print(f"Chọn file số {f['i']}: {f['path'][:120]} ({size / 1e6:.0f} MB)", flush=True)

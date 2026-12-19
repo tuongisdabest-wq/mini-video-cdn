@@ -20,9 +20,11 @@ Lệnh cho GitHub Actions (kho tạm riêng: release 'enc-work', tên file <mã>
 
 Mốc thời gian: mỗi đoạn được xẻ với mốc bắt đầu từ 0 (reset_timestamps), bộ nối concat cộng dồn đúng thời lượng
 từng đoạn nên mốc liền mạch, KHÔNG có EXT-X-DISCONTINUITY. Số khung hình đầu ra của từng đoạn phải bằng đầu vào,
-lệch là dừng. split kiểm trước khung đầu mỗi đoạn, dời điểm cắt nếu rơi khung; không được thì staged=false (đi đường một job).
+lệch là dừng. split kiểm khung đầu mỗi đoạn. Nguồn GOP hở (HEVC CRA...) làm decoder rơi khung ở đầu đoạn: đoạn đó được xẻ lại
+có thêm phần cuối của đoạn trước làm "gối đầu" (từ một keyframe, plan.json ghi warm[i] = số gói gối đầu); encode giải mã cả phần gối đầu rồi cắt bỏ nó
+bằng trim, và kiểm số khung ra = số gói - warm. Không xẻ được an toàn thì staged=false (đi đường một job).
 Thư mục làm việc: biến WORK (mặc định work)."""
-import argparse, json, math, os, re, subprocess, sys, time
+import argparse, json, math, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -106,7 +108,91 @@ def side_cmd(src, info):
 
 
 HEAD_SEC = 10      # chỉ đầu đoạn mới rơi khung (khung RASL sau CRA), nên chỉ cần kiểm vài giây đầu
-SPLIT_ROUNDS = 4   # số lần dời điểm cắt rồi xẻ lại tối đa
+SEEK_TRIES = (0.0, 0.002)   # độ lệch (giây) của -ss khi lấy phần gối đầu: thử lần lượt nếu lần đầu rơi nhầm keyframe
+WARM_MIN = 48      # phần gối đầu dài tối thiểu (gói): đủ cho khung B đầu đoạn tham chiếu ngược về GOP trước (DPB tối đa 16 khung)
+
+
+def packets(src):
+    """[(pts, dts, key, size)] của mọi gói hình theo THỨ TỰ GIẢI MÃ (pts/dts là None nếu thiếu)."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                        "packet=pts_time,dts_time,flags,size", "-of", "json", str(src)],
+                       capture_output=True, text=True, check=True)
+    out = []
+    for x in json.loads(r.stdout).get("packets", []):
+        def f(k):
+            try:
+                return float(x[k])
+            except (KeyError, ValueError):
+                return None
+        out.append((f("pts_time"), f("dts_time"), "K" in x.get("flags", ""), int(x.get("size") or 0)))
+    return out
+
+
+def sizes(path):
+    return [x[3] for x in packets(path)]
+
+
+def decoded_frames(path):
+    """Số khung decoder giải mã được (khung RASL ở đầu file bắt đầu từ CRA sẽ bị rơi, không tính)."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
+                        "stream=nb_read_frames", "-of", "csv=p=0", str(path)], capture_output=True, text=True, check=True)
+    return int(r.stdout.strip().split(",")[0])
+
+
+def even_step(path):
+    """Khoảng cách giữa hai khung (giây) nếu các khung của `path` cách đều nhau (phim CFR), ngược lại None.
+    Đoạn gối đầu dựng lại mốc thời gian theo bước này vì mốc sau khi ghép bị rối (nguồn mkv không có DTS)."""
+    ts = sorted(x[0] if x[0] is not None else x[1] for x in packets(path))
+    if len(ts) < 3 or ts[0] is None:
+        return None
+    step = (ts[-1] - ts[0]) / (len(ts) - 1)
+    if step <= 0 or any(abs((b - a) - step) > max(0.0025, step * 0.1) for a, b in zip(ts, ts[1:])):
+        return None
+    return step
+
+
+def copy_tail(prev, out):
+    """Lấy phần cuối của đoạn `prev` (mp4 do segment muxer xẻ, mốc thời gian sạch) bắt đầu từ một keyframe, dài >= WARM_MIN gói,
+    ghi ra `out` bằng stream copy. Trả số gói lấy được, hoặc None nếu không lấy đúng được.
+    Kiểm bằng cách so TOÀN BỘ cỡ gói với phần cuối của `prev`: -ss rơi nhầm keyframe hoặc mất gói đều bị loại."""
+    P = packets(prev)
+    keys = [k for k, x in enumerate(P) if x[2] and len(P) - k >= WARM_MIN]
+    if not keys:
+        return None
+    k = keys[-1]
+    want = [x[3] for x in P[k:]]
+    if k == 0:
+        shutil.copyfile(prev, out)
+        return len(P)
+    t = P[k][0] if P[k][0] is not None else P[k][1]
+    if t is None:
+        return None
+    v = hls.main_video(hls.probe(prev))
+    for eps in SEEK_TRIES:
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-ss", f"{t + eps:.6f}", "-i", str(prev),
+               "-map", f"0:{v['index']}", "-c", "copy", "-an", "-sn"]
+        if v.get("codec_name") == "hevc":
+            cmd += ["-tag:v", "hvc1"]
+        cmd += ["-frames:v", str(len(want)), str(out)]
+        if sh(cmd).returncode == 0 and sizes(out) == want:
+            return len(want)
+    return None
+
+
+def join_copy(first, second, out):
+    """Nối hai đoạn mp4 liền nhau (copy) thành `out`; đúng khi dãy cỡ gói = dãy của first rồi second."""
+    lst = CH / "join.txt"
+    lst.write_text(f"file '{Path(first).resolve()}'\nfile '{Path(second).resolve()}'\n")
+    v = hls.main_video(hls.probe(second))
+    # loglevel error: ghép hai đoạn có mốc thời gian chồng nhau sẽ in nhiều cảnh báo DTS vô hại (file này chỉ để decoder đọc, mốc dựng lại sau)
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
+           "-map", "0:v:0", "-c", "copy"]
+    if v.get("codec_name") == "hevc":
+        cmd += ["-tag:v", "hvc1"]
+    cmd += [str(out)]
+    ok = sh(cmd).returncode == 0 and sizes(out) == sizes(first) + sizes(second)
+    lst.unlink(missing_ok=True)
+    return ok
 
 
 def head_lost(path):
@@ -140,55 +226,59 @@ def cut_cmd(src, v, cuts):
 
 
 def split(src):
-    """Xẻ hình thành đoạn, rồi KIỂM từng đoạn: đoạn nào bắt đầu ở keyframe hở (CRA) làm decoder rơi khung thì dời điểm cắt
-    sang keyframe kế và xẻ lại (tối đa SPLIT_ROUNDS lần). Vẫn không được thì trả False: phim này phải đi đường một job
-    (nguồn còn trên đĩa nên làm ngay trong job encode, không cần tải lại)."""
+    """Xẻ hình thành đoạn, rồi KIỂM từng đoạn: đoạn nào bắt đầu ở keyframe hở (CRA) làm decoder rơi khung thì xẻ lại đoạn đó
+    có thêm phần cuối của đoạn trước (gối đầu, từ một keyframe, tối thiểu WARM_MIN gói; plan.json ghi warm[i]); encode sẽ cắt phần gối đầu đi. Không xẻ lại được
+    đúng chỗ thì trả False: phim này phải đi đường một job (nguồn còn trên đĩa nên làm ngay trong job encode, không cần tải lại)."""
     p = json.loads((CH / "plan.json").read_text())
     info = hls.probe(src)
     v = hls.main_video(info)
     if not v:
         sys.exit("File không có luồng video")
     cuts = list(p["cuts"])
-    keys = keyframes(src) if cuts else []
-    dur = p["duration"]
-    for rnd in range(SPLIT_ROUNDS + 1):
-        for f in CH.glob("c*.mp4"):
-            f.unlink()
-        sh(cut_cmd(src, v, cuts), check=True)
-        made = sorted(CH.glob("c*.mp4"))
-        if len(made) != len(cuts) + 1:
-            sys.exit(f"Xẻ ra {len(made)} đoạn, kế hoạch là {len(cuts) + 1}")
-        bad = bad_chunks(made) if cuts else []
-        if not bad:
-            break
-        print(f"Vòng {rnd + 1}: đoạn {bad} rơi khung ở đầu (keyframe hở), dời điểm cắt sang keyframe kế", flush=True)
-        if rnd == SPLIT_ROUNDS:
-            break
-        for i in sorted(bad, reverse=True):   # đoạn i bắt đầu ở cuts[i-1]
-            c = cuts[i - 1]
-            nxt = next((k for k in keys if k > c + 0.5), None)
-            limit = cuts[i] - 30 if i < len(cuts) else dur - 30
-            if nxt is None or nxt >= limit:
-                del cuts[i - 1]   # không còn chỗ: gộp đoạn này vào đoạn trước
-            else:
-                cuts[i - 1] = nxt
-        if not cuts:   # gộp hết điểm cắt mà vẫn lỗi
-            break
+    for f in CH.glob("c*.mp4"):
+        f.unlink()
+    sh(cut_cmd(src, v, cuts), check=True)
     made = sorted(CH.glob("c*.mp4"))
+    if len(made) != len(cuts) + 1:
+        sys.exit(f"Xẻ ra {len(made)} đoạn, kế hoạch là {len(cuts) + 1}")
+    warm = [0] * len(made)
+    skips = [0] * len(made)
+    steps = [0.0] * len(made)
+    bad = bad_chunks(made) if cuts else []
+    ok = True
     if bad:
-        for f in made:
+        print(f"Đoạn {bad} rơi khung ở đầu (keyframe hở): ghép thêm phần cuối đoạn trước làm gối đầu cho các đoạn này", flush=True)
+        built = {}
+        for i in bad:   # dựng hết từ các đoạn gốc rồi mới thay, để đoạn i+1 không lấy gối đầu từ đoạn i đã ghép
+            pad, wf = CH / f"pad{i:03d}.mp4", CH / f"w{i:03d}.mp4"
+            w = copy_tail(made[i - 1], pad)
+            step = even_step(made[i])   # nhịp khung của chính đoạn này (đoạn gốc, mốc sạch)
+            if w is not None and step and join_copy(pad, made[i], wf):
+                built[i] = (wf, w, decoded_frames(pad), step)   # decoded_frames(pad): khung gối đầu thật sự ra khỏi decoder
+            else:
+                ok = False
+            pad.unlink(missing_ok=True)
+            if not ok:
+                break
+        if ok:
+            for i, (wf, w, skip, step) in built.items():
+                wf.replace(made[i])
+                warm[i], skips[i], steps[i] = w, skip, step
+    if not ok:
+        for f in CH.glob("*.mp4"):
             f.unlink()
-        p.update(n=1, cuts=[], fallback=True)
+        p.update(n=1, cuts=[], warm=[0], skip=[0], step=[0.0], fallback=True)
         (CH / "plan.json").write_text(json.dumps(p))
-        print(f"::warning::Không tìm được điểm cắt an toàn (nguồn {v.get('codec_name')} GOP hở): phim này đi đường một job")
+        print(f"::warning::Không xẻ đoạn gối đầu đúng chỗ được (nguồn {v.get('codec_name')} GOP hở): phim này đi đường một job")
         return False
-    p.update(n=len(made), cuts=cuts)
+    p.update(n=len(made), cuts=cuts, warm=warm, skip=skips, step=steps)
     sc, audio, subs = side_cmd(src, info)
     if sc:
         sh(sc, check=True)
     p.update(has_side=bool(sc), width=v.get("width"), height=v.get("height"))
     (CH / "plan.json").write_text(json.dumps(p))
-    print(f"Đã xẻ {len(made)} đoạn, kiểm khung đầu đoạn đạt" + (", tiếng/phụ đề ra side.mkv" if sc else ", phim không có tiếng/phụ đề"))
+    print(f"Đã xẻ {len(made)} đoạn" + (f" (gối đầu: {warm})" if any(warm) else ", kiểm khung đầu đoạn đạt")
+          + (", tiếng/phụ đề ra side.mkv" if sc else ", phim không có tiếng/phụ đề"))
     return True
 
 
@@ -198,10 +288,21 @@ def encode(i, cap, target):
     out = ENC / f"e{i:03d}.mp4"
     info = hls.probe(src)
     v = hls.main_video(info)
+    warm = skip = 0
+    step = 0.0
+    try:   # đoạn gối đầu: warm gói đầu chỉ để decoder có tham chiếu, không thuộc đoạn này
+        pl = json.loads((CH / "plan.json").read_text())
+        warm, skip, step = int(pl.get("warm", [])[i]), int(pl.get("skip", [])[i]), float(pl.get("step", [])[i])
+    except (OSError, ValueError, IndexError, TypeError):
+        warm = 0
     short = min(int(v.get("width") or 0), int(v.get("height") or 0)) or 1080
     # trần 1080p theo cạnh ngắn (như transcode.py), video dọc 1080x1920 không bị ép nhỏ đi
     vf = ("scale=w='if(gt(iw,ih),-2,1080)':h='if(gt(iw,ih),1080,-2)',setsar=1,format=yuv420p"
           if short > 1080 else "format=yuv420p")
+    if warm:   # bỏ phần gối đầu: các khung của đoạn là `a - warm` khung CUỐI theo thứ tự hiển thị, nên bỏ `skip` khung đầu
+        if not step:
+            sys.exit(f"::error::Đoạn {i}: thiếu nhịp khung trong plan.json để dựng lại mốc thời gian")
+        vf = f"select=gte(n\\,{skip}),setpts=N*{step:.9f}/TB," + vf   # mốc sau khi ghép bị rối nên dựng lại theo nhịp đều
     maxr = int(max(500, (cap - 0.2) / 1.25 * 1000))   # cùng công thức với seg_lab.py cách B
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", str(src), "-map", f"0:{v['index']}",
            "-an", "-sn", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "20",
@@ -209,8 +310,8 @@ def encode(i, cap, target):
            "-force_key_frames", f"expr:gte(t,n_forced*{target:g})", "-sc_threshold", "0",
            "-fps_mode", "passthrough", "-video_track_timescale", "90000", str(out)]
     sh(cmd, check=True)
-    a, b = count_packets(src), count_packets(out)
-    print(f"Đoạn {i}: {a} gói vào, {b} khung ra")
+    a, b = count_packets(src) - warm, count_packets(out)
+    print(f"Đoạn {i}: {a} gói vào" + (f" (đã trừ {warm} gói gối đầu)" if warm else "") + f", {b} khung ra")
     if a != b:
         sys.exit(f"::error::Đoạn {i} lệch số khung hình ({a} vào, {b} ra): nguồn GOP hở hoặc lỗi giải mã. "
                  "Chạy phim này bằng cách một job như cũ.")
@@ -338,8 +439,9 @@ def cmd_work(vid, ver, i, cap, target):
     pre = f"{vid}.{ver}."
     name = f"{pre}c{i:03d}.mp4"
     CH.mkdir(parents=True, exist_ok=True)
-    get([name], CH)
+    get([name, pre + "plan.json"], CH)   # plan.json: encode cần warm[i] (số gói gối đầu của đoạn)
     (CH / name).rename(CH / f"c{i:03d}.mp4")
+    (CH / (pre + "plan.json")).replace(CH / "plan.json")
     encode(i, cap, target)
     out = ENC / f"e{i:03d}.mp4"
     put([_copy_named(out, f"{pre}e{i:03d}.mp4")])

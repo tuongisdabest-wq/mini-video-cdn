@@ -42,7 +42,7 @@ for (const method of [1, 0]) {
   }, method);
   const entries = await zipRead(buf);
   assert.equal(entries.length, 6, "bỏ __MACOSX, .txt, thư mục");
-  assert.equal(new TextDecoder().decode(entries.find((e) => e.name == "Tập 2.vtt").data).includes("WEBVTT"), true, "giải nén đúng nội dung");
+  assert.equal(new TextDecoder().decode(await entries.find((e) => e.name == "Tập 2.vtt").read()).includes("WEBVTT"), true, "giải nén đúng nội dung");
   const r = zipMatch(entries, films);
   assert.deepEqual(r.ok.map((m) => m.f.id), ["phim-1", "phim-2", "phim-3"]);
   assert.deepEqual(r.skip.map((m) => m.why.split(" ")[0]).sort(), ["bộ", "không", "trùng"].sort());

@@ -18,7 +18,7 @@ SUBDIR = re.compile(r"^subtitles/[A-Za-z0-9_-]{1,40}$")
 LANG = re.compile(r"^[a-zA-Z]{2,3}(-[A-Za-z0-9]{2,8})?$")
 KEY = re.compile(r"^[a-f0-9]{32}$")
 EXTS = (".srt", ".vtt", ".ass", ".ssa")
-MAX_BYTES = 2_000_000
+MAX_BYTES = 5_000_000   # khớp SUBFILE_MAX_B64 của dashboard/worker.js
 # bảng mã thử theo ngôn ngữ khi file không phải UTF-8
 LEGACY = {"vi": ["cp1258", "cp1252"], "zh": ["gb18030", "big5"], "ko": ["cp949"], "ja": ["cp932"],
           "th": ["cp874"], "ru": ["cp1251"], "ar": ["cp1256"]}

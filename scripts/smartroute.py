@@ -5,7 +5,8 @@
 
 Chất lượng: GIỮ CHẤT LƯỢNG GỐC, trần cố định 1080p (theo cạnh ngắn, không upscale) và trần bitrate hình CAP_MBPS (mặc định 5).
 Không còn lựa chọn 720p/1080p. Nguồn cao hơn 1080p tự hạ xuống 1080p; hình nặng hơn CAP_MBPS tự mã hóa xuống trần đó.
-Đầu vào (biến môi trường): CAP_MBPS (mặc định 5), ON_REENCODE, SMART_SHORT_MIN (20), SMART_FLASH_MIN (40), SMART_FLASH_HEVC (0).
+Đầu vào (biến môi trường): CAP_MBPS (mặc định 5), ON_REENCODE, SMART_SHORT_MIN (20), SMART_FLASH_MIN (40),
+SMART_FLASH_HEVC (mặc định bật, đặt 0 để HEVC luôn đi một job), SMART_FLASH_HEVC_MIN (mặc định = SMART_FLASH_MIN).
 Đầu ra: work/smartplan.json, step output route = copy | flash | single, và một dòng log 'VCDN_SMARTROUTE {json}' cho dashboard.
 
   copy    chạy fastcut (copy nếu được; không được thì theo on_reencode: ask / auto / skip)
@@ -18,9 +19,9 @@ Quy tắc, xét từ trên xuống:
                                                                   -> copy (fastcut dừng, báo 'Cần quyết định' hoặc bỏ qua theo on_reencode)
   2. copy được và hình <= CAP_MBPS                               -> copy (giữ nguyên chất lượng gốc, nhanh nhất)
   3. còn lại là phải mã hóa lại (hình > CAP_MBPS, nguồn cao hơn 1080p, hoặc on_reencode=auto): < 20 phút -> single
-  4. HEVC (nghi GOP hở)                                          -> single (SMART_FLASH_HEVC=1 để cho đi flash khi đã kiểm chứng trên phim thật)
-  5. H.264 và >= 40 phút                                         -> flash
-  6. còn lại                                                     -> single
+  4. HEVC và SMART_FLASH_HEVC=0                                  -> single (công tắc tắt)
+  5. H.264 >= 40 phút, hoặc HEVC >= SMART_FLASH_HEVC_MIN phút    -> flash (GOP hở/CRA: đoạn rơi khung được gối đầu một GOP)
+  6. còn lại (codec khác, phim chưa đủ dài)                      -> single
 Nguồn cao hơn 1080p không bao giờ hỏi: luôn tự mã hóa xuống 1080p."""
 import json, math, os, sys
 from pathlib import Path
@@ -86,12 +87,12 @@ def decide(info, path, env=os.environ):
             need = f"hình {mbps:.1f} Mbps nặng hơn trần {cap:g} Mbps, mã hóa lại xuống trần này"
         if dur_min < fenv(env, "SMART_SHORT_MIN", 20):
             route, why = "single", f"{need}; phim {dur_min:.0f} phút quá ngắn để chia song song"
-        elif codec == "hevc" and env.get("SMART_FLASH_HEVC") != "1":
-            route, why = "single", f"{need}; HEVC có nguy cơ GOP hở làm rơi khung nên đi một job"
+        elif codec == "hevc" and env.get("SMART_FLASH_HEVC") == "0":
+            route, why = "single", f"{need}; HEVC: SMART_FLASH_HEVC=0 nên đi một job"
         elif codec == "h264" and dur_min >= fenv(env, "SMART_FLASH_MIN", 40):
             route, why = "flash", f"{need}; H.264 dài {dur_min:.0f} phút nên chia song song nhiều máy"
-        elif codec == "hevc":
-            route, why = "flash", f"{need}; HEVC dài {dur_min:.0f} phút, chia song song (có kiểm khung, lỗi thì tự lùi một job)"
+        elif codec == "hevc" and dur_min >= fenv(env, "SMART_FLASH_HEVC_MIN", fenv(env, "SMART_FLASH_MIN", 40)):
+            route, why = "flash", f"{need}; HEVC dài {dur_min:.0f} phút, chia song song (GOP hở thì gối đầu một GOP, không xẻ đúng chỗ được thì tự lùi một job)"
         else:
             route, why = "single", f"{need}; một job đơn giản và ít lỗi"
 
