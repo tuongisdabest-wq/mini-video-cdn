@@ -7,6 +7,7 @@ import argparse, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import meta
+import pagesdeploy
 import registry
 from fastcut import Unsuitable, check
 from hls import AUDIO_KBPS, LIMIT, MUX_AUDIO, SEG_TRY, BadInput, duration_of, main_video, pick_seg, tracks
@@ -68,6 +69,12 @@ def gb(n):
 def fail(msg):
     print(f"::error::{msg}")
     sys.exit(1)
+
+def capacity(msg):
+    """Lỗi hết chỗ (đĩa/site/file): đánh dấu để stage_fail KHÔNG tính vào số lần lỗi của gói, gói không bị kẹt kho tạm."""
+    Path("work").mkdir(exist_ok=True)
+    Path("work/capacity.flag").write_text(msg)
+    fail(msg)
 
 STORE = re.compile(r"^hls-store(?:-(\d+))?$")
 SITE_FILES = 19000   # chừa dự phòng dưới 20.000
@@ -249,11 +256,18 @@ def fetch():
     print(f"Site cũ {gb(old)}, video mới (ước tính tối đa) {gb(new)}, đĩa trống {gb(avail)}, trần mỗi site {gb(limit)}")
     hint = "Hãy xoá bớt video cũ hoặc dùng video ngắn hơn."
     if need > avail:
-        fail(f"Quá tải đĩa: cần {gb(need)}, chỉ còn {gb(avail)}. {hint}")
+        capacity(f"Quá tải đĩa: cần {gb(need)}, chỉ còn {gb(avail)}. {hint}")
     if action != "delete" and old + new > limit:
-        fail(f"Quá tải site: cần {gb(old + new)}, trần {gb(limit)}. {hint}")
+        capacity(f"Quá tải site: cần {gb(old + new)}, trần {gb(limit)}. {hint}")
     Path("work/limit").write_text(str(limit))
     names = [n for parts in keep.values() for n in parts]
+    Path("work/fast.json").unlink(missing_ok=True)
+    fast_ok = bool(names) and os.environ.get("FORCE_SLOW") != "true" and fast_plan(n, have, keep, ids, action)
+    if fast_ok:   # deploy nhanh: không tải kho cũ, gộp manifest hash của phim cũ (state) + file mới
+        Path("work/fast.json").write_text(json.dumps({"site": n, "keep": sorted(keep)}))
+        print(f"Deploy nhanh: bỏ qua tải {len(names)} gói cũ ({gb(old)})")
+        names = []
+    set_env(FAST="true" if fast_ok else "false")
     if names:
         started = time.time()
         # Mạng GitHub thỉnh thoảng ngắt giữa chừng ("connection reset by peer"): thử lại, chỉ tải phần còn thiếu/dở dang
@@ -262,13 +276,63 @@ def fetch():
             if not todo:
                 break
             try:
-                gh("download", tag_of(n), "-D", str(store), "--clobber", *[y for x in todo for y in ("-p", x)])
+                download_parallel(tag_of(n), store, todo)
             except subprocess.CalledProcessError:
                 if attempt == 3:
                     raise
                 print(f"Tải kho gói lỗi (lần {attempt + 1}/4), thử lại sau {10 * (attempt + 1)}s...", flush=True)
                 time.sleep(10 * (attempt + 1))
         print(f"ĐO fetch: {len(names)} gói, {gb(old)} trong {time.time() - started:.1f}s")
+
+def download_parallel(tag, dest, names, per_call=10, workers=4):
+    """Tải nhiều gói cùng lúc (trước đây một lệnh gh tuần tự). Lỗi một nhóm thì ném lỗi, vòng thử lại ở fetch chỉ tải phần thiếu."""
+    groups_ = [names[i:i + per_call] for i in range(0, len(names), per_call)]
+    def one(g):
+        gh("download", tag, "-D", str(dest), "--clobber", *[y for x in g for y in ("-p", x)])
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(one, groups_))
+
+def fast_plan(n, have, keep, ids, action):
+    """Đường deploy nhanh chỉ khi MỌI phim còn lại của site đã có hash khớp phiên bản trong state.json + hashes.json.
+    Thiếu gì thì trả False và đi đường cũ (tải kho, wrangler); sau lần đó site tự có đủ hash."""
+    if action not in ("add", "repack", "delete") or not keep:
+        return False
+    try:
+        pagesdeploy.new_hasher()
+    except ImportError:
+        print("::notice title=Deploy nhanh tắt::chưa cài blake3, dùng đường cũ")
+        return False
+    if "state.json" not in have or "hashes.json" not in have:
+        print("Deploy nhanh tắt: site chưa có hashes.json (đường cũ lần này, lần sau sẽ nhanh)")
+        return False
+    try:
+        st = state(n, have)
+        d = Path(f"work/state/{n}")
+        gh("download", tag_of(n), "-p", "hashes.json", "-D", str(d), "--clobber")
+        hs = json.loads((d / "hashes.json").read_text())
+    except (subprocess.CalledProcessError, ValueError, OSError) as e:
+        print(f"::warning::Đọc hashes.json lỗi, dùng đường cũ: {e}")
+        return False
+    best = groups(have)
+    if set(st) - set(ids) != set(keep):
+        print("Deploy nhanh tắt: state.json lệch với kho gói")
+        return False
+    for k in keep:
+        ver = best[k][0]
+        want = f"{ver[0]}-{ver[1]}"
+        h = hs.get(k) or {}
+        if st[k].get("version") != want or h.get("version") != want or len(h.get("files") or {}) != st[k].get("files"):
+            print(f"Deploy nhanh tắt: hash của '{k}' không khớp phiên bản/số file")
+            return False
+    return True
+
+def hash_tree(root):
+    """{"/đường/dẫn": hash} của mọi file trong root, cùng cách băm với wrangler (scripts/pagesdeploy.py)."""
+    pagesdeploy.new_hasher()   # ImportError nếu thiếu blake3
+    items = list(pagesdeploy.walk(root))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        hs = list(pool.map(lambda it: pagesdeploy.file_hash(it[1]), items))
+    return {"/" + rel: h for (rel, _), h in zip(items, hs)}
 
 def split(path, prefix):
     """Cắt từ cuối file rồi truncate, chỉ tốn thêm tối đa 1 phần trên đĩa."""
@@ -319,6 +383,8 @@ def publish():
         gh("upload", tag, *[str(p) for p in uploads[i:i + 8]], "--clobber")
     for n in deletes:
         gh("delete-asset", tag, n, "-y")
+    if Path("work/hashes.json").exists():   # trước state.json: lệch phiên bản thì fast_plan tự rơi về đường cũ
+        gh("upload", tag, "work/hashes.json", "--clobber")
     gh("upload", tag, "work/state.json", "--clobber")
     stale_clean(ids, action)
 
@@ -327,6 +393,15 @@ def pack(video_id, version, work, out):
     meta = json.loads((work / "meta.json").read_text())
     meta.update(id=video_id, version=version)
     (work / "meta.json").write_text(json.dumps(meta))
+    real = [p for p in (work / "hls").rglob("*") if p.is_file()]
+    est = work / "estimate.json"
+    if est.exists():   # thay ước tính bằng số THẬT (đếm trên cây HLS trước khi đóng gói)
+        d = json.loads(est.read_text())
+        d["est_new"], d["est_files"] = d.get("new"), d.get("new_files")
+        d["new"] = sum(p.stat().st_size for p in real) + 1024 * len(real) + 4096   # + phần đệm của tar
+        d["new_files"] = len(real)
+        est.write_text(json.dumps(d))
+        print(f"Số thật: {len(real)} file, {gb(d['new'])} (ước tính trước đó {d['est_files']} file)")
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.parent / "packing"
@@ -369,23 +444,64 @@ def build(store, web, site, max_bytes):
     started = time.time()
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(unpack, sorted(groups(names).items())))
+    built = set(stats)   # phim vừa giải nén (mới); phim cũ ở đường nhanh lấy từ state.json
+    print(f"ĐO build: giải nén {len(built)} phim trong {time.time() - started:.1f}s")
+    fast = os.environ.get("FAST") == "true" and Path("work/fast.json").exists()
+    old_hashes = {}
+    if fast:   # deploy nhanh: phim cũ không có trên đĩa, lấy số liệu từ state.json + hashes.json đã tải ở fetch
+        info = json.loads(Path("work/fast.json").read_text())
+        d = Path(f"work/state/{info['site']}")
+        old_st, old_h = json.loads((d / "state.json").read_text()), json.loads((d / "hashes.json").read_text())
+        for k in info["keep"]:
+            if k in stats:
+                continue
+            v = old_st[k]
+            stats[k] = v
+            videos[k] = {"status": "ready", "master": f"videos/{k}/{v['version']}/master.m3u8",
+                         "duration": v["duration"], "renditions": v["renditions"]}
+            old_hashes[k] = old_h[k]
+        print(f"Deploy nhanh: {len(old_hashes)} phim cũ lấy từ state.json (không giải nén)")
     videos, stats = dict(sorted(videos.items())), dict(sorted(stats.items()))
-    print(f"ĐO build: giải nén {len(videos)} phim trong {time.time() - started:.1f}s")
     (site / "catalog").mkdir(exist_ok=True)
     (site / "catalog/index.json").write_text(json.dumps({"videos": videos}, indent=1))
 
     files = [p for p in site.rglob("*") if p.is_file()]
-    total = sum(p.stat().st_size for p in files)
+    old_files = sum(stats[k]["files"] for k in old_hashes)
+    total = sum(p.stat().st_size for p in files) + sum(stats[k].get("bytes", 0) for k in old_hashes)
+    n_files = len(files) + old_files
     big = [str(p) for p in files if p.stat().st_size > MAX_FILE]
     if big:
         sys.exit(f"File vượt 25 MiB: {big[:3]}")
-    if len(files) > MAX_FILES:
-        sys.exit(f"{len(files)} file, vượt {MAX_FILES}")
+    if n_files > MAX_FILES:
+        Path("work").mkdir(exist_ok=True)
+        Path("work/capacity.flag").write_text("vượt 20.000 file")
+        sys.exit(f"{n_files} file, vượt {MAX_FILES}")
     if max_bytes is not None and total > max_bytes and os.environ.get("ACTION") != "delete":
-        fail(f"Quá tải site: {total/1e6:.0f} MB, trần {max_bytes/1e6:.0f} MB")
+        capacity(f"Quá tải site: {total/1e6:.0f} MB, trần {max_bytes/1e6:.0f} MB")
     (site.parent / "work").mkdir(exist_ok=True)
     (site.parent / "work/state.json").write_text(json.dumps(stats))
-    print(f"Site: {len(videos)} video, {len(files)} file, {total/1e6:.1f} MB")
+    # hash từng file (cùng cách băm với wrangler): lưu vào hashes.json để lần deploy sau không phải tải kho cũ
+    hashes_out = site.parent / "work/hashes.json"
+    hashes_out.unlink(missing_ok=True)
+    try:
+        started = time.time()
+        local = hash_tree(site)
+        allh = dict(old_hashes)
+        for k in sorted(built):
+            ver = stats[k]["version"]
+            pre = f"/videos/{k}/{ver}/"
+            allh[k] = {"version": ver, "files": {x[len(pre):]: h for x, h in local.items() if x.startswith(pre)}}
+        hashes_out.write_text(json.dumps(dict(sorted(allh.items()))))
+        if fast:   # manifest của deploy nhanh: phim cũ (từ hash đã lưu) + mọi file đang có trên đĩa (web, catalog, phim mới)
+            (site.parent / "work/manifest-old.json").write_text(json.dumps(
+                {f"/videos/{k}/{h['version']}/{rel}": x for k, h in old_hashes.items() for rel, x in h["files"].items()}))
+            (site.parent / "work/manifest-local.json").write_text(json.dumps(local))
+        print(f"ĐO băm: {len(local)} file trong {time.time() - started:.1f}s")
+    except Exception as e:   # noqa: BLE001 - đường cũ vẫn chạy được khi không băm được; đường nhanh thì phải dừng
+        if fast:
+            raise
+        print(f"::warning::Không băm được file (thiếu blake3?): {e}. Lần sau vẫn đi đường cũ.")
+    print(f"Site: {len(videos)} video, {n_files} file, {total/1e6:.1f} MB")
 
 def subdomain(project):
     url = (f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}"
@@ -640,7 +756,11 @@ def fails(e):
     return max((int(m[1]) for n in e["side"] if (m := re.search(r"\.fail(\d+)\.json$", n))), default=0)
 
 def stage_fail():
-    """Deploy lỗi: đếm số lần cho từng gói chưa đăng. Gói lỗi 2 lần không bị lượt khác tự gom nữa."""
+    """Deploy lỗi: đếm số lần cho từng gói chưa đăng. Gói lỗi 2 lần không bị lượt khác tự gom nữa.
+    Lỗi hết chỗ (work/capacity.flag) không phải lỗi của gói: không đếm."""
+    if Path("work/capacity.flag").exists():
+        print("::notice title=Lỗi hết chỗ::không tính vào số lần lỗi của gói")
+        return
     try:
         all_, entries = stores(), {(e["id"], e["ver"]): e for e in stage_entries(stage_assets())}
         for x in (os.environ.get("BATCH_VERS") or "").split(","):
