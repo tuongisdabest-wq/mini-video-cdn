@@ -91,6 +91,11 @@ env:
   CAP_MBPS: ${{ inputs.cap_mbps }}
   CHUNK_MIN: ${{ vars.CHUNK_MIN }}                # mode b: độ dài mỗi đoạn mã hóa (phút), mặc định 10
   CHUNK_MIN_TOTAL: ${{ vars.CHUNK_MIN_TOTAL }}    # mode b: phim ngắn hơn mức này (phút) không chia, mặc định 20
+  B_SLOTS: ${{ vars.B_SLOTS }}                    # số máy chạy song song tối đa của bchunks, mặc định 20 (khớp max-parallel của job bchunks)
+  SMART_SHORT_MIN: ${{ vars.SMART_SHORT_MIN }}    # Smart route: phim ngắn hơn mức này (phút) luôn một job, mặc định 20
+  SMART_FLASH_MIN: ${{ vars.SMART_FLASH_MIN }}    # Smart route: H.264 từ mức này (phút) trở lên chia song song, mặc định 40
+  SMART_FLASH_HEVC: ${{ vars.SMART_FLASH_HEVC }}  # Smart route: đặt 0 để HEVC luôn một job; để trống = HEVC được chia song song
+  SMART_FLASH_HEVC_MIN: ${{ vars.SMART_FLASH_HEVC_MIN }}   # Smart route: HEVC từ mức này (phút) trở lên chia song song, mặc định = SMART_FLASH_MIN
 
 jobs:
   # Job 1: tải + mã hóa + kiểm tra + đóng gói. Mỗi video một máy riêng, KHÔNG xếp hàng, chạy song song được.
