@@ -6,6 +6,7 @@ Cùng đường đi đó, khi có SUB_OPS thì xóa/thêm phụ đề của phim
 import argparse, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import coord
 import meta
 import pagesdeploy
 import registry
@@ -473,11 +474,9 @@ def build(store, web, site, max_bytes):
     n_files = len(files) + old_files
     big = [str(p) for p in files if p.stat().st_size > MAX_FILE]
     if big:
-        sys.exit(f"File vượt 25 MiB: {big[:3]}")
+        capacity(f"File vượt 25 MiB: {big[:3]}")
     if n_files > MAX_FILES:
-        Path("work").mkdir(exist_ok=True)
-        Path("work/capacity.flag").write_text("vượt 20.000 file")
-        sys.exit(f"{n_files} file, vượt {MAX_FILES}")
+        capacity(f"{n_files} file, vượt {MAX_FILES}")
     if max_bytes is not None and total > max_bytes and os.environ.get("ACTION") != "delete":
         capacity(f"Quá tải site: {total/1e6:.0f} MB, trần {max_bytes/1e6:.0f} MB")
     (site.parent / "work").mkdir(exist_ok=True)
@@ -668,6 +667,8 @@ def stage_up(vid, ver):
     gh("upload", STAGE, str(est_out), "--clobber")   # đẩy sau cùng: có file này nghĩa là gói đã đủ
     if os.environ.get("BATCH_ID"):   # chỉ báo ready khi gói đã nằm đủ trên kho tạm
         registry.report("ready", video_id=vid, output_ref=f"{vid}.{ver}", size_bytes=sum(p.stat().st_size for p in parts))
+    coord.soft("ready", items=[{"id": vid, "ver": ver, "size": sum(p.stat().st_size for p in parts), "new": int(cur["new"]),
+                                "new_files": int(cur["new_files"]), "batch": cur.get("batch", "")}])
     print(f"Đã đẩy {len(parts)} phần ({gb(sum(p.stat().st_size for p in parts))}) lên kho tạm")
 
 def stage_down(vid, ver):
@@ -866,7 +867,37 @@ def claim(vid, ver):
         acc_new, acc_files, acc_bytes = acc_new + new, acc_files + nf, acc_bytes + e["size"]
     write_batch(n, leader["id"], batch, acc_new, acc_files, acc_bytes)
 
-def write_batch(n, leader, batch, new, files, size):
+def coord_grant(batch):
+    """Nhận phim của lô qua D1 (nguyên tử, bỏ phim người khác đã nhận). Chế độ thường: chỉ ghi nhận để theo dõi, giữ nguyên lô
+    vì khóa chung vcdn-deploy đã chặn trùng. Chế độ song song: D1 lỗi thì dừng, phim bị nhận trước thì bỏ khỏi lô."""
+    if not batch or not (coord.enabled() or coord.parallel()):
+        if coord.parallel():
+            fail("Chế độ song song cần D1 (secret DASH_PASSWORD và biến DASH_URL)")
+        return batch
+    me = coord.owner()
+    items = [{"id": b["id"], "ver": b["ver"], "size": b["size"], "new": b["new"], "new_files": b["new_files"],
+              "batch": os.environ.get("BATCH_ID", "")} for b in batch]
+    try:
+        coord.call("unclaim", owner=me)   # chọn lại lô thì nhả lần chọn trước
+        granted = {(g["id"], g["ver"]) for g in coord.call("claim", owner=me, items=items)["granted"]}
+    except Exception as e:   # noqa: BLE001
+        if coord.parallel():
+            fail(f"D1 điều phối lỗi, chưa đăng gì (gói vẫn ở kho tạm): {e}")
+        print(f"::warning::D1 điều phối lỗi, bỏ qua (khóa chung vẫn bảo vệ): {e}")
+        return batch
+    if not coord.parallel():
+        return batch
+    skipped = [b["id"] for b in batch if (b["id"], b["ver"]) not in granted]
+    if skipped:
+        print(f"D1: {len(skipped)} phim đã có lần deploy khác nhận, bỏ khỏi lô: " + ", ".join(skipped[:12]))
+    return [b for b in batch if (b["id"], b["ver"]) in granted]
+
+def write_batch(n, leader, batch, new=None, files=None, size=None):
+    batch = coord_grant(batch)
+    if not batch:
+        return noop("mọi phim của lô đã có lần deploy khác nhận")
+    new, files, size = (sum(b[k] for b in batch) for k in ("new", "new_files", "size"))
+    leader = batch[0]["id"] if all(b["id"] != leader for b in batch) else leader
     Path("work/batch.json").write_text(json.dumps({"site": n, "leader": leader, "items": batch,
                                                    "new": new, "new_files": files}))
     set_env(NOOP="false", VIDEO_ID=leader, BATCH_IDS=",".join(b["id"] for b in batch),
@@ -890,33 +921,116 @@ def claim_batch(bid, all_, owner, pending, est):
             done.append(r)
         elif r["status"] not in ("ready", "deploying", "deployed") or ref not in have:
             missing.append(r)
-    if missing and not release:
-        fail(f"Đợt {bid} còn {len(missing)}/{len(rows)} file lỗi hoặc chưa xong: dừng, chưa đăng gì. "
-             f"Chạy lại job lỗi, hoặc chạy action=release với batch_id={bid}.")
+    if missing:   # chạy dần (rolling): file xong đăng ngay, file lỗi/chưa xong để lại, đăng sau bằng action=release
+        print(f"::notice title=Đợt {bid} đăng dần::còn {len(missing)}/{len(rows)} file lỗi hoặc chưa xong, đăng phần đã xong trước")
     if done:
         registry.call("update", batch_id=bid, items=[{"file_id": r["file_id"], "status": "deployed"} for r in done])
     if not mine:
         return noop(f"đợt {bid} không còn file nào chờ đăng")
-    if sum(e["size"] for e in mine) > BATCH_BYTES:
-        fail(f"Đợt {gb(sum(e['size'] for e in mine))} vượt BATCH_BYTES. Tăng biến BATCH_BYTES rồi chạy lại.")
     cap = int(float(os.environ.get("MAX_SITE_MB") or 5000) * 1e6)
-    new, files = (sum(int(est[e["id"]][k]) for e in mine) for k in ("new", "new_files"))
-    owners = {owner[e["id"]] for e in mine if e["id"] in owner}
-    if len(owners) > 1:
-        fail(f"Đợt có phim đang nằm ở nhiều site {sorted(owners)}: không đăng được trong một lần")
-    n = owners.pop() if owners else choose(all_, mine[0]["id"], new, files, cap)
-    ids = {e["id"] for e in mine}
+    off = {int(x) for x in re.findall(r"\d+", os.environ.get("DISABLED_SITES") or "")}
+    # Số thật lúc pack (estimate.json do job mã hóa ghi) đã nằm trong est: new, new_files là số thật.
+    # Phim đang nằm ở site nào thì phải đăng ở site đó (bản mới thay bản cũ): tách theo site, mỗi lần chỉ đăng một site.
+    by_site = {}
+    for e in mine:
+        by_site.setdefault(owner.get(e["id"]), []).append(e)
+    owned = sorted(k for k in by_site if k is not None)
+    if owned:
+        n = owned[0]
+        group = by_site[n] + by_site.get(None, []) if n not in off else by_site[n]
+    else:
+        n = choose(all_, mine[0]["id"], sum(int(est[e["id"]]["new"]) for e in mine),
+                   sum(int(est[e["id"]]["new_files"]) for e in mine), cap)
+        group = by_site[None]
     h = all_.get(n, {})
-    used = sum(h[p] for k, (_, ps) in groups(h).items() if k not in ids for p in ps)
-    used_files = sum(v["files"] for k, v in (state(n, h) if h else {}).items() if k not in ids)
-    if used + new > cap or used_files + files > SITE_FILES:
-        fail(f"Cả đợt không vừa site {n}. Tăng MAX_SITE_MB, xóa bớt phim hoặc chia đợt nhỏ hơn.")
+    ids_here = {e["id"] for e in group}
+    used = sum(h[p] for k, (_, ps) in groups(h).items() if k not in ids_here for p in ps)
+    used_files = sum(v["files"] for k, v in (state(n, h) if h else {}).items() if k not in ids_here)
+    take, acc_new, acc_files, acc_bytes = [], 0, 0, 0
+    for e in group:   # lấy lần lượt đến khi site đầy; phim không vừa để lại cho lần sau (site khác/site mới)
+        x = est[e["id"]]
+        new, nf = int(x["new"]), int(x["new_files"])
+        if len(take) >= BATCH_MAX or acc_bytes + e["size"] > BATCH_BYTES:
+            continue
+        if (take or used) and (used + acc_new + new > cap or used_files + acc_files + nf > SITE_FILES):
+            continue   # site trống nhận cả phim lớn hơn trần (giống choose)
+        take.append(e)
+        acc_new, acc_files, acc_bytes = acc_new + new, acc_files + nf, acc_bytes + e["size"]
+    if not take:
+        capacity(f"Đợt {bid}: không phim nào vừa site {n} (trần {gb(cap)}, đã dùng {gb(used)}). "
+                 "Tăng MAX_SITE_MB hoặc xóa bớt phim; phim vẫn nằm trong kho tạm.")
+    left = [e["id"] for e in mine if e not in take]
+    if left:
+        print(f"::notice title=Đợt {bid} tách phần dư::đăng {len(take)} phim vào site {n}, còn {len(left)} phim "
+              f"chờ lần sau (action=release batch_id={bid}): " + ", ".join(left[:12]))
+        Path("work").mkdir(exist_ok=True)
+        Path("work/leftover.json").write_text(json.dumps(left))
+    mine, ids, new, files = take, {e["id"] for e in take}, acc_new, acc_files
     batch = [{"id": e["id"], "ver": e["ver"], "new": int(est[e["id"]]["new"]),
               "new_files": int(est[e["id"]]["new_files"]), "parts": e["parts"], "side": e["side"],
               "size": e["size"]} for e in mine]
     registry.call("update", batch_id=bid, items=[
         {"file_id": r["file_id"], "status": "deploying"} for r in rows if r.get("video_id") in ids])
     write_batch(n, batch[0]["id"], batch, new, files, sum(e["size"] for e in mine))
+
+# ----------------------------------------------------------------------------- điều phối D1: khóa site, nhả, đăng phần dư
+def job_site():
+    """Site mà job deploy này sẽ sửa; None nếu không đụng site nào."""
+    if b := read_batch():
+        return int(b["site"])
+    action = os.environ.get("ACTION")
+    if action == "delete":
+        vid = os.environ.get("VIDEO_ID_INPUT") or os.environ.get("VIDEO_ID", "")
+        return next((s for s, h in stores().items() if vid in groups(h)), None)
+    if os.environ.get("SITE_JOB") == "false":
+        return None
+    return int(os.environ.get("SITE") or 1)
+
+def coord_lock(vid, ver):
+    """Chế độ song song: giành khóa đăng của site. Với add/repack, sau khi giữ khóa thì chọn lại lô bằng số liệu mới nhất
+    (trong lúc chờ, lần deploy khác có thể đã thêm phim vào site)."""
+    if not coord.parallel() or os.environ.get("NOOP") == "true":
+        return
+    action, held = os.environ.get("ACTION"), None
+    for _ in range(5):
+        n = job_site()
+        if n is None:
+            return
+        if held is not None and held != n:
+            coord.soft("unlock", owner=coord.owner(), site=held)
+        if not coord.lock_wait(n):
+            fail(f"Chờ khóa site {n} quá lâu, chưa đăng gì. Phim vẫn ở kho tạm, chạy lại sau.")
+        held = n
+        set_env(COORD_SITE=n)
+        if action not in ("add", "repack"):
+            return
+        claim(vid, ver)   # chọn lại dưới khóa
+        if os.environ.get("NOOP") == "true" or job_site() == n:
+            return
+    fail("Không chốt được site để đăng sau 5 lần chọn lại, dừng để khỏi đăng nhầm. Chạy lại job deploy.")
+
+def coord_finish(status):
+    """Cuối job (luôn chạy): đăng xong thì ghi 'deployed', lỗi thì trả phim về hàng chờ; nhả khóa site."""
+    if not coord.enabled():
+        return
+    me, b = coord.owner(), read_batch()
+    site = int(os.environ.get("COORD_SITE") or (b or {}).get("site") or 0)
+    if status == "success" and b and os.environ.get("NOOP") != "true":
+        coord.soft("done", owner=me, site=site, items=[{"id": i["id"], "ver": i["ver"]} for i in b["items"]])
+    else:
+        coord.soft("unclaim", owner=me)
+    if coord.parallel() and site:
+        coord.soft("unlock", owner=me, site=site)
+
+def coord_leftover():
+    """Đợt còn phim chưa đăng (tách phần dư): nhờ Worker tự chạy action=release. Chỉ khi lượt này đã đăng được phim."""
+    left, bid = Path("work/leftover.json"), os.environ.get("BATCH_ID", "")
+    if not left.exists() or not bid or os.environ.get("NOOP") == "true":
+        return
+    b = read_batch()
+    r = coord.soft("leftover", batch_id=bid, progress=bool(b and b["items"]))
+    if r is not None:
+        print(f"Phần dư của đợt {bid}: " + ("đã tự chạy release" if r.get("dispatched") else f"không tự chạy ({r.get('reason')})"))
 
 # ----------------------------------------------------------------------------- đóng gói lại phim cũ (gộp tiếng, mảnh nhỏ)
 def plan_repack():
@@ -1006,8 +1120,12 @@ def main():
         p.add_argument(n)
     for n in ("build", "fetch", "publish", "hub", "thumb", "label", "backfill", "estimate", "plan-repack",
               "repack-prepare",
-              "stage-fail", "registry-done"):
+              "stage-fail", "registry-done", "coord-leftover"):
         sub.add_parser(n)
+    sub.add_parser("coord-finish").add_argument("status")
+    k = sub.add_parser("coord-lock")
+    k.add_argument("video_id")
+    k.add_argument("version")
     c = sub.add_parser("claim")
     c.add_argument("video_id")
     c.add_argument("version")
@@ -1032,6 +1150,12 @@ def main():
         {"stage-up": stage_up, "stage-down": stage_down, "stage-clean": stage_clean}[a.cmd](a.video_id, a.version)
     elif a.cmd in ("hub", "thumb", "label", "backfill"):
         {"hub": hub, "thumb": thumb, "label": label, "backfill": backfill}[a.cmd]()
+    elif a.cmd == "coord-lock":
+        coord_lock(a.video_id, a.version)
+    elif a.cmd == "coord-finish":
+        coord_finish(a.status)
+    elif a.cmd == "coord-leftover":
+        coord_leftover()
     elif a.cmd == "stage-fail":
         stage_fail()
     elif a.cmd == "registry-done":
