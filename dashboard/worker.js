@@ -33,7 +33,8 @@ const TORRENT = /^torrent:[a-f0-9]{32}$/;   // file .torrent gửi từ dashboar
 const SUB_DIR = /^subtitles\/[A-Za-z0-9_-]{1,40}$/;
 const SUB_LANG = /^[a-zA-Z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
 const SUB_EXT = /\.(srt|vtt|ass|ssa)$/i;
-const SUB_MAX_B64 = 2_800_000;   // ~2 MB sau khi giải mã base64
+const SUB_MAX_B64 = 2_800_000;   // .torrent: ~2 MB sau khi giải mã base64
+const SUBFILE_MAX_B64 = 6_800_000;   // file sub (.ass có thể nặng): ~5 MB sau khi giải mã base64
 const subName = (v) => String(v || "").replace(/["\r\n\\]/g, " ").trim().slice(0, 60);
 function subOps(o) {   // kiểm tra và chuẩn hóa; giống check_ops trong scripts/subedit.py
   if (!o || typeof o !== "object") throw new Error("Thiếu thông tin sub");
@@ -672,10 +673,13 @@ async function api(req, env, path) {
   }
   if (path === "/api/subfile" && method === "POST") {   // tải file sub lên KV; trả mã để gắn vào phim
     if (!env.PIKPAK) throw new Error("Chưa gắn KV PIKPAK. Thêm quyền Workers KV Storage: Edit cho API token Cloudflare rồi chạy lại workflow Deploy dashboard");
-    const name = String(body.name || "").slice(0, 120);
+    // kiểm đuôi trên tên ĐẦY ĐỦ rồi mới rút gọn (cắt trước thì tên dài bị mất đuôi và bị báo sai)
+    const full = String(body.name || "").trim().split(/[\\/]/).pop();
+    const ext = (SUB_EXT.exec(full) || [])[0];
+    if (!ext) return json({ error: "Chỉ nhận file .srt, .vtt, .ass, .ssa" }, 400);
+    const name = full.slice(0, full.length - ext.length).slice(0, 100) + ext;
     const data = String(body.data || "");
-    if (!SUB_EXT.test(name)) return json({ error: "Chỉ nhận file .srt, .vtt, .ass, .ssa" }, 400);
-    if (!data || data.length > SUB_MAX_B64) return json({ error: "File sub rỗng hoặc quá lớn (tối đa khoảng 2 MB)" }, 400);
+    if (!data || data.length > SUBFILE_MAX_B64) return json({ error: "File sub rỗng hoặc quá lớn (tối đa khoảng 5 MB)" }, 400);
     try { atob(data); } catch { return json({ error: "File sub không đọc được" }, 400); }
     const key = crypto.randomUUID().replace(/-/g, "");
     await env.PIKPAK.put("subfile:" + key, JSON.stringify({ name, data }), { expirationTtl: 7 * 86400 });

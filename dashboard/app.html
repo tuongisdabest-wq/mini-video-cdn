@@ -1016,7 +1016,7 @@ const subForm=p=>`<div class="fld" style="margin:0"><label for="${p}l">Ngôn ng�
 <label style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="${p}d"> Bật sub này mặc định</label>`;
 async function subPick(p,ok){const f=$("#"+p+"f")?.files[0];if(!f||!ok)return undefined;
  if(!/\.(srt|vtt|ass|ssa)$/i.test(f.name))throw new Error("Chỉ nhận file .srt, .vtt, .ass, .ssa");
- if(f.size>2e6)throw new Error("File sub quá lớn (tối đa 2 MB)");
+ if(f.size>5e6)throw new Error("File sub quá lớn (tối đa 5 MB)");
  const buf=new Uint8Array(await f.arrayBuffer());let bin="";for(let i=0;i<buf.length;i+=0x8000)bin+=String.fromCharCode(...buf.subarray(i,i+0x8000));
  const {key}=await call("/api/subfile","POST",{name:f.name,data:btoa(bin)}),lang=$("#"+p+"l").value;
  return{key,lang,name:$("#"+p+"n").value.trim()||SLANG[lang],offset:+($("#"+p+"o").value||0),default:$("#"+p+"d").checked}}
@@ -1046,11 +1046,11 @@ async function zipRead(buf){
    name=td.decode(buf.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
   if(name.endsWith("/")||/(^|\/)(__MACOSX\/|\.)/.test(name)||!/\.(srt|vtt|ass|ssa)$/i.test(name))continue;   // thư mục, rác của macOS, file không phải sub
   if(flag&1)throw new Error("Zip có mật khẩu, hãy giải nén rồi nén lại không mật khẩu");
-  if(usize>2e6){out.push({name,err:"file sub quá lớn (tối đa 2 MB)"});continue}
+  if(usize>5e6){out.push({name,err:"file sub quá lớn (tối đa 5 MB)"});continue}
   if(off+30>buf.length||dv.getUint32(off,true)!=0x04034b50)throw new Error("File zip hỏng");
   const start=off+30+dv.getUint16(off+26,true)+dv.getUint16(off+28,true),raw=buf.subarray(start,start+csize);
-  if(method==0)out.push({name,data:raw});
-  else if(method==8)out.push({name,data:new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer())});
+  if(method==0)out.push({name,read:async()=>raw});   // giải nén lúc gửi từng tập (không giữ cả bộ trong RAM)
+  else if(method==8)out.push({name,read:async()=>new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer())});
   else out.push({name,err:"kiểu nén không hỗ trợ"})}
  return out}
 /* items: các tập của bộ phim ({id,season,episode}). Trả {ok:[{f,x,name}], skip:[{name,why}]} */
@@ -1120,8 +1120,8 @@ document.addEventListener("click",async e=>{const t=e.target.closest("[data-a]")
  else if(a=="zipclose"){S.zip=null;drawZip()}
  else if(a=="zipgo"){const z=S.zip;if(!z||!z.ok.length||z.busy)return;z.busy=true;t.disabled=true;
   const lang=$("#zl").value,nm=$("#zn").value.trim()||SLANG[lang],off=+($("#zo").value||0),def=$("#zd").checked,total=z.ok.length;let n=0;
-  try{for(const m of z.ok){say(`Đang gửi ${n+1}/${total}…`);let bin="";const b=m.x.data;for(let i=0;i<b.length;i+=0x8000)bin+=String.fromCharCode(...b.subarray(i,i+0x8000));
-    const {key}=await call("/api/subfile","POST",{name:m.name,data:btoa(bin)});
+  try{for(const m of z.ok){say(`Đang gửi ${n+1}/${total}…`);let bin="";const b=await m.x.read();for(let i=0;i<b.length;i+=0x8000)bin+=String.fromCharCode(...b.subarray(i,i+0x8000));
+    const {key}=await call("/api/subfile","POST",{name:`S${m.f.season||1}E${m.f.episode}${/\.[^.]+$/.exec(m.name)[0]}`,data:btoa(bin)});
     await call("/api/subedit","POST",{id:m.f.id,add:[{key,lang,name:nm,offset:off,default:def}]});n++}
    say(`Đã gửi ${n} lệnh gắn sub. Xem Hàng đợi (mỗi tập một job).`);S.zip=null;drawZip();later()}
   catch(err){z.ok=z.ok.slice(n);z.busy=false;say(`Mới gửi được ${n}/${total} tập. ${err.message}`);drawZip();if(n)later()}}
