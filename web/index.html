@@ -28,7 +28,7 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:260px;ov
 <video id="v" controls playsinline></video>
 <h2 id="title">Chọn một phim</h2><div class="mu" id="now"></div>
 <div class="seg" id="quality" hidden></div>
-<h2>Thư viện</h2><input id="q" type="search" placeholder="Tìm phim" aria-label="Tìm phim"><div class="seg" id="cats"><button class="s" data-c="">Tất cả</button><button data-c="long">Phim dài</button><button data-c="normal">Thường</button><button data-c="sensitive">Nhạy cảm</button></div><button class="act" id="back" hidden>← Tất cả phim</button><h2 id="gname" hidden></h2><div class="box" id="list">Đang tải danh sách…</div>
+<h2>Thư viện</h2><input id="q" type="search" placeholder="Tìm phim" aria-label="Tìm phim"><div class="seg" id="cats"><button class="s" data-c="">Tất cả</button><button data-c="long">Phim dài</button><button data-c="normal">Thường</button><button data-c="sensitive" id="c0" hidden>0001</button></div><button class="act" id="back" hidden>← Tất cả phim</button><h2 id="gname" hidden></h2><div class="box" id="list">Đang tải danh sách…</div>
 <button class="act" id="reload">Tải lại danh sách</button>
 <details class="box"><summary>Nâng cao</summary>
 <div class="seg" id="tabs"><button class="s" data-t="t1">Chỉ số</button><button data-t="t2">Segment</button><button data-t="t3">Nhật ký</button></div>
@@ -141,11 +141,48 @@ function qualities(levels) {
 }
 const el = (tag, cls, text = '') => Object.assign(document.createElement(tag), {className: cls, textContent: text});
 const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-let all = [], open = '', current = '', cat = '';
+let all = [], open = '', current = '', cat = '', secret = [], dash = '';
+// Loại 0001: danh sách, ảnh và link nằm ở dashboard, chỉ lấy được sau khi nhập mật khẩu dashboard (token 2 giờ, mất khi đóng tab)
+const src = () => cat === 'sensitive' ? secret : all;
+const tokGet = () => { try { const t = JSON.parse(sessionStorage.getItem('vcdn-s') || 'null'); return t && t.exp > Date.now() ? t.token : ''; } catch { return ''; } };
+async function loadSecret(t = tokGet()) {
+  const r = await fetch(dash + '/api/s/catalog', {headers: {authorization: 'Bearer ' + t}});
+  if (r.status === 401) return 'expired';
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  secret = Object.entries((await r.json()).videos || {}).map(([id, v]) => ({...v, id, category: 'sensitive'}));
+  return 'ok';
+}
+async function unlock(retry = true) {
+  let t = tokGet();
+  try {
+    if (!t) {
+      const pw = prompt('Mật khẩu');
+      if (!pw) return false;
+      const r = await fetch(dash + '/api/s/login', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({password: pw})});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { alert(j.error || 'Không đăng nhập được'); return false; }
+      t = j.token;
+      try { sessionStorage.setItem('vcdn-s', JSON.stringify({token: t, exp: j.exp})); } catch { /* không lưu được thì lần sau hỏi lại */ }
+    }
+    const s = await loadSecret(t);
+    if (s === 'expired') { try { sessionStorage.removeItem('vcdn-s'); } catch { /* bỏ qua */ } return retry ? unlock(false) : false; }
+    return true;
+  } catch (e) { alert('Không kết nối được: ' + e.message); return false; }
+}
+async function sthumb(img, id) {   // ảnh bìa cần token nên tải bằng fetch rồi gắn blob
+  try {
+    const r = await fetch(dash + '/api/s/thumb/' + id, {headers: {authorization: 'Bearer ' + tokGet()}});
+    if (r.ok) img.src = URL.createObjectURL(await r.blob());
+  } catch { /* không có ảnh thì giữ ô màu */ }
+}
+async function cfg() {
+  try { dash = ((await (await fetch('catalog/cfg.json', {cache: 'no-store'})).json()).dash || '').replace(/\/$/, ''); } catch { dash = ''; }
+  $('c0').hidden = !dash;
+}
 const epSort = (a, b) => (a.season || 0) - (b.season || 0) || (a.episode || 0) - (b.episode || 0) || String(a.title).localeCompare(b.title, 'vi', {numeric: true});
 function groups() {
   const map = new Map();
-  for (const v of all) if (v.group) {
+  for (const v of src()) if (v.group) {
     const g = map.get(v.group.id) || {...v.group, items: []};
     g.items.push(v); map.set(g.id, g);
   }
@@ -158,9 +195,10 @@ function start(v) {
   play(); draw(); scrollTo({top: 0, behavior: 'smooth'});
 }
 function item(v, title, sub, onclick) {
-  const row = el('button', 'row'), thumb = el(v.thumb ? 'img' : 'span', 'th'), text = el('span', 'grow');
+  const row = el('button', 'row'), thumb = el(v.thumb || v.sthumb ? 'img' : 'span', 'th'), text = el('span', 'grow');
   thumb.style.setProperty('--h', [...v.id].reduce((n, c) => n + c.charCodeAt(0) * 37, 0) % 360);
-  if (v.thumb) { thumb.src = v.thumb; thumb.alt = ''; thumb.loading = 'lazy'; }
+  if (v.sthumb) { thumb.alt = ''; sthumb(thumb, v.id); }
+  else if (v.thumb) { thumb.src = v.thumb; thumb.alt = ''; thumb.loading = 'lazy'; }
   text.append(el('div', '', title), el('div', 'mu', sub));
   row.append(thumb, text, el('span', 'go', '▶'));
   row.onclick = onclick;
@@ -194,10 +232,10 @@ function draw() {
   } else {
     for (const x of list) if (x.items.some(match))
       out.push(item({...x.cover, id: x.id}, x.name, `${x.type === 'series' ? 'Phim bộ' : 'Album'}, ${x.items.length} ${x.type === 'series' ? 'tập' : 'video'}`, () => { open = x.id; draw(); }));
-    out.push(...all.filter(v => !v.group && match(v)).map(video1));
+    out.push(...src().filter(v => !v.group && match(v)).map(video1));
   }
   $('list').replaceChildren(...out);
-  if (!out.length) $('list').textContent = all.length ? 'Không có phim phù hợp.' : 'Chưa có phim. Chạy workflow với action=add để thêm.';
+  if (!out.length) $('list').textContent = src().length ? 'Không có phim phù hợp.' : 'Chưa có phim. Chạy workflow với action=add để thêm.';
 }
 async function load() {
   try {
@@ -213,15 +251,20 @@ for (const b of $('tabs').children) b.onclick = () => {
 };
 $('q').oninput = draw;
 $('back').onclick = () => { open = ''; draw(); };
-for (const b of $('cats').children) b.onclick = () => { cat = b.dataset.c; seg($('cats'), b); draw(); };
-$('play').onclick = play; $('probe').onclick = probe; $('reload').onclick = load;
+for (const b of $('cats').children) b.onclick = async () => {
+  const c = b.dataset.c;
+  if (c === 'sensitive' && !(await unlock())) return;
+  if (c !== 'sensitive') secret = [];
+  cat = c; open = ''; seg($('cats'), b); draw();
+};
+$('play').onclick = play; $('probe').onclick = probe; $('reload').onclick = async () => { await load(); if (cat === 'sensitive') { try { await loadSecret(); } catch { /* giữ danh sách cũ */ } draw(); } };
 $('copy').onclick = () => navigator.clipboard.writeText($('url').value).then(() => log('info', 'Đã chép'));
 $('export').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify({metrics: m, events}, null, 2)], {type: 'application/json'}));
   a.download = 'playback-log.json'; a.click();
 };
-load();
+load(); cfg();
 </script>
 </body>
 </html>
