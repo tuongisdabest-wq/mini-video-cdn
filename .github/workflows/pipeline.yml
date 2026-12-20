@@ -131,6 +131,7 @@ jobs:
       video_id: ${{ steps.ids.outputs.video_id }}
       src_name: ${{ steps.ids.outputs.src_name }}
       needs_decision: ${{ steps.enc.outputs.needs_decision }}
+      staged: ${{ steps.chunk.outputs.staged }}   # chỉ tin được khi không phải đợt nhiều file (matrix ghi đè output)
     steps:
       - uses: actions/checkout@v5
 
@@ -164,8 +165,19 @@ jobs:
         if: env.BATCH_ID != ''
         run: python3 scripts/registry.py report encoding
 
-      - name: Cài FFmpeg và aria2
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg aria2
+      # Torrent tải rất lâu mà không cần FFmpeg: cài nền trong lúc tải. Nguồn khác: cài ngay như cũ (M3U8 cần FFmpeg lúc tải).
+      - name: Cài aria2 (FFmpeg cài nền nếu nguồn là torrent)
+        env:
+          SRC_URL: ${{ inputs.source_url }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq aria2
+          case "$SRC_URL" in
+            magnet:*|*.torrent*)
+              setsid nohup sudo apt-get install -y -qq ffmpeg > /tmp/ffmpeg-install.log 2>&1 &
+              echo "FFMPEG_BG=1" >> "$GITHUB_ENV"
+              ;;
+            *) sudo apt-get install -y -qq ffmpeg ;;
+          esac
 
       - name: Tải video từ link nguồn
         if: inputs.action == 'add' && (inputs.source_url != '' || inputs.source_urls != '')
@@ -179,6 +191,19 @@ jobs:
           MAGNET_FILES: ${{ inputs.magnet_files }}
           MAGNET_BUDGET_MIN: ${{ vars.MAGNET_BUDGET_MIN }}   # ngân sách tải torrent, mặc định 120 phút, tối đa 300
         run: python3 scripts/fetch.py
+
+      - name: Chờ cài FFmpeg xong
+        if: env.FFMPEG_BG == '1'
+        run: |
+          for i in $(seq 1 180); do
+            if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && ! pgrep -x apt-get >/dev/null; then break; fi
+            sleep 1
+          done
+          if ! command -v ffprobe >/dev/null; then
+            echo "::warning::FFmpeg cài nền chưa xong hoặc lỗi, cài lại"; cat /tmp/ffmpeg-install.log || true
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffmpeg -version | head -1
 
       - name: Tách mã video trong đợt   # hai link trùng tên file không được đè gói của nhau
         if: env.BATCH_ID != ''
@@ -208,9 +233,14 @@ jobs:
       - name: Smart route
         id: smart
         if: inputs.action == 'add' && inputs.mode == 'auto'
-        run: python3 scripts/smartroute.py work/input.mp4
+        run: |
+          python3 scripts/site.py thumb &   # chụp thumbnail cùng lúc (cả hai chỉ đọc work/input.mp4)
+          TP=$!
+          python3 scripts/smartroute.py work/input.mp4
+          wait "$TP"
 
       - name: Chụp thumbnail
+        if: ${{ !(inputs.action == 'add' && inputs.mode == 'auto') }}
         run: python3 scripts/site.py thumb
 
       # Mode b: KHÔNG mã hóa ở đây. Xẻ hình thành các đoạn (stream copy), tiếng + phụ đề làm một lần, đẩy lên kho enc-work.
@@ -292,8 +322,13 @@ jobs:
       - name: Chuyển mã, kiểm tra và đóng gói
         if: steps.chunk.outputs.staged != 'true' && steps.enc.outputs.needs_decision != 'true'
         run: |
-          python3 scripts/verify.py --dir work/hls   # lỗi thì dừng trước khi deploy
-          python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
+          # verify (chỉ đọc work/hls) chạy cùng lúc với đóng gói; pack giữ work/hls (KEEP_HLS) đến khi verify xong.
+          # Verify lỗi thì dừng trước khi đẩy lên kho tạm, như trước.
+          python3 scripts/verify.py --dir work/hls &
+          VP=$!
+          KEEP_HLS=true python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
+          wait "$VP" || { echo "::error::Kiểm tra offline lỗi, không đẩy lên kho tạm"; exit 1; }
+          rm -rf work/hls work/input.mp4
           python3 scripts/site.py stage-up "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
       # Chỉ chạy khi job dừng chờ quyết định: lưu file đã tải để bấm Giữ nguyên không phải tải lại.
@@ -316,7 +351,9 @@ jobs:
   # Job deploy vẫn chỉ chạy MỘT lần cho cả đợt (gom qua claim) nên không cần ghép phim 1 trước khi phim khác mã hóa xong.
   bplan:
     needs: encode
-    if: ${{ !cancelled() && inputs.action == 'add' && (inputs.mode == 'b' || inputs.mode == 'auto') && needs.encode.result != 'skipped' }}
+    # Cắt nhanh (copy) hoặc một job: encode không chia đoạn nên bplan chỉ in "0 phim, 0 đoạn" mà vẫn tốn một runner. Bỏ qua.
+    # Đợt nhiều file (matrix) giữ nguyên bplan vì output staged của matrix không đại diện cho từng file.
+    if: ${{ !cancelled() && inputs.action == 'add' && (inputs.mode == 'b' || inputs.mode == 'auto') && needs.encode.result != 'skipped' && (inputs.source_urls != '' || needs.encode.outputs.staged == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -393,8 +430,13 @@ jobs:
 
       - name: Kiểm tra và đóng gói
         run: |
-          python3 scripts/verify.py --dir work/hls   # lỗi thì dừng trước khi deploy
-          python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
+          # verify (chỉ đọc work/hls) chạy cùng lúc với đóng gói; pack giữ work/hls (KEEP_HLS) đến khi verify xong.
+          # Verify lỗi thì dừng trước khi đẩy lên kho tạm, như trước.
+          python3 scripts/verify.py --dir work/hls &
+          VP=$!
+          KEEP_HLS=true python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
+          wait "$VP" || { echo "::error::Kiểm tra offline lỗi, không đẩy lên kho tạm"; exit 1; }
+          rm -rf work/hls work/input.mp4
           python3 scripts/site.py stage-up "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
       - name: Dọn kho enc-work của phim này
@@ -464,6 +506,11 @@ jobs:
       queue: max   # xếp hàng đủ, không hủy job đang chờ
     env:
       PARALLEL_DEPLOY: ${{ vars.PARALLEL_DEPLOY }}
+      SPREAD_DEPLOY: ${{ vars.SPREAD_DEPLOY }}        # false = tắt việc né site bận (phim mới chờ khóa site như cũ)
+      UPLOAD_WORKERS: ${{ vars.UPLOAD_WORKERS }}      # số luồng upload file lên Cloudflare Pages, mặc định 4
+      VERIFY_WORKERS: ${{ vars.VERIFY_WORKERS }}      # số luồng kiểm tra công khai, mặc định 48
+      STAGE_UP_WORKERS: ${{ vars.STAGE_UP_WORKERS }}  # số luồng đẩy gói lên kho tạm, mặc định 4
+      EARLY_UNLOCK: ${{ vars.EARLY_UNLOCK }}          # true = nhả khóa site ngay sau khi publish kho gói (cần PARALLEL_DEPLOY=true)
       # Đợt nhiều phim mà có phim lỗi: tự đăng phần đã xong (như action=release). Chỉ phim đã vào kho tạm đủ gói mới được đăng.
       RELEASE: ${{ inputs.action == 'release' || (inputs.source_urls != '' && (needs.encode.result == 'failure' || needs.bmerge.result == 'failure')) }}
     runs-on: ubuntu-24.04
@@ -516,18 +563,6 @@ jobs:
         if: env.PARALLEL_DEPLOY == 'true' && env.SITE_JOB == 'true' && env.NOOP != 'true'
         run: python3 scripts/site.py coord-lock "${VIDEO_ID:-}" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
-      - uses: actions/setup-node@v5
-        if: env.NOOP != 'true'
-        with:
-          node-version: 22
-
-      - uses: actions/cache@v4
-        if: env.NOOP != 'true'
-        with:
-          path: ~/.npm
-          key: npm-wrangler-4-${{ runner.os }}
-          restore-keys: npm-wrangler-4-
-
       - name: Dọn đĩa (gỡ công cụ không dùng)
         if: env.SITE_JOB == 'true' && env.NOOP != 'true'
         run: |
@@ -541,14 +576,19 @@ jobs:
         if: env.ACTION != 'relabel' && env.ACTION != 'add' && env.ACTION != 'repack'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
-      - name: Tải gói đã mã hóa từ kho tạm
-        if: (env.ACTION == 'add' || env.ACTION == 'repack') && env.NOOP != 'true'
-        run: python3 scripts/site.py stage-down "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-
-      # blake3 để băm file (deploy nhanh bằng manifest). Cài lỗi thì chỉ mất đường nhanh, không hỏng deploy.
-      - name: Cài blake3 (băm file cho deploy nhanh)
-        if: env.SITE_JOB == 'true' && env.NOOP != 'true'
-        run: python3 -m pip install -q --user --break-system-packages blake3 || echo "::warning::Không cài được blake3, dùng đường deploy cũ"
+      # Tải gói từ kho tạm và cài blake3 (băm file cho deploy nhanh) cùng lúc. Cài blake3 lỗi thì chỉ mất đường nhanh.
+      - name: Tải gói từ kho tạm, cài blake3
+        if: env.NOOP != 'true' && (env.ACTION == 'add' || env.ACTION == 'repack' || env.SITE_JOB == 'true')
+        run: |
+          PIP=""
+          if [ "$SITE_JOB" = true ]; then
+            (python3 -m pip install -q --user --break-system-packages blake3 || echo "::warning::Không cài được blake3, dùng đường deploy cũ") &
+            PIP=$!
+          fi
+          if [ "$ACTION" = add ] || [ "$ACTION" = repack ]; then
+            python3 scripts/site.py stage-down "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          fi
+          [ -z "$PIP" ] || wait "$PIP" || true
 
       - name: Kiểm tra quá tải và tải kho gói
         if: env.SITE_JOB == 'true' && env.NOOP != 'true'
@@ -558,22 +598,36 @@ jobs:
         if: env.SITE_JOB == 'true' && env.NOOP != 'true'
         run: python3 scripts/site.py build
 
-      - name: Deploy Cloudflare Pages
-        if: env.SITE_JOB == 'true' && env.NOOP != 'true'
+      # Đường nhanh (FAST=true): không tải kho cũ, chỉ upload file Cloudflare còn thiếu rồi tạo deployment bằng manifest.
+      # Lỗi bất kỳ thì tải lại kho cũ, dựng lại site rồi đi tiếp bằng wrangler ở bước sau (khi đó mới cần Node).
+      - name: Deploy Cloudflare Pages (đường nhanh)
+        if: env.SITE_JOB == 'true' && env.NOOP != 'true' && env.FAST == 'true'
         run: |
-          # Đường nhanh (FAST=true): không tải kho cũ, chỉ upload file Cloudflare còn thiếu rồi tạo deployment bằng manifest.
-          # Lỗi bất kỳ thì tải lại kho cũ, dựng lại site và dùng wrangler như trước.
-          if [ "$FAST" = true ]; then
-            set +e
-            python3 scripts/pagesdeploy.py deploy --project "$SITE_PROJECT" --manifest work/manifest-old.json work/manifest-local.json \
-              --local site --specials site
-            RC=$?
-            set -e
-            [ "$RC" -ne 0 ] || exit 0
-            echo "::warning::Deploy nhanh thoát mã $RC, rơi về đường cũ (tải kho + wrangler)"
-            FORCE_SLOW=true python3 scripts/site.py fetch
-            python3 scripts/site.py build
-          fi
+          set +e
+          python3 scripts/pagesdeploy.py deploy --project "$SITE_PROJECT" --manifest work/manifest-old.json work/manifest-local.json \
+            --local site --specials site
+          RC=$?
+          set -e
+          if [ "$RC" -eq 0 ]; then echo "PAGES_DONE=true" >> "$GITHUB_ENV"; exit 0; fi
+          echo "::warning::Deploy nhanh thoát mã $RC, rơi về đường cũ (tải kho + wrangler)"
+          FORCE_SLOW=true python3 scripts/site.py fetch
+          python3 scripts/site.py build
+
+      - uses: actions/setup-node@v5
+        if: env.SITE_JOB == 'true' && env.NOOP != 'true' && env.PAGES_DONE != 'true'
+        with:
+          node-version: 22
+
+      - uses: actions/cache@v4
+        if: env.SITE_JOB == 'true' && env.NOOP != 'true' && env.PAGES_DONE != 'true'
+        with:
+          path: ~/.npm
+          key: npm-wrangler-4-${{ runner.os }}
+          restore-keys: npm-wrangler-4-
+
+      - name: Deploy Cloudflare Pages (wrangler)
+        if: env.SITE_JOB == 'true' && env.NOOP != 'true' && env.PAGES_DONE != 'true'
+        run: |
           if ! OUT=$(npx --yes wrangler@4 pages project create "$SITE_PROJECT" --production-branch=main 2>&1); then
             echo "$OUT"; echo "$OUT" | grep -qiE "already exists|8000002" || exit 1
           fi
@@ -609,8 +663,18 @@ jobs:
         if: env.SITE_JOB == 'true' && env.NOOP != 'true'
         run: python3 scripts/site.py publish
 
+      # EARLY_UNLOCK=true (cần PARALLEL_DEPLOY=true): ghi 'done' + nhả khóa site ngay sau khi publish, rồi làm nhãn, sổ đăng ký,
+      # dọn kho tạm cùng lúc. Tắt thì chạy các bước tuần tự cũ bên dưới.
+      - name: Nhả khóa site sớm (D1)
+        if: env.EARLY_UNLOCK == 'true' && env.PARALLEL_DEPLOY == 'true' && env.SITE_JOB == 'true' && env.NOOP != 'true'
+        run: python3 scripts/site.py coord-release
+
+      - name: Nhãn, sổ đăng ký, dọn kho tạm (song song)
+        if: env.EARLY_UNLOCK == 'true' && env.PARALLEL_DEPLOY == 'true' && env.SITE_JOB == 'true' && env.NOOP != 'true'
+        run: python3 scripts/site.py finish-parallel
+
       - name: Lưu tên, loại, thumbnail
-        if: (env.ACTION == 'add' || env.ACTION == 'delete' || env.ACTION == 'relabel' || env.ACTION == 'repack') && env.NOOP != 'true'
+        if: (env.ACTION == 'add' || env.ACTION == 'delete' || env.ACTION == 'relabel' || env.ACTION == 'repack') && env.NOOP != 'true' && !(env.EARLY_UNLOCK == 'true' && env.PARALLEL_DEPLOY == 'true' && env.SITE_JOB == 'true')
         run: python3 scripts/site.py label
 
       - name: Chụp bù thumbnail
@@ -618,7 +682,7 @@ jobs:
         run: python3 scripts/site.py backfill
 
       - name: Đánh dấu đã đăng
-        if: env.BATCH_ID != '' && env.NOOP != 'true'
+        if: env.BATCH_ID != '' && env.NOOP != 'true' && !(env.EARLY_UNLOCK == 'true' && env.PARALLEL_DEPLOY == 'true' && env.SITE_JOB == 'true')
         run: python3 scripts/site.py registry-done
 
       - name: Tự đăng phần dư của đợt (D1)
@@ -631,7 +695,7 @@ jobs:
 
       # Gói của phim khác trong lô mà CHƯA đăng thì giữ lại cho lần deploy sau
       - name: Dọn kho tạm
-        if: ${{ success() && (env.ACTION == 'add' || env.ACTION == 'repack') && env.NOOP != 'true' }}
+        if: ${{ success() && (env.ACTION == 'add' || env.ACTION == 'repack') && env.NOOP != 'true' && !(env.EARLY_UNLOCK == 'true' && env.PARALLEL_DEPLOY == 'true' && env.SITE_JOB == 'true') }}
         run: python3 scripts/site.py stage-clean "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
       # Nguồn do dashboard lưu để chờ quyết định: đã deploy xong thì xóa khỏi release 'source'.
@@ -715,8 +779,15 @@ jobs:
 
       - name: Cập nhật trang chính (danh sách gộp mọi site)
         run: |
+          # Tải wrangler và kiểm tra dự án chính tồn tại trong lúc dựng hub (trước đây làm lần lượt sau khi dựng xong)
+          rm -f /tmp/hub-create.fail
+          (
+            if ! OUT=$(npx --yes wrangler@4 pages project create "$PROJECT" --production-branch=main 2>&1); then
+              echo "$OUT"; echo "$OUT" | grep -qiE "already exists|8000002" || touch /tmp/hub-create.fail
+            fi
+          ) &
+          CP=$!
           python3 scripts/site.py hub
-          if ! OUT=$(npx --yes wrangler@4 pages project create "$PROJECT" --production-branch=main 2>&1); then
-            echo "$OUT"; echo "$OUT" | grep -qiE "already exists|8000002" || exit 1
-          fi
+          wait "$CP" || true
+          [ ! -f /tmp/hub-create.fail ] || { echo "::error::Không tạo được dự án trang chính"; exit 1; }
           npx --yes wrangler@4 pages deploy hub --project-name="$PROJECT" --branch=main

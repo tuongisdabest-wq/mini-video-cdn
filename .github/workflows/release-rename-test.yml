@@ -1,0 +1,36 @@
+name: Release rename test
+run-name: "Thử đổi tên asset release (cho publish song song)"
+# Kiểm một điều trên repo THẬT: token Actions mặc định có đổi tên được asset của release không (REST PATCH releases/assets/{id}, trường name).
+# Dùng release tạm rename-test-<run_id>, xong tự xóa; không đụng hls-store*, hls-stage.
+# Đạt thì mới nên làm "publish .tar.part song song với deploy Pages". Không đạt thì giữ cách publish hiện tại.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Tạo release tạm, upload file .part, đổi tên, kiểm tra
+        run: |
+          TAG="rename-test-${GITHUB_RUN_ID}"
+          trap 'gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true' EXIT
+          gh release create "$TAG" --prerelease --notes "thử đổi tên asset, tự xóa"
+          mkdir -p t && echo hello > t/x.tar.part
+          gh release upload "$TAG" t/x.tar.part
+          ID=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.assets[] | select(.name=="x.tar.part") | .id')
+          [ -n "$ID" ] || { echo "::error::Không thấy asset vừa upload"; exit 1; }
+          gh api -X PATCH "repos/$GH_REPO/releases/assets/$ID" -f name="x.tar" --jq '.name'
+          NAMES=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '[.assets[].name] | join(",")')
+          echo "Asset sau khi đổi tên: $NAMES"
+          [ "$NAMES" = "x.tar" ] || { echo "::error::Đổi tên không thành công (còn: $NAMES)"; exit 1; }
+          gh release download "$TAG" -p x.tar -D out
+          [ "$(cat out/x.tar)" = hello ] || { echo "::error::Nội dung asset sau đổi tên không khớp"; exit 1; }
+          echo "::notice title=Đổi tên asset dùng được::có thể làm publish .part song song"
