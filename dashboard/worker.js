@@ -262,6 +262,10 @@ async function coord(env, body) {
       const row = await env.DB.prepare("SELECT owner, until FROM site_locks WHERE site = ?").bind(site).first();
       return json({ granted: row.owner === owner, holder: row.owner, until: row.until });
     }
+    case "locks": {   // các site đang bị khóa bởi lần deploy KHÁC (không tính khóa của chính owner): runner dùng để né site bận
+      const { results } = await env.DB.prepare("SELECT site, owner FROM site_locks WHERE owner IS NOT NULL AND until > ?").bind(now).all();
+      return json({ locks: results.filter((r) => r.owner !== owner).map((r) => ({ site: r.site })) });
+    }
     case "unlock": {
       const bad = needOwner(); if (bad) return bad;
       await env.DB.prepare("UPDATE site_locks SET owner = NULL, until = 0 WHERE site = ? AND owner = ?").bind(int(body.site), owner).run();
