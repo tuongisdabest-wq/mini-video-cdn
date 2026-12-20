@@ -47,9 +47,9 @@ on:
       pikpak_account:
         description: "add: tên tài khoản PikPak đã lưu ở dashboard (Cài đặt). Để trống = dùng secret PIKPAK_TOKEN"
       mode:
-        description: "auto = Smart route: tự dò nguồn rồi chọn cắt nhanh (copy) / siêu tốc (mã hóa song song nhiều máy) / một job, trần cap_mbps; mặc định giữ chất lượng gốc, trần 1080p | cut-a / cut-b: HLS Segment Lab (A copy theo keyframe, B encode lại keyframe 2s), video_id phải là cuta-001 / cutb-001 | b: luôn mã hóa lại cách B (x264, mảnh 2s, trần cap_mbps); phim dài được chia nhiều đoạn mã hóa song song nhiều máy rồi ghép lại"
+        description: "auto = Smart route: tự dò nguồn rồi chọn cắt nhanh (copy) / siêu tốc (mã hóa song song nhiều máy) / một job, trần cap_mbps; mặc định giữ chất lượng gốc, trần 1080p | cut-a / cut-b: HLS Segment Lab (A copy theo keyframe, B encode lại keyframe 2s), video_id phải là cuta-001 / cutb-001 | b: luôn mã hóa lại cách B (x264, mảnh 2s, trần cap_mbps); phim dài được chia nhiều đoạn mã hóa song song nhiều máy rồi ghép lại | slice: chỉ CẮT HLS (không mã hóa lại hình), chia phim thành nhiều lát cắt song song nhiều máy rồi ghép lại; hình không copy được thì theo on_reencode như đường cắt nhanh"
         type: choice
-        options: [auto, cut-a, cut-b, b]
+        options: [auto, cut-a, cut-b, b, slice]
         default: auto
       cap_mbps:
         description: "Trần bitrate xem (Mbps): cách B và đường một job (auto/skip) bị giới hạn theo trần này; cut-a ghi vào log. Mặc định 5"
@@ -92,6 +92,9 @@ env:
   CHUNK_MIN: ${{ vars.CHUNK_MIN }}                # mode b: độ dài mỗi đoạn mã hóa (phút), mặc định 10
   CHUNK_MIN_TOTAL: ${{ vars.CHUNK_MIN_TOTAL }}    # mode b: phim ngắn hơn mức này (phút) không chia, mặc định 20
   B_SLOTS: ${{ vars.B_SLOTS }}                    # số máy chạy song song tối đa của bchunks, mặc định 20 (khớp max-parallel của job bchunks)
+  SLICE_MB: ${{ vars.SLICE_MB }}                  # mode slice: dung lượng mỗi lát (MB), mặc định 500
+  SLICE_MAX: ${{ vars.SLICE_MAX }}                # mode slice: số lát tối đa mỗi phim, mặc định 24
+  SMART_SLICE_MIN: ${{ vars.SMART_SLICE_MIN }}    # Smart route: phim copy được dài từ mức này (phút) trở lên thì cắt lát song song; trống hoặc 0 = tắt
   SMART_SHORT_MIN: ${{ vars.SMART_SHORT_MIN }}    # Smart route: phim ngắn hơn mức này (phút) luôn một job, mặc định 20
   SMART_FLASH_MIN: ${{ vars.SMART_FLASH_MIN }}    # Smart route: H.264 từ mức này (phút) trở lên chia song song, mặc định 40
   SMART_FLASH_HEVC: ${{ vars.SMART_FLASH_HEVC }}  # Smart route: đặt 0 để HEVC luôn một job; để trống = HEVC được chia song song
@@ -132,6 +135,7 @@ jobs:
       src_name: ${{ steps.ids.outputs.src_name }}
       needs_decision: ${{ steps.enc.outputs.needs_decision }}
       staged: ${{ steps.chunk.outputs.staged }}   # chỉ tin được khi không phải đợt nhiều file (matrix ghi đè output)
+      sliced: ${{ steps.slice.outputs.staged }}   # mode slice: đã chia lát lên kho enc-work
     steps:
       - uses: actions/checkout@v5
 
@@ -262,9 +266,25 @@ jobs:
             echo "::warning::Không chia đoạn an toàn được: phim này mã hóa bằng một job (nguồn giữ nguyên trên đĩa)"
           fi
 
+      # Mode slice (hoặc Smart route chọn slice): KHÔNG cắt HLS ở đây. Xẻ phim thành lát theo keyframe (stream copy), đẩy lên kho enc-work.
+      # Các job scuts cắt từng lát ra HLS song song, job smerge ghép lại rồi đóng gói như phim thường.
+      # Không chia được (phim nhỏ, hình không copy được...) thì staged=false và bước dưới cắt như cũ.
+      - name: Chia lát để cắt HLS song song (mode slice)
+        id: slice
+        if: inputs.action == 'add' && (inputs.mode == 'slice' || steps.smart.outputs.route == 'slice')
+        run: |
+          NFILES=1
+          if [ -n "$FILE_INDEX" ]; then NFILES=$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import registry as r; print(len(r.event_links()))'); fi
+          MAXS=$(( 250 / NFILES )); [ "$MAXS" -le "${SLICE_MAX:-24}" ] || MAXS="${SLICE_MAX:-24}"; [ "$MAXS" -ge 1 ] || MAXS=1   # matrix tối đa 256 job cho cả đợt
+          python3 scripts/slicecut.py split work/input.mp4 --max-height "$MAX_HEIGHT" --slice-mb "${SLICE_MB:-500}" --max-slices "$MAXS"
+          if grep -q '^staged=true' "$GITHUB_OUTPUT"; then
+            rm -f work/input.mp4
+            python3 scripts/slicecut.py stage "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          fi
+
       - name: Chuyển mã video mới
         id: enc
-        if: ${{ steps.chunk.outputs.staged != 'true' }}
+        if: ${{ steps.chunk.outputs.staged != 'true' && steps.slice.outputs.staged != 'true' }}
         env:
           STAGED: ${{ steps.chunk.outputs.staged }}   # false = muốn chia đoạn (mode b / route flash) nhưng không chia an toàn được -> một job
           ROUTE: ${{ steps.smart.outputs.route }}
@@ -313,14 +333,14 @@ jobs:
 
       # Phim lẻ kèm file sub từ dashboard: gắn sau khi cắt xong. Sub lỗi chỉ bị bỏ kèm cảnh báo, phim vẫn được đăng.
       - name: Gắn sub mới
-        if: steps.chunk.outputs.staged != 'true' && steps.enc.outputs.needs_decision != 'true' && (inputs.sub_ops != '' || inputs.magnet_files != '')
+        if: steps.chunk.outputs.staged != 'true' && steps.slice.outputs.staged != 'true' && steps.enc.outputs.needs_decision != 'true' && (inputs.sub_ops != '' || inputs.magnet_files != '')
         env:
           DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
           DASH_URL: ${{ vars.DASH_URL }}
         run: python3 scripts/subedit.py apply work/hls work/meta.json
 
       - name: Chuyển mã, kiểm tra và đóng gói
-        if: steps.chunk.outputs.staged != 'true' && steps.enc.outputs.needs_decision != 'true'
+        if: steps.chunk.outputs.staged != 'true' && steps.slice.outputs.staged != 'true' && steps.enc.outputs.needs_decision != 'true'
         run: |
           # verify (chỉ đọc work/hls) chạy cùng lúc với đóng gói; pack giữ work/hls (KEEP_HLS) đến khi verify xong.
           # Verify lỗi thì dừng trước khi đẩy lên kho tạm, như trước.
@@ -353,17 +373,22 @@ jobs:
     needs: encode
     # Cắt nhanh (copy) hoặc một job: encode không chia đoạn nên bplan chỉ in "0 phim, 0 đoạn" mà vẫn tốn một runner. Bỏ qua.
     # Đợt nhiều file (matrix) giữ nguyên bplan vì output staged của matrix không đại diện cho từng file.
-    if: ${{ !cancelled() && inputs.action == 'add' && (inputs.mode == 'b' || inputs.mode == 'auto') && needs.encode.result != 'skipped' && (inputs.source_urls != '' || needs.encode.outputs.staged == 'true') }}
+    if: ${{ !cancelled() && inputs.action == 'add' && (inputs.mode == 'b' || inputs.mode == 'auto' || inputs.mode == 'slice') && needs.encode.result != 'skipped' && (inputs.source_urls != '' || needs.encode.outputs.staged == 'true' || needs.encode.outputs.sliced == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       films: ${{ steps.m.outputs.films }}
       chunks: ${{ steps.m.outputs.chunks }}
+      sfilms: ${{ steps.s.outputs.films }}
+      schunks: ${{ steps.s.outputs.chunks }}
     steps:
       - uses: actions/checkout@v5
       - name: Gom danh sách đoạn
         id: m
         run: python3 scripts/chunkenc.py matrix "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      - name: Gom danh sách lát cắt HLS
+        id: s
+        run: python3 scripts/slicecut.py matrix "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
   bchunks:
     needs: bplan
@@ -447,6 +472,89 @@ jobs:
         if: failure() && env.BATCH_ID != ''
         run: python3 scripts/registry.py report failed
 
+  # ---- Mode slice (cắt HLS song song, không mã hóa lại). Job encode chỉ tải + xẻ lát. Hai job dưới đây làm phần còn lại.
+  # scuts: mỗi lát một máy, cắt ra HLS và vá mốc thời gian. smerge: mỗi phim một máy, đánh số lại mảnh + dựng playlist/master
+  # + kiểm tra + đóng gói + đẩy kho tạm (y như bmerge). Job deploy vẫn chỉ chạy MỘT lần cho cả đợt.
+  scuts:
+    needs: bplan
+    if: ${{ !cancelled() && needs.bplan.result == 'success' && needs.bplan.outputs.schunks != '' && needs.bplan.outputs.schunks != '[]' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        c: ${{ fromJSON(needs.bplan.outputs.schunks) }}
+    name: scuts (${{ matrix.c.vid }} #${{ matrix.c.i }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      VID: ${{ matrix.c.vid }}
+      IDX: ${{ matrix.c.i }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Cài FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Cắt lát ra HLS
+        run: python3 scripts/slicecut.py work "$VID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$IDX"
+
+  smerge:
+    needs: [bplan, scuts]
+    if: ${{ !cancelled() && needs.bplan.result == 'success' && needs.bplan.outputs.sfilms != '' && needs.bplan.outputs.sfilms != '[]' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        film: ${{ fromJSON(needs.bplan.outputs.sfilms) }}
+    name: smerge (${{ matrix.film.vid }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      FILE_INDEX: ${{ matrix.film.f }}
+      VIDEO_ID: ${{ matrix.film.vid }}
+      SRC_NAME: ${{ matrix.film.src }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Dọn đĩa (gỡ công cụ không dùng)
+        run: |
+          FREE=$(df --output=avail -BG . | tail -n 1 | tr -dc '0-9')
+          if [ "$FREE" -lt 60 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          fi
+          df -h .
+
+      - name: Cài FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Tải các lát đã cắt
+        run: python3 scripts/slicecut.py fetch-merge "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+      - name: Ghép lát và dựng playlist
+        run: python3 scripts/slicecut.py merge
+
+      - name: Gắn sub mới
+        if: inputs.sub_ops != '' || inputs.magnet_files != ''
+        env:
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+          DASH_URL: ${{ vars.DASH_URL }}
+        run: python3 scripts/subedit.py apply work/hls work/meta.json
+
+      - name: Kiểm tra và đóng gói
+        run: |
+          python3 scripts/verify.py --dir work/hls &
+          VP=$!
+          KEEP_HLS=true python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
+          wait "$VP" || { echo "::error::Kiểm tra offline lỗi, không đẩy lên kho tạm"; exit 1; }
+          rm -rf work/hls work/input.mp4
+          python3 scripts/site.py stage-up "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+      - name: Dọn kho enc-work của phim này
+        if: always()
+        run: python3 scripts/slicecut.py clean "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --vid "$VIDEO_ID"
+
+      - name: Báo lỗi vào sổ đăng ký
+        if: failure() && env.BATCH_ID != ''
+        run: python3 scripts/registry.py report failed
+
   # Job lập kế hoạch cho action=repack: liệt kê phim kiểu cũ (1 hình + 1 tiếng tách riêng) của một site.
   plan:
     if: inputs.action == 'repack'
@@ -496,8 +604,8 @@ jobs:
   # Khi giữ được khóa, job gom MỌI gói đã mã hóa xong (của các run khác nữa) vào một lần deploy; run xếp sau
   # mà phim đã được đăng thì thoát ngay (NOOP). Album 10 tập chỉ còn 1-2 lần deploy thay vì 10.
   deploy:
-    needs: [manifest, encode, bmerge, plan, repack]
-    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped' || (inputs.source_urls != '' && needs.encode.result == 'failure')) && needs.encode.outputs.needs_decision != 'true' && needs.manifest.result != 'failure' && needs.plan.result != 'failure' && (inputs.action != 'add' || (inputs.mode != 'b' && inputs.mode != 'auto') || needs.bmerge.result == 'success' || needs.bmerge.result == 'skipped' || (inputs.source_urls != '' && needs.bmerge.result == 'failure')) && (inputs.action != 'repack' || (needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '')) }}
+    needs: [manifest, encode, bmerge, smerge, plan, repack]
+    if: ${{ !cancelled() && (needs.encode.result == 'success' || needs.encode.result == 'skipped' || (inputs.source_urls != '' && needs.encode.result == 'failure')) && needs.encode.outputs.needs_decision != 'true' && needs.manifest.result != 'failure' && needs.plan.result != 'failure' && (inputs.action != 'add' || (inputs.mode != 'b' && inputs.mode != 'auto' && inputs.mode != 'slice') || ((needs.bmerge.result == 'success' || needs.bmerge.result == 'skipped' || (inputs.source_urls != '' && needs.bmerge.result == 'failure')) && (needs.smerge.result == 'success' || needs.smerge.result == 'skipped' || (inputs.source_urls != '' && needs.smerge.result == 'failure')))) && (inputs.action != 'repack' || (needs.plan.outputs.ids != '[]' && needs.plan.outputs.ids != '')) }}
     concurrency:
       # Mặc định: MỘT hàng chung 'vcdn-deploy' (như cũ). Đặt biến PARALLEL_DEPLOY=true thì mỗi run một nhóm riêng,
       # việc chặn deploy trùng chuyển sang khóa từng site trong D1 (scripts/coord.py). Cần D1 + DASH_URL + DASH_PASSWORD.
@@ -512,7 +620,7 @@ jobs:
       STAGE_UP_WORKERS: ${{ vars.STAGE_UP_WORKERS }}  # số luồng đẩy gói lên kho tạm, mặc định 4
       EARLY_UNLOCK: ${{ vars.EARLY_UNLOCK }}          # true = nhả khóa site ngay sau khi publish kho gói (cần PARALLEL_DEPLOY=true)
       # Đợt nhiều phim mà có phim lỗi: tự đăng phần đã xong (như action=release). Chỉ phim đã vào kho tạm đủ gói mới được đăng.
-      RELEASE: ${{ inputs.action == 'release' || (inputs.source_urls != '' && (needs.encode.result == 'failure' || needs.bmerge.result == 'failure')) }}
+      RELEASE: ${{ inputs.action == 'release' || (inputs.source_urls != '' && (needs.encode.result == 'failure' || needs.bmerge.result == 'failure' || needs.smerge.result == 'failure')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     outputs:
