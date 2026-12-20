@@ -266,6 +266,11 @@ def edit_subs(hls, ops, files, meta, strict=True, checked=False):
                 print(f"  Sub mới: [{a['lang'] or '?'}] \"{name}\" {n} dòng, dời {delta + a['offset']:+.3f}s -> subtitles/{d}")
     if not added and not gone:
         raise Nothing("không có thay đổi nào được áp dụng")
+    if added and not any(a["default"] for a in added) and not any("DEFAULT=YES" in l for l in kept_subs):
+        # không còn sub mặc định nào thì player không tự bật sub: lấy sub mới đầu tiên làm mặc định
+        new_lines[0] = new_lines[0].replace("DEFAULT=NO", "DEFAULT=YES")
+        added[0]["default"] = True
+        print(f"  Không còn sub mặc định: đặt \"{added[0]['name']}\" làm mặc định")
     if any(a["default"] for a in added):   # chỉ một sub mặc định
         keep = [re.sub(r"DEFAULT=YES", "DEFAULT=NO", l) if l in kept_subs else l for l in keep]
         kept_subs = [re.sub(r"DEFAULT=YES", "DEFAULT=NO", l) for l in kept_subs]

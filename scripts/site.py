@@ -842,6 +842,8 @@ def claim(vid, ver):
     if bid := os.environ.get("BATCH_ID"):
         return claim_batch(bid, all_, owner, pending, est)
     pending = [e for e in pending if not est[e["id"]].get("batch")]   # gói của đợt chỉ do đợt đó đăng
+    prio = lambda e: bool(est[e["id"]].get("prio"))
+    pending.sort(key=lambda e: 0 if prio(e) else 1)   # sắp ổn định: gói sửa sub đứng trước
     if action == "add":
         leader = next((e for e in pending if e["id"] == vid), None)
         if leader is None:
@@ -851,7 +853,9 @@ def claim(vid, ver):
                  "Nếu chạy lại riêng job deploy thì hãy chạy lại cả workflow.")
     else:   # repack: dựng lại các phim của một site
         site = int(os.environ.get("SITE") or 1)
-        leader = next((e for e in pending if owner.get(e["id"]) == site), None)
+        # gói của chính run này luôn được đăng trước (trước đây có thể bị phim khác của run khác chiếm lô rồi bị bỏ lại kho tạm)
+        leader = (next((e for e in pending if e["id"] == vid and owner.get(vid) == site), None)
+                  or next((e for e in pending if owner.get(e["id"]) == site), None))
         if leader is None:
             return noop(f"không còn phim nào chờ đăng ở site {site}")
     cap = int(float(os.environ.get("MAX_SITE_MB") or 5000) * 1e6)
@@ -873,7 +877,8 @@ def claim(vid, ver):
             if fails(e) >= 2:
                 print(f"::warning::'{e['id']}' đã deploy lỗi 2 lần, giữ trong kho tạm, không tự gom")
                 continue
-            if len(batch) >= BATCH_MAX or acc_bytes + e["size"] > BATCH_BYTES:
+            if (len(batch) >= BATCH_MAX and not prio(e)) or acc_bytes + e["size"] > BATCH_BYTES:
+                print(f"Lô đầy ({len(batch)}/{BATCH_MAX} phim): '{e['id']}' để lần deploy sau")
                 continue
             if o is not None and o != n:
                 continue   # phim của site khác: để lần deploy khác
@@ -1172,7 +1177,8 @@ def repack_prepare():
     Path("work/meta.json").write_text(json.dumps({**old_meta, **update}))
     files = [p for p in Path("work/hls").rglob("*") if p.is_file()]
     Path("work/estimate.json").write_text(json.dumps(
-        {"new": sum(p.stat().st_size for p in files), "new_files": len(files), "fast": True}))
+        {"new": sum(p.stat().st_size for p in files), "new_files": len(files), "fast": True,
+         **({"prio": 1} if SUB_OPS else {})}))   # prio: sửa sub luôn được gom trước và không bị BATCH_MAX chặn
     print(f"Đã {'sửa phụ đề' if SUB_OPS else 'đóng gói lại'} {vid}: {len(files)} file ({gb(sum(p.stat().st_size for p in files))})")
 
 
