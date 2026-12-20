@@ -18,6 +18,7 @@ Cần: pip install blake3. Biến: CLOUDFLARE_API_TOKEN (quyền Pages: Edit), C
 Các endpoint upload-token/check-missing/upload/upsert-hashes là loại bán chính thức, wrangler dùng nội bộ:
 chạy workflow pages-direct-test.yml để kiểm tra trước khi dùng thật.
 """
+from concurrent.futures import ThreadPoolExecutor
 import argparse, base64, json, mimetypes, os, sys, time, urllib.error, urllib.request, uuid
 from pathlib import Path
 
@@ -170,14 +171,17 @@ def deploy(a):
         Path("need.json").write_text(json.dumps(sorted(need)))
         print(f"::warning::{len(need)} file Cloudflare chưa có mà không có bản cục bộ: ghi need.json, thoát 3")
         sys.exit(3)
-    up = 0
-    for bucket in buckets(sorted(src.items())):
+    t1, bks = time.time(), list(buckets(sorted(src.items())))
+    def put(bucket):   # mỗi nhóm đọc + base64 + gửi trong luồng riêng: bộ nhớ ~ UPLOAD_WORKERS x 55 MB
         payload = [{"key": h, "value": base64.b64encode(p.read_bytes()).decode(),
                     "metadata": {"contentType": MIME.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"},
                     "base64": True} for h, p in bucket]
         call("POST", f"{API}/pages/assets/upload", jwt, payload)
-        up += len(bucket)
-    print(f"Đã upload {up} file mới")
+        return len(bucket)
+    workers = max(1, min(int(os.environ.get("UPLOAD_WORKERS") or 4), len(bks)))
+    with ThreadPoolExecutor(workers) as pool:   # lỗi một nhóm thì ném lỗi, deploy.sh rơi về đường cũ như trước
+        up = sum(pool.map(put, bks))
+    print(f"Đã upload {up} file mới ({len(bks)} nhóm, {workers} luồng song song, {time.time() - t1:.1f}s)")
     for i in range(0, len(hashes), 5000):
         call("POST", f"{API}/pages/assets/upsert-hashes", jwt, {"hashes": hashes[i:i + 5000]})
     files = {n: (Path(a.specials) / n).read_bytes() for n in sorted(SPECIAL - {"_worker.js", "_worker.bundle"})

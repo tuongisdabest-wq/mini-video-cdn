@@ -74,6 +74,16 @@ sqlite.prepare("UPDATE site_locks SET until = 1 WHERE site = 1").run();   // kh�
 r = await call({ op: "lock", owner: "r3", site: 1 });
 assert.equal(r.granted, true);
 
+// op locks: site đang bị lần deploy KHÁC giữ khóa (không tính khóa của chính mình, bỏ khóa hết hạn)
+const lockedBy = async (o) => (await call({ op: "locks", owner: o })).locks.map((x) => x.site).sort();
+assert.deepEqual(await lockedBy("r3"), [2], "r3 giữ site 1, chỉ thấy site 2 của r2");
+assert.deepEqual(await lockedBy("r2"), [1]);
+assert.deepEqual(await lockedBy("r9"), [1, 2]);
+sqlite.prepare("UPDATE site_locks SET until = 1 WHERE site = 2").run();
+assert.deepEqual(await lockedBy("r9"), [1], "khóa hết hạn không tính là bận");
+await call({ op: "unlock", owner: "r3", site: 1 });
+assert.deepEqual(await lockedBy("r9"), [], "đã nhả thì rảnh");
+
 // tự đăng phần dư
 r = await call({ op: "leftover", batch_id: "55", progress: false });
 assert.equal(r.dispatched, false); assert.equal(dispatches.length, 0);

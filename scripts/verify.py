@@ -67,7 +67,7 @@ def head_slow(url):
         return str(e)
 
 
-def head_all(urls, rounds=4, workers=20):
+def head_all(urls, rounds=4, workers=int(os.environ.get("VERIFY_WORKERS") or 48)):
     """HEAD song song; mảnh lỗi được thử lại (Pages có thể chưa lan truyền xong)."""
     bad = {u: None for u in urls}
     with ThreadPoolExecutor(workers) as pool:
@@ -87,7 +87,7 @@ def peek(url, n=16):
         return r.status or 200, r.read(n)
 
 
-def wait(url, tries=30):
+def wait(url, tries=100):   # hỏi mỗi 1,5s (trước 5s x 30): playlist thường lên sau vài giây
     for _ in range(tries):
         try:
             st, h, body = get(url)
@@ -95,7 +95,7 @@ def wait(url, tries=30):
                 return st, h, body
         except urllib.error.URLError as e:
             print("chờ:", e)
-        time.sleep(5)
+        time.sleep(1.5)
     sys.exit(f"Không tải được playlist: {url}")
 
 

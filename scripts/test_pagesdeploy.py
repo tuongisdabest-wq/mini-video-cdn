@@ -13,6 +13,7 @@ import pagesdeploy as pd
 class Fake:
     def __init__(self):
         self.have, self.uploads, self.deployments, self.calls = set(), [], [], []
+        self.fail_on = None   # khóa (hash) mà nhóm chứa nó sẽ bị trả 403
 
 
 class H(BaseHTTPRequestHandler):
@@ -36,7 +37,10 @@ class H(BaseHTTPRequestHandler):
         if self.path.endswith("/check-missing"):
             self.reply([h for h in json.loads(raw)["hashes"] if h not in f.have])
         elif self.path.endswith("/pages/assets/upload"):
-            items = json.loads(raw); f.uploads.append([i["key"] for i in items])
+            items = json.loads(raw)
+            if f.fail_on and f.fail_on in [i["key"] for i in items]:
+                return self.send_error(403)
+            f.uploads.append([i["key"] for i in items])
             f.have.update(i["key"] for i in items); self.reply(None)
         elif self.path.endswith("/upsert-hashes"):
             self.reply(None)
@@ -108,7 +112,35 @@ class T(unittest.TestCase):
             pd.deploy(self.args(["m.json"], [str(r)]))
         finally:
             pd.BUCKET_FILES = 2000
-        self.assertEqual([len(b) for b in self.srv.f.uploads], [2, 2, 1])
+        self.assertEqual(sorted(len(b) for b in self.srv.f.uploads), [1, 2, 2])   # upload song song nên thứ tự nhóm không cố định
+
+    def test_parallel_upload_sends_every_file_once(self):
+        r = self.tree("s", {f"f{i}.m4s": bytes([i]) * 7 for i in range(20)})
+        pd.BUCKET_FILES = 3   # 7 nhóm, 4 luồng
+        os.environ["UPLOAD_WORKERS"] = "4"
+        try:
+            m = pd.hash_dir(r)
+            Path("m.json").write_text(json.dumps(m))
+            pd.deploy(self.args(["m.json"], [str(r)]))
+        finally:
+            pd.BUCKET_FILES = 2000; os.environ.pop("UPLOAD_WORKERS")
+        sent = [k for b in self.srv.f.uploads for k in b]
+        self.assertEqual(len(self.srv.f.uploads), 7)
+        self.assertEqual(sorted(sent), sorted(set(m.values())))   # đủ hết, không trùng, không sót
+        self.assertEqual(len(self.srv.f.deployments), 1)
+
+    def test_one_failed_bucket_aborts_before_deployment(self):
+        r = self.tree("s", {f"f{i}.m4s": bytes([i]) * 7 for i in range(9)})
+        m = pd.hash_dir(r)
+        pd.BUCKET_FILES = 3
+        self.srv.f.fail_on = sorted(m.values())[4]   # một nhóm giữa bị từ chối
+        try:
+            Path("m.json").write_text(json.dumps(m))
+            with self.assertRaises(RuntimeError):
+                pd.deploy(self.args(["m.json"], [str(r)]))   # site.sh/pipeline thấy lỗi thì rơi về đường wrangler
+        finally:
+            pd.BUCKET_FILES = 2000
+        self.assertEqual(self.srv.f.deployments, [])   # không tạo deployment dở
 
 
 if __name__ == "__main__":

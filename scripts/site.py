@@ -103,11 +103,20 @@ def state(n, have):
     gh("download", tag_of(n), "-p", "state.json", "-D", str(d), "--clobber")
     return json.loads((d / "state.json").read_text())
 
+def avoid_sites():
+    """Site không nên chọn cho phim MỚI: đang có lần deploy khác giữ khóa (D1), hoặc job này vừa giành khóa không được.
+    Phim mới chưa thuộc site nào nên đăng ở site rảnh luôn, khỏi xếp hàng sau deploy khác. SPREAD_DEPLOY=false để tắt."""
+    if os.environ.get("SPREAD_DEPLOY") == "false":
+        return set()
+    return coord.busy_sites() | {int(x) for x in re.findall(r"\d+", os.environ.get("AVOID_SITES") or "")}
+
 def choose(all_, vid, new, new_files, cap):
-    """Video trùng tên ở lại site cũ; không thì site đầu tiên còn chỗ; hết chỗ thì mở site mới."""
+    """Video trùng tên ở lại site cũ; không thì site đầu tiên còn chỗ VÀ đang rảnh; hết chỗ/đều bận thì mở site mới."""
     off = {int(x) for x in re.findall(r"\d+", os.environ.get("DISABLED_SITES") or "")}
     if is_test(vid):
         return TEST_SITE   # video test luôn ở site riêng, không đụng site phim thật
+    has_owner = any(vid in groups(h) for h in all_.values())
+    busy = set() if has_owner else avoid_sites()
     for n, have in sorted(all_.items()):
         if n == TEST_SITE:
             continue   # phim thật không bao giờ vào site test
@@ -120,11 +129,12 @@ def choose(all_, vid, new, new_files, cap):
             if not fits and used:
                 fail(f"'{vid}' đã có ở site {n} nhưng bản mới không vừa. Xoá bản cũ trước.")
             return n
-        if owner is None and n not in off and (fits or not best):   # site trống nhận cả video lớn hơn trần
+        if owner is None and n not in off and n not in busy and (fits or not best):   # site trống nhận cả video lớn hơn trần
             return n
     if any(vid in groups(h) for h in all_.values()):
         return next(s for s, h in sorted(all_.items()) if vid in groups(h))
-    n = max((k for k in all_ if k != TEST_SITE), default=0) + 1
+    # số site mới phải lớn hơn cả site đang bị khóa mà chưa có kho (lần deploy khác sắp tạo), kẻo hai job cùng mở một site
+    n = max([k for k in all_ if k != TEST_SITE] + [b for b in busy if b != TEST_SITE], default=0) + 1
     if n > MAX_SITES:
         fail(f"Đã hết {MAX_SITES} site. Xoá bớt phim hoặc tăng MAX_SITE_MB.")
     return n
@@ -411,8 +421,8 @@ def pack(video_id, version, work, out):
     with tarfile.open(tmp, "w") as t:
         t.add(work / "meta.json", "meta.json")
         t.add(work / "hls", "hls")
-    if os.environ.get("GITHUB_ACTIONS"):  # giải phóng đĩa
-        shutil.rmtree(work / "hls")
+    if os.environ.get("GITHUB_ACTIONS") and os.environ.get("KEEP_HLS") != "true":  # giải phóng đĩa
+        shutil.rmtree(work / "hls")   # KEEP_HLS=true: verify đang đọc song song, workflow tự xóa sau khi verify xong
         (work / "input.mp4").unlink(missing_ok=True)
     split(tmp, out.parent / f"{video_id}.{version}")
 
@@ -514,10 +524,14 @@ def subdomain(project):
 def catalog(sites=None):
     """Danh sách video của mọi site; nếu đưa sites thì ghi thêm số liệu từng site."""
     videos = {}
-    for n, have in sorted(stores().items()):
+    def load(nh):   # mỗi site một luồng: thư mục work/state/<n> riêng nên không đụng nhau
+        n, have = nh
         items = state(n, have)
+        return n, items, (subdomain(f"{os.environ['PROJECT']}-s{n}") if items else None)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        loaded = list(pool.map(load, sorted(stores().items())))   # giữ thứ tự site; lỗi một site thì ném lỗi như trước
+    for n, items, host in loaded:
         project = f"{os.environ['PROJECT']}-s{n}"
-        host = subdomain(project) if items else None
         if sites is not None:
             cap = int(float(os.environ.get("MAX_SITE_MB") or 5000) * 1e6)
             used = sum(v.get("bytes", 0) for v in items.values())
@@ -651,11 +665,10 @@ def stage_up(vid, ver):
     if os.environ.get("BATCH_ID"):
         cur["batch"] = os.environ["BATCH_ID"]
     est_out.write_text(json.dumps(cur))
-    for p in parts:
-        gh("upload", STAGE, str(p), "--clobber")
+    ups = [str(p) for p in parts]
     if Path("work/thumb.jpg").exists():
         shutil.copy("work/thumb.jpg", thumb_out)
-        gh("upload", STAGE, str(thumb_out), "--clobber")
+        ups.append(str(thumb_out))
     if os.environ.get("ACTION") == "add":   # nhãn của phim này, job deploy gom lô sẽ áp dụng
         label_out = Path(f"work/stage/{vid}.{ver}.label.json")
         if os.environ.get("FILE_INDEX"):   # đợt: tên riêng của file này
@@ -663,7 +676,9 @@ def stage_up(vid, ver):
         label_out.write_text(json.dumps({k: os.environ.get(v, "") for k, v in (
             ("title", "TITLE"), ("category", "CATEGORY"), ("album", "ALBUM"), ("src_name", "SRC_NAME"))},
             ensure_ascii=False), encoding="utf-8")
-        gh("upload", STAGE, str(label_out), "--clobber")
+        ups.append(str(label_out))
+    with ThreadPoolExecutor(max_workers=max(1, int(os.environ.get("STAGE_UP_WORKERS") or 4))) as pool:
+        list(pool.map(lambda f: gh("upload", STAGE, f, "--clobber"), ups))   # lỗi một file thì ném lỗi, estimate.json chưa được đẩy
     gh("upload", STAGE, str(est_out), "--clobber")   # đẩy sau cùng: có file này nghĩa là gói đã đủ
     if os.environ.get("BATCH_ID"):   # chỉ báo ready khi gói đã nằm đủ trên kho tạm
         registry.report("ready", video_id=vid, output_ref=f"{vid}.{ver}", size_bytes=sum(p.stat().st_size for p in parts))
@@ -814,6 +829,11 @@ def claim(vid, ver):
     entries = stage_entries(stage_assets())
     pending = [e for e in entries if not superseded(e["id"], e["ver"], all_)]
     owner = {i: s for s, h in all_.items() for i in groups(h)}
+    if action == "add" and not os.environ.get("BATCH_ID"):
+        bad = [e for e in pending if fails(e) >= 2 and e["id"] != vid]   # trước đây tải estimate rồi mới bỏ: tốn vài giây
+        for e in bad:
+            print(f"::warning::'{e['id']}' đã deploy lỗi 2 lần, giữ trong kho tạm, không tự gom")
+        pending = [e for e in pending if e not in bad]
     Path("work/stage").mkdir(parents=True, exist_ok=True)
     names = [f"{e['id']}.{e['ver']}.estimate.json" for e in pending]
     for i in range(0, len(names), 20):
@@ -986,20 +1006,40 @@ def job_site():
         return None
     return int(os.environ.get("SITE") or 1)
 
+def movable_batch():
+    """Lô chỉ gồm phim MỚI (chưa nằm ở site nào) thì được đi sang site khác khi site đã chọn đang bận."""
+    b = read_batch()
+    if not b or os.environ.get("SPREAD_DEPLOY") == "false":
+        return False
+    all_ = stores()
+    return not any(i["id"] in groups(h) for i in b["items"] for h in all_.values())
+
 def coord_lock(vid, ver):
     """Chế độ song song: giành khóa đăng của site. Với add/repack, sau khi giữ khóa thì chọn lại lô bằng số liệu mới nhất
-    (trong lúc chờ, lần deploy khác có thể đã thêm phim vào site)."""
+    (trong lúc chờ, lần deploy khác có thể đã thêm phim vào site).
+    Phim MỚI mà site đã chọn đang bận thì KHÔNG chờ: đi sang site rảnh (hoặc mở site mới) và đăng ngay.
+    Phim đã nằm sẵn ở một site (đăng đè bản mới, sửa sub, xóa...) thì buộc phải chờ khóa site đó."""
     if not coord.parallel() or os.environ.get("NOOP") == "true":
         return
     action, held = os.environ.get("ACTION"), None
-    for _ in range(5):
+    for _ in range(8):
         n = job_site()
         if n is None:
             return
         if held is not None and held != n:
             coord.soft("unlock", owner=coord.owner(), site=held)
-        if not coord.lock_wait(n):
-            fail(f"Chờ khóa site {n} quá lâu, chưa đăng gì. Phim vẫn ở kho tạm, chạy lại sau.")
+            held = None
+        move = action == "add" and held is None and movable_batch()
+        if not coord.lock_wait(n, wait_s=0 if move else 150 * 60):
+            if not move:
+                fail(f"Chờ khóa site {n} quá lâu, chưa đăng gì. Phim vẫn ở kho tạm, chạy lại sau.")
+            avoid = {int(x) for x in re.findall(r"\d+", os.environ.get("AVOID_SITES") or "")} | {n}
+            set_env(AVOID_SITES=",".join(map(str, sorted(avoid))))
+            print(f"Site {n} đang có lần deploy khác, phim mới chuyển sang site rảnh (né: {sorted(avoid)})")
+            claim(vid, ver)
+            if os.environ.get("NOOP") == "true":
+                return
+            continue
         held = n
         set_env(COORD_SITE=n)
         if action not in ("add", "repack"):
@@ -1007,7 +1047,7 @@ def coord_lock(vid, ver):
         claim(vid, ver)   # chọn lại dưới khóa
         if os.environ.get("NOOP") == "true" or job_site() == n:
             return
-    fail("Không chốt được site để đăng sau 5 lần chọn lại, dừng để khỏi đăng nhầm. Chạy lại job deploy.")
+    fail("Không chốt được site để đăng sau 8 lần chọn lại, dừng để khỏi đăng nhầm. Chạy lại job deploy.")
 
 def coord_finish(status):
     """Cuối job (luôn chạy): đăng xong thì ghi 'deployed', lỗi thì trả phim về hàng chờ; nhả khóa site."""
@@ -1021,6 +1061,35 @@ def coord_finish(status):
         coord.soft("unclaim", owner=me)
     if coord.parallel() and site:
         coord.soft("unlock", owner=me, site=site)
+
+def coord_release():
+    """EARLY_UNLOCK=true: ngay sau khi publish kho gói xong thì ghi 'done' vào D1 và nhả khóa site, để deploy khác vào sớm.
+    Các việc còn lại (nhãn, sổ đăng ký, dọn kho tạm) không đụng site. coord_finish ở cuối job vẫn chạy lại, vô hại:
+    'unclaim' chỉ đổi phim còn 'claimed', 'unlock' chỉ nhả khi đúng owner."""
+    coord_finish("success")
+
+def finish_parallel():
+    """EARLY_UNLOCK=true: nhãn, đánh dấu sổ đăng ký, dọn kho tạm chạy cùng lúc (thay cho ba bước tuần tự). Một việc lỗi thì lỗi cả bước."""
+    action, jobs = os.environ.get("ACTION"), []
+    if action in ("add", "delete", "relabel", "repack"):
+        jobs.append(("label", label))
+    if os.environ.get("BATCH_ID"):
+        jobs.append(("registry-done", registry_done))
+    if action in ("add", "repack"):
+        vid, ver = os.environ.get("VIDEO_ID", ""), f"{os.environ.get('GITHUB_RUN_ID')}-{os.environ.get('GITHUB_RUN_ATTEMPT')}"
+        jobs.append(("stage-clean", lambda: stage_clean(vid, ver)))
+    if not jobs:
+        return
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        futs = [(name, pool.submit(fn)) for name, fn in jobs]
+    errs = []
+    for name, f in futs:
+        try:
+            f.result()
+        except BaseException as e:   # noqa: BLE001  (fail() gọi sys.exit nên bắt cả SystemExit)
+            errs.append(f"{name}: {e}")
+    if errs:
+        fail("Việc sau khi nhả khóa lỗi: " + "; ".join(errs))
 
 def coord_leftover():
     """Đợt còn phim chưa đăng (tách phần dư): nhờ Worker tự chạy action=release. Chỉ khi lượt này đã đăng được phim."""
@@ -1120,7 +1189,7 @@ def main():
         p.add_argument(n)
     for n in ("build", "fetch", "publish", "hub", "thumb", "label", "backfill", "estimate", "plan-repack",
               "repack-prepare",
-              "stage-fail", "registry-done", "coord-leftover"):
+              "stage-fail", "registry-done", "coord-leftover", "coord-release", "finish-parallel"):
         sub.add_parser(n)
     sub.add_parser("coord-finish").add_argument("status")
     k = sub.add_parser("coord-lock")
@@ -1156,6 +1225,10 @@ def main():
         coord_finish(a.status)
     elif a.cmd == "coord-leftover":
         coord_leftover()
+    elif a.cmd == "coord-release":
+        coord_release()
+    elif a.cmd == "finish-parallel":
+        finish_parallel()
     elif a.cmd == "stage-fail":
         stage_fail()
     elif a.cmd == "registry-done":

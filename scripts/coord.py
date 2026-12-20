@@ -59,3 +59,14 @@ def lock_wait(site, wait_s=150 * 60, every=15):
             print(f"Site {site} đang được '{r.get('holder')}' đăng, chờ...", flush=True)
             shown = time.time()
         time.sleep(every)
+
+def busy_sites():
+    """Site đang bị lần deploy KHÁC giữ khóa (chỉ chế độ song song). Lỗi D1 thì coi như không site nào bận
+    (khóa vẫn là chốt chặn cuối, chỉ mất khả năng né)."""
+    if not (parallel() and enabled()):
+        return set()
+    try:
+        return {int(x["site"]) for x in call("locks", owner=owner()).get("locks", [])}
+    except Exception as e:   # noqa: BLE001
+        print(f"::warning::Không đọc được khóa site từ D1, không né site bận: {e}")
+        return set()
