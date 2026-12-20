@@ -89,7 +89,7 @@ env:
   SITE_JOB: ${{ inputs.action != 'relabel' && inputs.action != 'backfill' }}
   MODE: ${{ inputs.mode }}
   CAP_MBPS: ${{ inputs.cap_mbps }}
-  CHUNK_MIN: ${{ vars.CHUNK_MIN }}                # mode b: độ dài mỗi đoạn mã hóa (phút), mặc định 10
+  CHUNK_MIN: ${{ vars.CHUNK_MIN }}                # mode b: độ dài mỗi đoạn mã hóa (phút), mặc định 6 (phim ~2 giờ ra đủ 20 đoạn = 20 máy; trước là 10 nên chỉ 13 máy)
   CHUNK_MIN_TOTAL: ${{ vars.CHUNK_MIN_TOTAL }}    # mode b: phim ngắn hơn mức này (phút) không chia, mặc định 20
   B_SLOTS: ${{ vars.B_SLOTS }}                    # số máy chạy song song tối đa của bchunks, mặc định 20 (khớp max-parallel của job bchunks)
   SLICE_MB: ${{ vars.SLICE_MB }}                  # mode slice: dung lượng mỗi lát (MB), mặc định 500
@@ -99,6 +99,9 @@ env:
   SMART_FLASH_MIN: ${{ vars.SMART_FLASH_MIN }}    # Smart route: H.264 từ mức này (phút) trở lên chia song song, mặc định 40
   SMART_FLASH_HEVC: ${{ vars.SMART_FLASH_HEVC }}  # Smart route: đặt 0 để HEVC luôn một job; để trống = HEVC được chia song song
   SMART_FLASH_HEVC_MIN: ${{ vars.SMART_FLASH_HEVC_MIN }}   # Smart route: HEVC từ mức này (phút) trở lên chia song song, mặc định = SMART_FLASH_MIN
+  FLASH_SEG: ${{ vars.FLASH_SEG }}                # đường chia đoạn: độ dài mảnh HLS (giây), mặc định 2. Đặt 4 hoặc 6 thì số file giảm ~2-3 lần (nhớ thử player trước)
+  CHUNK_PUSH_WORKERS: ${{ vars.CHUNK_PUSH_WORKERS }}   # số luồng đẩy đoạn/tệp lên kho enc-work, mặc định 8 (đo: 8 luồng ~177 MB/s, 16 luồng ~294 MB/s)
+  FETCH_GROUPS: ${{ vars.FETCH_GROUPS }}          # số nhóm tải kho enc-work cùng lúc, mặc định 2 (tải xuống >8 luồng thì chậm đi)
 
 jobs:
   # Job 1: tải + mã hóa + kiểm tra + đóng gói. Mỗi video một máy riêng, KHÔNG xếp hàng, chạy song song được.
@@ -136,6 +139,8 @@ jobs:
       needs_decision: ${{ steps.enc.outputs.needs_decision }}
       staged: ${{ steps.chunk.outputs.staged }}   # chỉ tin được khi không phải đợt nhiều file (matrix ghi đè output)
       sliced: ${{ steps.slice.outputs.staged }}   # mode slice: đã chia lát lên kho enc-work
+      films: ${{ steps.chunk.outputs.films }}     # phim lẻ đã chia đoạn: danh sách phim/đoạn cho bchunks + bmerge (khỏi chạy job bplan)
+      chunks: ${{ steps.chunk.outputs.chunks }}
     steps:
       - uses: actions/checkout@v5
 
@@ -257,11 +262,12 @@ jobs:
           if [ -n "$FILE_INDEX" ]; then NFILES=$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import registry as r; print(len(r.event_links()))'); fi
           MAXC=$(( 250 / NFILES )); [ "$MAXC" -le 40 ] || MAXC=40; [ "$MAXC" -ge 1 ] || MAXC=1   # matrix tối đa 256 job cho cả đợt
           # B_SLOTS = max-parallel của bchunks: chia để cả đợt vừa đủ một lượt máy (CHUNK_MIN là độ dài đoạn tối thiểu)
-          python3 scripts/chunkenc.py plan work/input.mp4 --chunk-min "${CHUNK_MIN:-10}" --min-total-min "${CHUNK_MIN_TOTAL:-20}" --max-chunks "$MAXC" --slots "${B_SLOTS:-20}" --films "$NFILES"
-          python3 scripts/chunkenc.py split work/input.mp4   # kiểm khung đầu đoạn; ghi staged=true|false
+          python3 scripts/chunkenc.py plan work/input.mp4 --chunk-min "${CHUNK_MIN:-6}" --min-total-min "${CHUNK_MIN_TOTAL:-20}" --max-chunks "$MAXC" --slots "${B_SLOTS:-20}" --films "$NFILES"
+          # flash-split = split + stage-split trong một tiến trình: tiếng/phụ đề làm NỀN (mỗi tiếng một ffmpeg) trong lúc xẻ hình, kiểm đầu đoạn
+          # và đẩy đoạn lên kho bằng nhiều luồng; ghi staged=true|false (+ films/chunks cho phim lẻ)
+          python3 scripts/chunkenc.py flash-split work/input.mp4 "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           if grep -q '^staged=true' "$GITHUB_OUTPUT"; then
             rm -f work/input.mp4
-            python3 scripts/chunkenc.py stage-split "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           else
             echo "::warning::Không chia đoạn an toàn được: phim này mã hóa bằng một job (nguồn giữ nguyên trên đĩa)"
           fi
@@ -373,7 +379,8 @@ jobs:
     needs: encode
     # Cắt nhanh (copy) hoặc một job: encode không chia đoạn nên bplan chỉ in "0 phim, 0 đoạn" mà vẫn tốn một runner. Bỏ qua.
     # Đợt nhiều file (matrix) giữ nguyên bplan vì output staged của matrix không đại diện cho từng file.
-    if: ${{ !cancelled() && inputs.action == 'add' && (inputs.mode == 'b' || inputs.mode == 'auto' || inputs.mode == 'slice') && needs.encode.result != 'skipped' && (inputs.source_urls != '' || needs.encode.outputs.staged == 'true' || needs.encode.outputs.sliced == 'true') }}
+    # Phim lẻ chia đoạn (flash): job encode tự ghi films/chunks (chunkenc.py flash-split) nên KHÔNG cần bplan (đo thật: 22s + một runner). Mode slice vẫn cần bplan.
+    if: ${{ !cancelled() && inputs.action == 'add' && (inputs.mode == 'b' || inputs.mode == 'auto' || inputs.mode == 'slice') && needs.encode.result != 'skipped' && (inputs.source_urls != '' || needs.encode.outputs.sliced == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -391,13 +398,14 @@ jobs:
         run: python3 scripts/slicecut.py matrix "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
   bchunks:
-    needs: bplan
-    if: ${{ !cancelled() && needs.bplan.result == 'success' && needs.bplan.outputs.chunks != '' && needs.bplan.outputs.chunks != '[]' }}
+    needs: [encode, bplan]
+    # Danh sách đoạn lấy từ bplan (đợt nhiều file); phim lẻ thì bplan bị bỏ qua và lấy thẳng từ job encode.
+    if: ${{ !cancelled() && (needs.bplan.result == 'success' || needs.bplan.result == 'skipped') && (needs.bplan.outputs.chunks || needs.encode.outputs.chunks) != '' && (needs.bplan.outputs.chunks || needs.encode.outputs.chunks) != '[]' }}
     strategy:
       fail-fast: false
       max-parallel: 20
       matrix:
-        c: ${{ fromJSON(needs.bplan.outputs.chunks) }}
+        c: ${{ fromJSON(needs.bplan.outputs.chunks || needs.encode.outputs.chunks) }}
     name: bchunks (${{ matrix.c.vid }} #${{ matrix.c.i }})
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -406,19 +414,19 @@ jobs:
       IDX: ${{ matrix.c.i }}
     steps:
       - uses: actions/checkout@v5
-      - name: Cài FFmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Cài FFmpeg (bản tĩnh, apt nếu lỗi)
+        run: bash scripts/ffmpeg_static.sh
       - name: Mã hóa đoạn (cách B)
         run: python3 scripts/chunkenc.py work "$VID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$IDX" --cap-mbps "${CAP_MBPS:-5}"
 
   bmerge:
-    needs: [bplan, bchunks]
-    if: ${{ !cancelled() && needs.bplan.result == 'success' && needs.bplan.outputs.films != '' && needs.bplan.outputs.films != '[]' }}
+    needs: [encode, bplan, bchunks]
+    if: ${{ !cancelled() && (needs.bplan.result == 'success' || needs.bplan.result == 'skipped') && (needs.bplan.outputs.films || needs.encode.outputs.films) != '' && (needs.bplan.outputs.films || needs.encode.outputs.films) != '[]' }}
     strategy:
       fail-fast: false
       max-parallel: 8
       matrix:
-        film: ${{ fromJSON(needs.bplan.outputs.films) }}
+        film: ${{ fromJSON(needs.bplan.outputs.films || needs.encode.outputs.films) }}
     name: bmerge (${{ matrix.film.vid }})
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -437,14 +445,14 @@ jobs:
           fi
           df -h .
 
-      - name: Cài FFmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Cài FFmpeg (bản tĩnh, apt nếu lỗi)
+        run: bash scripts/ffmpeg_static.sh
 
       - name: Tải các đoạn đã mã hóa
         run: python3 scripts/chunkenc.py fetch-merge "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
       - name: Nối đoạn và dựng HLS
-        run: python3 scripts/chunkenc.py merge --target 2
+        run: python3 scripts/chunkenc.py merge
 
       - name: Gắn sub mới
         if: inputs.sub_ops != '' || inputs.magnet_files != ''
@@ -615,9 +623,11 @@ jobs:
     env:
       PARALLEL_DEPLOY: ${{ vars.PARALLEL_DEPLOY }}
       SPREAD_DEPLOY: ${{ vars.SPREAD_DEPLOY }}        # false = tắt việc né site bận (phim mới chờ khóa site như cũ)
-      UPLOAD_WORKERS: ${{ vars.UPLOAD_WORKERS }}      # số luồng upload file lên Cloudflare Pages, mặc định 4
+      UPLOAD_WORKERS: ${{ vars.UPLOAD_WORKERS }}      # số luồng upload file lên Cloudflare Pages, mặc định 16 (đo: 4-8 luồng ~43 MB/s, 16+ luồng ~85-93 MB/s, không 429)
+      PAGES_BUCKET_MB: ${{ vars.PAGES_BUCKET_MB }}    # cỡ mỗi nhóm file khi upload Cloudflare (MB), mặc định 8
+      VERIFY_SAMPLE: ${{ vars.VERIFY_SAMPLE }}        # 0-1: chỉ HEAD một phần mảnh khi kiểm công khai (vd 0.15); để trống = kiểm hết như cũ
       VERIFY_WORKERS: ${{ vars.VERIFY_WORKERS }}      # số luồng kiểm tra công khai, mặc định 48
-      STAGE_UP_WORKERS: ${{ vars.STAGE_UP_WORKERS }}  # số luồng đẩy gói lên kho tạm, mặc định 4
+      STAGE_UP_WORKERS: ${{ vars.STAGE_UP_WORKERS }}  # số luồng đẩy gói lên kho tạm, mặc định 8
       EARLY_UNLOCK: ${{ vars.EARLY_UNLOCK }}          # true = nhả khóa site ngay sau khi publish kho gói (cần PARALLEL_DEPLOY=true)
       # Đợt nhiều phim mà có phim lỗi: tự đăng phần đã xong (như action=release). Chỉ phim đã vào kho tạm đủ gói mới được đăng.
       RELEASE: ${{ inputs.action == 'release' || (inputs.source_urls != '' && (needs.encode.result == 'failure' || needs.bmerge.result == 'failure' || needs.smerge.result == 'failure')) }}
