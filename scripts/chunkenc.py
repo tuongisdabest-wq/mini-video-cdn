@@ -13,6 +13,9 @@
 
 Lệnh cho GitHub Actions (kho tạm riêng: release 'enc-work', tên file <mã>.<run>-<lần>.<phần>):
   chunkenc.py stage-split <mã> <ver>      đẩy đoạn + side + plan + estimate + thumb + ids lên kho, xóa bản trên đĩa
+  chunkenc.py flash-split <nguồn> <mã> <ver>   split + stage-split trong MỘT tiến trình: tiếng/phụ đề làm NỀN (mỗi tiếng một ffmpeg) trong lúc
+        xẻ hình, kiểm đầu đoạn và đẩy đoạn lên kho bằng nhiều luồng (CHUNK_PUSH_WORKERS, mặc định 8). Đơn phim thì ghi thêm films/chunks
+        vào GITHUB_OUTPUT để workflow bỏ job bplan.
   chunkenc.py work <mã> <ver> <i>         tải đoạn i, mã hóa, đẩy kết quả, xóa đoạn nguồn
   chunkenc.py matrix <ver>                gom mọi phim của lần chạy -> đầu ra chunks/films cho matrix
   chunkenc.py fetch-merge <mã> <ver>      tải đoạn đã mã hóa + side + estimate + thumb về work/
@@ -24,12 +27,14 @@ lệch là dừng. split kiểm khung đầu mỗi đoạn. Nguồn GOP hở (HE
 có thêm phần cuối của đoạn trước làm "gối đầu" (từ một keyframe, plan.json ghi warm[i] = số gói gối đầu); encode giải mã cả phần gối đầu rồi cắt bỏ nó
 bằng trim, và kiểm số khung ra = số gói - warm. Không xẻ được an toàn thì staged=false (đi đường một job).
 Thư mục làm việc: biến WORK (mặc định work)."""
-import argparse, json, math, os, re, shutil, subprocess, sys, time
+import argparse, json, math, os, re, shutil, subprocess, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hls
 
+FLASH_SEG = float(os.environ.get("FLASH_SEG") or 2)   # độ dài mảnh HLS/khoảng keyframe (giây); mặc định 2, site.py ước tính số file theo cùng biến
 WORK = Path(os.environ.get("WORK") or "work")
 CH = WORK / "chunks"
 ENC = WORK / "enc"
@@ -105,6 +110,76 @@ def side_cmd(src, info):
         cmd += ["-c:s", "srt"]
     cmd += ["-map_chapters", "-1", str(WORK / "side.mkv")]
     return cmd, audio, subs
+
+
+class SideJob:
+    """Tiếng + phụ đề -> side.mkv, chạy NỀN trong lúc xẻ hình và đẩy đoạn. Mỗi tiếng một tiến trình ffmpeg (tiếng nào cũng giải mã +
+    đổi AAC một lần như cũ, chỉ là các tiếng chạy cùng lúc thay vì nối đuôi nhau), phụ đề một tiến trình; xong thì ghép copy
+    theo đúng thứ tự cũ (mọi tiếng, rồi mọi phụ đề) nên side.mkv giống cách làm một lệnh. Đo trên runner: 2 tiếng song song nhanh gấp ~1,7 lần."""
+
+    def __init__(self, src, info):
+        self.audio, self.subs, skipped = hls.tracks(info)
+        hls.describe(self.audio, self.subs, skipped)
+        self.has = bool(self.audio or self.subs)
+        self.jobs = []   # [(Popen, out_path, log_file)]
+        if not self.has:
+            return
+        base = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", str(src)]
+        for j, t in enumerate(self.audio):
+            cmd = base + ["-map", f"0:{t.index}"]
+            if t.action == "copy":
+                cmd += ["-c:a:0", "copy"]
+            else:
+                cmd += ["-c:a:0", "aac", "-b:a:0", f"{hls.AUDIO_KBPS}k", "-ac:a:0", "2", "-ar:a:0", "48000"]
+            self._start(cmd, WORK / f"side-a{j}.mkv")
+        if self.subs:
+            cmd = base + [x for t in self.subs for x in ("-map", f"0:{t.index}")] + ["-c:s", "srt"]
+            self._start(cmd, WORK / "side-s.mkv")
+
+    def _start(self, cmd, out):
+        out.unlink(missing_ok=True)
+        cmd = cmd + ["-map_chapters", "-1", str(out)]
+        print("+ (nền)", " ".join(map(str, cmd)), flush=True)
+        log = open(str(out) + ".log", "wb")
+        self.jobs.append((subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT), out, log))
+
+    def kill(self):
+        for pr, out, log in self.jobs:
+            if pr.poll() is None:
+                pr.kill()
+                pr.wait()
+            log.close()
+            out.unlink(missing_ok=True)
+            Path(str(out) + ".log").unlink(missing_ok=True)
+
+    def finish(self):
+        """Chờ các tiến trình nền, ghép thành work/side.mkv. Lỗi thì dừng (như sh(check=True) của cách cũ)."""
+        outs = []
+        for pr, out, log in self.jobs:
+            rc = pr.wait()
+            log.close()
+            logp = Path(str(out) + ".log")
+            txt = logp.read_text(errors="replace")[-1500:] if logp.exists() else ""
+            if txt.strip():
+                print(txt, flush=True)
+            if rc:
+                self.kill()
+                sys.exit(f"::error::ffmpeg làm tiếng/phụ đề ({out.name}) lỗi, mã {rc}")
+            outs.append(out)
+            logp.unlink(missing_ok=True)
+        if not outs:
+            return False
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y"]
+        for o in outs:
+            cmd += ["-i", str(o)]
+        for k in range(len(outs)):
+            cmd += ["-map", str(k)]
+        cmd += ["-c", "copy", "-map_chapters", "-1", str(WORK / "side.mkv")]
+        sh(cmd, check=True)
+        for o in outs:
+            o.unlink(missing_ok=True)
+        return True
+
 
 
 HEAD_SEC = 10      # chỉ đầu đoạn mới rơi khung (khung RASL sau CRA), nên chỉ cần kiểm vài giây đầu
@@ -225,8 +300,8 @@ def cut_cmd(src, v, cuts):
     return cmd
 
 
-def split(src):
-    """Xẻ hình thành đoạn, rồi KIỂM từng đoạn: đoạn nào bắt đầu ở keyframe hở (CRA) làm decoder rơi khung thì xẻ lại đoạn đó
+def _split_video(src):
+    """Phần HÌNH của split (không đụng tới tiếng): trả về (ok, p, info, v, made, warm). Xẻ hình thành đoạn, rồi KIỂM từng đoạn: đoạn nào bắt đầu ở keyframe hở (CRA) làm decoder rơi khung thì xẻ lại đoạn đó
     có thêm phần cuối của đoạn trước (gối đầu, từ một keyframe, tối thiểu WARM_MIN gói; plan.json ghi warm[i]); encode sẽ cắt phần gối đầu đi. Không xẻ lại được
     đúng chỗ thì trả False: phim này phải đi đường một job (nguồn còn trên đĩa nên làm ngay trong job encode, không cần tải lại)."""
     p = json.loads((CH / "plan.json").read_text())
@@ -270,8 +345,17 @@ def split(src):
         p.update(n=1, cuts=[], warm=[0], skip=[0], step=[0.0], fallback=True)
         (CH / "plan.json").write_text(json.dumps(p))
         print(f"::warning::Không xẻ đoạn gối đầu đúng chỗ được (nguồn {v.get('codec_name')} GOP hở): phim này đi đường một job")
-        return False
+        return False, p, info, v, [], []
     p.update(n=len(made), cuts=cuts, warm=warm, skip=skips, step=steps)
+    return True, p, info, v, made, warm
+
+
+def split(src):
+    """Cách cũ (một tiến trình): xẻ hình rồi làm side.mkv tuần tự. flash-split dùng _split_video + tiếng chạy nền."""
+    res = _split_video(src)
+    if not res[0]:
+        return False
+    _, p, info, v, made, warm = res
     sc, audio, subs = side_cmd(src, info)
     if sc:
         sh(sc, check=True)
@@ -390,9 +474,16 @@ def put(paths):
 
 
 def get(names, dest):
+    """Tải nhiều file từ kho tạm: chia nhóm, vài nhóm cùng lúc (FETCH_GROUPS, mặc định 2; gh mỗi nhóm đã tải song song vài file).
+    Đo: tải xuống GitHub lên tới ~400 MB/s ở 8 luồng nhưng tụt còn ~170 ở 16 luồng, nên không đặt cao."""
     Path(dest).mkdir(parents=True, exist_ok=True)
-    for i in range(0, len(names), 10):
-        gh_retry("download", TAG, "-D", str(dest), "--clobber", *[y for n in names[i:i + 10] for y in ("-p", n)])
+    groups_ = [names[i:i + 8] for i in range(0, len(names), 8)]
+    if not groups_:
+        return
+    def one(g):
+        gh_retry("download", TAG, "-D", str(dest), "--clobber", *[y for n in g for y in ("-p", n)])
+    with ThreadPoolExecutor(max(1, min(len(groups_), int(os.environ.get("FETCH_GROUPS") or 2)))) as pool:
+        list(pool.map(one, groups_))
 
 
 def drop(names):
@@ -418,6 +509,92 @@ def cmd_stage_split(vid, ver):
     put([_copy_named(WORK / "ids.json", pre + "ids.json")])
     _cleanup_up()
     print(f"Đã đẩy {len(parts)} đoạn của {vid} lên kho {TAG}")
+
+
+def _push(src, name):
+    """Đẩy MỘT file lên kho với tên `name` bằng liên kết cứng riêng của luồng này (an toàn khi nhiều luồng cùng đẩy)."""
+    tmp = WORK / "up" / f"t{threading.get_ident()}"
+    tmp.mkdir(parents=True, exist_ok=True)
+    dst = tmp / name
+    dst.unlink(missing_ok=True)
+    os.link(src, dst)
+    try:
+        if dst.stat().st_size > MAX_ASSET:
+            sys.exit(f"::error::{name} nặng {dst.stat().st_size / 1e9:.2f} GB, vượt giới hạn 2 GiB của release")
+        gh_retry("upload", TAG, str(dst), "--clobber")
+    finally:
+        dst.unlink(missing_ok=True)
+
+
+def push_many(items, drop_src=False):
+    """items: [(đường dẫn, tên trên kho)]. Đẩy song song; drop_src=True thì xóa file gốc ngay khi đẩy xong (giải phóng đĩa)."""
+    if not items:
+        return
+    workers = max(1, min(len(items), int(os.environ.get("CHUNK_PUSH_WORKERS") or 8)))
+    def one(it):
+        _push(*it)
+        if drop_src:
+            Path(it[0]).unlink(missing_ok=True)
+    with ThreadPoolExecutor(workers) as pool:
+        for f in [pool.submit(one, it) for it in items]:
+            f.result()   # lỗi một file thì ném lỗi: ids.json (dấu "phim đã đủ") chưa được đẩy
+
+
+def _out(**kv):
+    if out := os.environ.get("GITHUB_OUTPUT"):
+        with open(out, "a", encoding="utf-8") as f:
+            for k, v in kv.items():
+                f.write(f"{k}={v}\n")
+
+
+def cmd_flash_split(src, vid, ver):
+    """split + stage-split trong một tiến trình, có chồng việc: tiếng/phụ đề làm nền (CPU) song song với xẻ hình + kiểm đầu đoạn +
+    đẩy đoạn (mạng). Đo thật trước đây: tiếng 269s chạy TRƯỚC rồi đẩy 13 đoạn tuần tự 190s (33 MB/s một luồng) = 492s cho cả job."""
+    t0 = time.time()
+    CH.mkdir(parents=True, exist_ok=True)
+    side = SideJob(src, hls.probe(src))
+    try:
+        ok, p, info, v, made, warm = _split_video(src)
+    except BaseException:
+        side.kill()
+        raise
+    t_cut = time.time() - t0
+    if not ok:
+        side.kill()
+        _out(staged="false")
+        return False
+    pre = f"{vid}.{ver}."
+    t1 = time.time()
+    try:
+        ensure_release()
+        push_many([(c, pre + c.name) for c in sorted(CH.glob("c*.mp4"))], drop_src=True)
+    except BaseException:   # đẩy lỗi: dừng tiếng chạy nền rồi báo lỗi như cũ
+        side.kill()
+        raise
+    t_push = time.time() - t1
+    t2 = time.time()
+    has = side.finish()
+    t_wait = time.time() - t2
+    p.update(has_side=has, width=v.get("width"), height=v.get("height"))
+    (CH / "plan.json").write_text(json.dumps(p))
+    ids = {"file_index": os.environ.get("FILE_INDEX", ""), "video_id": vid, "src_name": os.environ.get("SRC_NAME", "")}
+    (WORK / "ids.json").write_text(json.dumps(ids, ensure_ascii=False), encoding="utf-8")
+    extra = [(WORK / "side.mkv", "side.mkv"), (CH / "plan.json", "plan.json"), (WORK / "estimate.json", "estimate.json"),
+             (WORK / "thumb.jpg", "thumb.jpg")]
+    push_many([(a, pre + b) for a, b in extra if a.exists()])
+    push_many([(WORK / "ids.json", pre + "ids.json")])   # sau cùng: có ids.json nghĩa là phim đã đủ
+    shutil.rmtree(WORK / "up", ignore_errors=True)
+    n = len(made)
+    print(f"ĐO flash-split: xẻ + kiểm {t_cut:.0f}s (tiếng chạy nền), đẩy {n} đoạn {t_push:.0f}s, chờ tiếng thêm {t_wait:.0f}s, "
+          f"đẩy phần còn lại {time.time() - t2 - t_wait:.0f}s, tổng {time.time() - t0:.0f}s")
+    print(f"Đã xẻ {n} đoạn" + (f" (gối đầu: {warm})" if any(warm) else ", kiểm khung đầu đoạn đạt")
+          + (", tiếng/phụ đề ra side.mkv" if has else ", phim không có tiếng/phụ đề") + f"; đã đẩy lên kho {TAG}")
+    films = chunks = ""
+    if not os.environ.get("FILE_INDEX"):   # phim lẻ: job encode tự đưa danh sách đoạn cho bchunks/bmerge, khỏi chạy job bplan
+        films = json.dumps([{"f": ids["file_index"], "vid": vid, "src": ids["src_name"], "n": n}], ensure_ascii=False)
+        chunks = json.dumps([{"vid": vid, "i": i, "f": ids["file_index"]} for i in range(n)])
+    _out(staged="true", films=films, chunks=chunks)
+    return True
 
 
 def _copy_named(src, name):
@@ -523,9 +700,9 @@ def main():
     c = sp.add_parser("encode")
     c.add_argument("index", type=int)
     c.add_argument("--cap-mbps", type=float, default=8.0)
-    c.add_argument("--target", type=float, default=2.0)
+    c.add_argument("--target", type=float, default=FLASH_SEG)
     d = sp.add_parser("merge")
-    d.add_argument("--target", type=float, default=2.0)
+    d.add_argument("--target", type=float, default=FLASH_SEG)
     e = sp.add_parser("stage-split")
     e.add_argument("video_id")
     e.add_argument("version")
@@ -534,7 +711,11 @@ def main():
     f.add_argument("version")
     f.add_argument("index", type=int)
     f.add_argument("--cap-mbps", type=float, default=8.0)
-    f.add_argument("--target", type=float, default=2.0)
+    f.add_argument("--target", type=float, default=FLASH_SEG)
+    fs = sp.add_parser("flash-split")
+    fs.add_argument("input")
+    fs.add_argument("video_id")
+    fs.add_argument("version")
     g = sp.add_parser("matrix")
     g.add_argument("version")
     h = sp.add_parser("fetch-merge")
@@ -554,6 +735,8 @@ def main():
         if out := os.environ.get("GITHUB_OUTPUT"):
             with open(out, "a") as f:
                 f.write(f"staged={'true' if ok else 'false'}\n")
+    elif x.cmd == "flash-split":
+        cmd_flash_split(x.input, x.video_id, x.version)
     elif x.cmd == "stage-split":
         cmd_stage_split(x.video_id, x.version)
     elif x.cmd == "work":

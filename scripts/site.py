@@ -17,7 +17,7 @@ from smartroute import video_mbps
 
 MAX_FILE = 25 * 1024 * 1024   # giới hạn Cloudflare Pages
 MAX_FILES = 20000             # giới hạn Cloudflare Pages Free
-PART = int(os.environ.get("PART_BYTES") or 1_900_000_000)     # GitHub Release: mỗi file phải dưới 2 GiB
+PART = int(os.environ.get("PART_BYTES") or 400_000_000)       # GitHub Release: mỗi file phải dưới 2 GiB. Nhỏ thì nhiều phần => đẩy/tải song song nhiều luồng (đo: 2 luồng ~66 MB/s, 8 luồng ~177 MB/s); gói cũ phần to vẫn đọc bình thường
 RESERVE = int(os.environ.get("RESERVE_BYTES") or 2_000_000_000)  # đĩa dự phòng
 # tên gói: <id>.<run>-<lần>.<i>of<n>.tar ; gói cũ: <id>.tar
 NAME = re.compile(r"^([a-z0-9-]+)(?:\.(\d+)-(\d+)\.(\d+)of(\d+))?\.tar$")
@@ -80,6 +80,7 @@ def capacity(msg):
 STORE = re.compile(r"^hls-store(?:-(\d+))?$")
 SITE_FILES = 19000   # chừa dự phòng dưới 20.000
 TEST_SITE = 99       # site cuối, dành riêng cho video test của HLS Segment Lab (cuta-NNN / cutb-NNN)
+FLASH_SEG = float(os.environ.get("FLASH_SEG") or 2)   # độ dài mảnh HLS (giây) của đường chia đoạn song song (mode b / route flash); chunkenc.py dùng cùng biến
 MAX_SITES = TEST_SITE - 1   # 100 dự án Pages: 1 hub + 1 site test + tối đa 98 site phim thật
 
 def is_test(vid):
@@ -208,8 +209,8 @@ def estimate_new():
     seg_len, n_video, muxed = 6, 1, False   # auto chỉ tạo 1 mức hình
     if mode in ("cut-a", "cut-b"):   # mảnh 2 giây, tiếng gộp trong mảnh hình (seg_lab.py)
         seg_len, muxed = 2, True
-    elif mode == "b":   # mảnh 2 giây (chunkenc.py -> fastcut --seg 2), tiếng gộp nếu chỉ có 1 tiếng
-        seg_len, muxed = 2, MUX_AUDIO and len(t_audio) == 1
+    elif mode == "b":   # mảnh FLASH_SEG giây (chunkenc.py -> fastcut --seg), tiếng gộp nếu chỉ có 1 tiếng
+        seg_len, muxed = FLASH_SEG, MUX_AUDIO and len(t_audio) == 1
     elif fast:   # cùng cách chọn độ dài mảnh và gộp tiếng như fastcut.py
         avg = Path("work/input.mp4").stat().st_size / max(dur, 1)
         seg_len = pick_seg(avg)
@@ -217,6 +218,16 @@ def estimate_new():
     streams = n_video + (0 if muxed else n_audio)
     # phụ đề chỉ có 1 file .vtt + 1 playlist, không chia mảnh
     new_files = (int(dur / seg_len) + 4) * streams + 2 * n_sub + 10
+    flash_min = float(os.environ.get("SMART_FLASH_MIN") or 40)
+    if mode == "auto" and dur >= flash_min * 60:
+        # Smart route (chạy SAU bước này) có thể chọn flash: HLS mảnh FLASH_SEG giây, nhiều file hơn hẳn mảnh 6s ở trên.
+        # Run thật: ước tính 3757 file, thực tế 11217 (3 luồng x 3735 mảnh) nên choose() xếp phim vào site đã gần đầy.
+        # Lấy mức cao hơn của hai đường để chọn site không bao giờ thiếu chỗ.
+        f_muxed = MUX_AUDIO and len(t_audio) == 1
+        flash_files = (int(dur / FLASH_SEG) + 4) * (n_video + (0 if f_muxed else n_audio)) + 2 * n_sub + 10
+        if flash_files > new_files:
+            print(f"Ước tính theo route flash (mảnh {FLASH_SEG:g} giây): {flash_files} file (đường cắt nhanh: {new_files})")
+            new_files = flash_files
     print(f"Ước tính số file của video mới: {new_files} (mảnh {seg_len} giây{', tiếng gộp vào hình' if muxed else ''})")
     return new, new_files, fast
 
@@ -722,7 +733,7 @@ def stage_up(vid, ver):
             ("title", "TITLE"), ("category", "CATEGORY"), ("album", "ALBUM"), ("src_name", "SRC_NAME"))},
             ensure_ascii=False), encoding="utf-8")
         ups.append(str(label_out))
-    with ThreadPoolExecutor(max_workers=max(1, int(os.environ.get("STAGE_UP_WORKERS") or 4))) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, int(os.environ.get("STAGE_UP_WORKERS") or 8))) as pool:
         list(pool.map(lambda f: gh("upload", STAGE, f, "--clobber"), ups))   # lỗi một file thì ném lỗi, estimate.json chưa được đẩy
     gh("upload", STAGE, str(est_out), "--clobber")   # đẩy sau cùng: có file này nghĩa là gói đã đủ
     if os.environ.get("BATCH_ID"):   # chỉ báo ready khi gói đã nằm đủ trên kho tạm

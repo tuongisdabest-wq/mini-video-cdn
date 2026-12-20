@@ -26,7 +26,9 @@ API = os.environ.get("CF_API_BASE", "https://api.cloudflare.com/client/v4")
 SPECIAL = {"_headers", "_redirects", "_routes.json", "_worker.js", "_worker.bundle"}
 SKIP_DIRS = {".git", "node_modules", ".wrangler", "functions"}
 MAX_FILES, MAX_FILE = 20000, 25 * 1024 * 1024
-BUCKET_BYTES, BUCKET_FILES = 40 * 1024 * 1024, 2000   # wrangler: 50 MiB / 5000; chừa đệm vì base64 phình 4/3
+BUCKET_BYTES = int(float(os.environ.get("PAGES_BUCKET_MB") or 8) * 1024 * 1024)   # wrangler: 50 MiB / 5000; chừa đệm vì base64 phình 4/3. Đo: nhóm 5-10 MB x 16-32 luồng ~85-93 MB/s, nhóm 40 MB chỉ có ~11 nhóm nên ~43 MB/s
+BUCKET_FILES = 2000
+UPLOAD_WORKERS_DEFAULT = 16   # đo: 4-8 luồng ~43 MB/s, 16+ luồng ~85-93 MB/s, không lỗi 429; ~55 MB RAM mỗi luồng nên 16 luồng ~1 GB (runner 16 GB)
 MIME = {".m3u8": "application/vnd.apple.mpegurl", ".m4s": "video/mp4", ".ts": "video/mp2t",
         ".vtt": "text/vtt; charset=utf-8", ".mp4": "video/mp4", ".json": "application/json", ".js": "application/javascript"}
 
@@ -178,7 +180,7 @@ def deploy(a):
                     "base64": True} for h, p in bucket]
         call("POST", f"{API}/pages/assets/upload", jwt, payload)
         return len(bucket)
-    workers = max(1, min(int(os.environ.get("UPLOAD_WORKERS") or 4), len(bks)))
+    workers = max(1, min(int(os.environ.get("UPLOAD_WORKERS") or UPLOAD_WORKERS_DEFAULT), len(bks)))
     with ThreadPoolExecutor(workers) as pool:   # lỗi một nhóm thì ném lỗi, deploy.sh rơi về đường cũ như trước
         up = sum(pool.map(put, bks))
     print(f"Đã upload {up} file mới ({len(bks)} nhóm, {workers} luồng song song, {time.time() - t1:.1f}s)")

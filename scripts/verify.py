@@ -81,6 +81,23 @@ def head_all(urls, rounds=4, workers=int(os.environ.get("VERIFY_WORKERS") or 48)
     return bad
 
 
+def pick_sample(urls, frac):
+    """VERIFY_SAMPLE (0-1, mặc định tắt = HEAD mọi mảnh): chỉ HEAD một phần mảnh. Luôn giữ 10 mảnh đầu + 10 mảnh cuối của MỖI thư mục luồng
+    (mất file thường mất ở đầu/cuối lô upload), mọi file không phải mảnh hình/tiếng (vtt...), và cứ mỗi k mảnh lấy một. Phim ngắn (<200 mảnh) kiểm hết."""
+    if not 0 < frac < 1 or len(urls) < 200:
+        return urls
+    step = max(2, round(1 / frac))
+    keep, by_dir = set(), {}
+    for i, u in enumerate(urls):
+        path = u.split("?")[0]
+        if i % step == 0 or not path.endswith((".m4s", ".ts", ".mp4")):
+            keep.add(u)
+        by_dir.setdefault(path.rsplit("/", 1)[0], []).append(u)
+    for lst in by_dir.values():
+        keep.update(lst[:10] + lst[-10:])
+    return [u for u in urls if u in keep]
+
+
 def peek(url, n=16):
     """Đọc vài byte đầu rồi đóng (Pages bỏ qua Range và trả cả file)."""
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "vcdn-verify/1"}), timeout=30) as r:
@@ -315,8 +332,11 @@ def main():
     if not is_http:
         ok_decode = False if errs else decode(ff_in, dur, full)
     elif not errs:
+        total = len(pending)
+        pending = pick_sample(pending, float(os.environ.get("VERIFY_SAMPLE") or 0))
         bad = head_all(pending)
-        info.append(f"- Mảnh: {len(pending) - len(bad)}/{len(pending)} tải được (HEAD)")
+        info.append(f"- Mảnh: {len(pending) - len(bad)}/{len(pending)} tải được (HEAD)"
+                    + (f", lấy mẫu từ {total} mảnh (VERIFY_SAMPLE)" if len(pending) < total else ""))
         errs += [f"{u.split('/videos/')[-1]}: {why}" for u, why in list(bad.items())[:10]]
         if len(bad) > 10:
             errs.append(f"... và {len(bad) - 10} mảnh lỗi khác")
