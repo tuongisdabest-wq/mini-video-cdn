@@ -548,6 +548,39 @@ def catalog(sites=None):
                            "master": f"https://{host}/videos/{vid}/{v['version']}/master.m3u8"}
     return videos
 
+def dash_post(url, data, ctype):
+    """POST lên Worker dashboard bằng mật khẩu dashboard; lỗi mạng/5xx/429 thử lại, lỗi 4xx khác thì ném ngay."""
+    req = urllib.request.Request(url, data=data, method="POST", headers={
+        "Authorization": f"Bearer {os.environ['DASH_PASSWORD']}", "content-type": ctype, "User-Agent": "vcdn-runner"})
+    for i in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        except OSError as e:
+            if i == 3 or getattr(e, "code", 500) < 429:
+                raise
+            time.sleep(2 ** i)
+
+def sens_push(sens, thumbs, fresh):
+    """Phim loại sensitive (nhãn 0001) không có trong trang công khai: danh sách và ảnh bìa đẩy vào kho riêng của dashboard.
+    Trả về địa chỉ dashboard (để trang công khai hiện nút 0001), hoặc "" khi chưa cấu hình dashboard và cũng không có phim loại này.
+    Có phim sensitive mà không đẩy được thì DỪNG, để không đăng phim ra trang công khai mà mất danh sách."""
+    configured = os.environ.get("DASH_PASSWORD") and (os.environ.get("DASH_URL") or (
+        os.environ.get("CLOUDFLARE_ACCOUNT_ID") and os.environ.get("CLOUDFLARE_API_TOKEN")))
+    if not configured:
+        if sens:
+            fail("Có phim loại sensitive nhưng thiếu DASH_PASSWORD hoặc DASH_URL để cất vào dashboard. Dừng, không đăng ra trang công khai")
+        return ""
+    from fetch import dash_base
+    base = dash_base()
+    res = dash_post(f"{base}/api/runner/sens", json.dumps({"videos": sens, "fresh": sorted(fresh)}, ensure_ascii=False).encode(),
+                    "application/json")
+    for vid in res.get("need", []):   # ảnh còn thiếu (hoặc vừa đổi) trong kho riêng
+        if vid in thumbs:
+            dash_post(f"{base}/api/runner/sthumb/{vid}", Path(thumbs[vid]).read_bytes(), "image/jpeg")
+    print(f"Kho riêng dashboard: {len(sens)} video, gửi {sum(1 for v in res.get('need', []) if v in thumbs)} ảnh")
+    return base
+
 def hub():
     """Trang chính: một danh sách gộp video của mọi site, thêm tên, loại, thumbnail."""
     out = Path("hub")
@@ -569,6 +602,7 @@ def hub():
     except OSError:   # lần đầu, dự án chính chưa tồn tại
         base = ""
     (out / "thumbs").mkdir(exist_ok=True)
+    sthumbs = {}   # ảnh phim loại sensitive: KHÔNG vào trang công khai
     for vid, v in videos.items():
         label = labels.get(vid, {})
         v.update(title=label.get("title", vid), category=label.get("category", "normal"),
@@ -580,16 +614,27 @@ def hub():
                 cached.parent.mkdir(exist_ok=True)
                 meta.gh("download", have[f"thumb-{vid}.jpg"], "-p", f"thumb-{vid}.jpg", "-O",
                         str(cached), "--clobber")
-            shutil.copy(cached, out / "thumbs" / f"{vid}.jpg")
-            v["thumb"] = f"{base}thumbs/{vid}.jpg"
+            if v["category"] == "sensitive":
+                sthumbs[vid] = cached
+                v["sthumb"] = True
+            else:
+                shutil.copy(cached, out / "thumbs" / f"{vid}.jpg")
+                v["thumb"] = f"{base}thumbs/{vid}.jpg"
     (out / "catalog/cat").mkdir(parents=True, exist_ok=True)
     def write(path, items):
         (out / path).write_text(json.dumps({"videos": items}, ensure_ascii=False, indent=1), encoding="utf-8")
-    write("catalog/index.json", videos)
+    sens = {k: v for k, v in videos.items() if v["category"] == "sensitive"}
+    public = {k: v for k, v in videos.items() if k not in sens}
+    write("catalog/index.json", public)
     (out / "catalog/sites.json").write_text(json.dumps({"sites": sites}))
     for cat in meta.CATS:
-        write(f"catalog/cat/{cat}.json", {k: v for k, v in videos.items() if v["category"] == cat})
-    print(f"Trang chính: {len(videos)} video")
+        if cat != "sensitive":   # loại sensitive không có file công khai
+            write(f"catalog/cat/{cat}.json", {k: v for k, v in public.items() if v["category"] == cat})
+    fresh = ({os.environ.get("VIDEO_ID", "")} | set(batch_ids())) & set(sens)
+    dash = sens_push(sens, sthumbs, fresh)   # phải xong trước khi trang công khai được deploy
+    if dash:   # trang công khai chỉ cần địa chỉ này để hiện nút 0001 (đăng nhập bằng mật khẩu dashboard)
+        (out / "catalog/cfg.json").write_text(json.dumps({"dash": dash}))
+    print(f"Trang chính: {len(public)} video công khai, {len(sens)} video riêng (0001)")
 
 def backfill():
     """Chụp bù ảnh cho phim cũ, đọc thẳng từ URL công khai (không tải .tar)."""

@@ -9,6 +9,8 @@ import json, os, re, secrets, shutil, socket, subprocess, sys, time, urllib.requ
 from collections import deque
 from pathlib import Path
 
+import sublang
+
 WORK = Path("work")
 OUT = WORK / "input.mp4"
 FILES_MARK = "VCDN_MAGNET_FILES"   # danh sách file của torrent
@@ -320,6 +322,22 @@ def download(torrent, f, budget, extra=()):
 
 # ---------------------------------------------------------------- điểm vào
 
+def keep_vi_en(extra):
+    """Chỉ tải sub rời tiếng Việt/Anh. Sub ngoài phạm vi ngôn ngữ chỉ ghi log (không phải lỗi); sub không rõ ngôn ngữ
+    (tên file mơ hồ) bị bỏ kèm cảnh báo. Việc ghép sub vào đúng video/tập đã làm trước đó ở dashboard, nên đây
+    KHÔNG báo lỗi kiểu 'không ghép được'."""
+    keep = []
+    for x in extra:
+        code, why = sublang.from_path(x["path"])
+        if code:
+            keep.append(x)
+        elif "bị lọc" in why:
+            print(f"  LỌC sub {Path(x['path']).name[:100]}: {why}", flush=True)
+        else:
+            print(f"::warning title=Bỏ qua sub::{Path(x['path']).name[:100]}: {why}", flush=True)
+    return keep
+
+
 def run(src, wanted="", get_torrent=None, list_only=False):
     """Trả về (tên file, số byte). list_only: chỉ in danh sách file."""
     began = time.time()
@@ -337,6 +355,7 @@ def run(src, wanted="", get_torrent=None, list_only=False):
     f = pick(files, wanted)
     ids = {int(x) for x in subs.split(",") if x.strip().isdigit()}
     extra = [x for x in files if x["i"] in ids and x["path"].lower().endswith(SUB_EXT) and 0 < x["size"] <= 5_000_000]
+    extra = keep_vi_en(extra)
     shutil.rmtree(SUBS, ignore_errors=True)
     size, maxb = f["size"], int(os.environ.get("MAX_SOURCE_BYTES") or 30_000_000_000)
     print(f"Chọn file số {f['i']}: {f['path'][:120]} ({size / 1e6:.0f} MB)", flush=True)

@@ -70,6 +70,18 @@ class Route(unittest.TestCase):
             hls.duration_of = orig
         self.assertEqual(d["route"], "copy")
 
+    def test_slice_route_off_by_default_and_threshold(self):
+        orig = hls.duration_of
+        hls.duration_of = lambda info: 90 * 60.0
+        try:
+            run = lambda **env: smartroute.decide(self.info["h264"], str(self.tmp / "h264.mp4"), {"CAP_MBPS": "1000", **env})["route"]
+            self.assertEqual(run(), "copy")
+            self.assertEqual(run(SMART_SLICE_MIN="0"), "copy")
+            self.assertEqual(run(SMART_SLICE_MIN="60"), "slice")
+            self.assertEqual(run(SMART_SLICE_MIN="120"), "copy")
+        finally:
+            hls.duration_of = orig
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

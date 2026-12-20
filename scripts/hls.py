@@ -16,6 +16,8 @@ import json, math, os, re, shutil, subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import sublang
+
 AUDIO_KBPS = 192
 SEG_TRY = [6, 4, 3, 2]  # giây, thử từ dài đến ngắn
 # Mảnh nhắm tới dưới ~4 MB: Pages không có Range nên player phải tải trọn mảnh mới phát/tua được.
@@ -174,6 +176,11 @@ def tracks(info):
             ns += 1
             if os.environ.get("NO_SUBS") == "true":   # dashboard: "Bỏ sub có sẵn trong file"
                 continue
+            code, why = sublang.from_tag(tags.get("language"))   # chỉ giữ tiếng Việt và tiếng Anh, thiếu thẻ thì không đoán
+            if not code:
+                skipped.append(f"phụ đề #{ns} ({codec}): {why}")
+                continue
+            lang = code   # chuẩn hóa vie/Vietnamese/vi-VN -> vi, eng/English/en-US -> en
             if codec in IMAGE_SUBS:
                 skipped.append(f"phụ đề #{ns} ({IMAGE_SUBS[codec]}, {lang or 'không rõ ngôn ngữ'}): "
                                "phụ đề dạng ảnh, KHÔNG chuyển được sang WebVTT nên bị bỏ")
@@ -200,6 +207,10 @@ def tracks(info):
         first = (next((t for t in audio if t.lang and t.lang.split("-")[0] == DEFAULT_AUDIO_LANG), None)
                  or next((t for t in audio if t.src_default), None) or audio[0])
         first.default = True
+    subs.sort(key=lambda t: (sublang.rank(t.lang), t.forced))   # Việt trước Anh; bản đủ trước bản forced (sort ổn định)
+    i = sublang.pick_default([(t.lang, t.forced) for t in subs])
+    if i is not None:
+        subs[i].default = True   # mặc định: tiếng Việt, không có thì tiếng Anh
     return audio, subs, skipped
 
 
@@ -452,7 +463,8 @@ def write_master(out, renditions, audio, subs, muxed=False):
         a = [f'TYPE=SUBTITLES,GROUP-ID="subs",NAME="{t.name}"']
         if t.lang:
             a.append(f'LANGUAGE="{t.lang}"')
-        a += ["DEFAULT=NO", "AUTOSELECT=YES", f"FORCED={'YES' if t.forced else 'NO'}", f'URI="{t.dir}/index.m3u8"']
+        a += [f"DEFAULT={'YES' if t.default else 'NO'}", "AUTOSELECT=YES", f"FORCED={'YES' if t.forced else 'NO'}",
+              f'URI="{t.dir}/index.m3u8"']
         lines.append("#EXT-X-MEDIA:" + ",".join(a))
     a_peak = max((s["peak"] for s in ast.values()), default=0)
     a_avg = max((s["avg"] for s in ast.values()), default=0)
@@ -480,8 +492,12 @@ def describe(plan_audio, plan_subs, skipped):
         print(f"  Tiếng {i}: [{t.lang or 'không rõ ngôn ngữ'}] \"{t.name}\" {t.note}"
               f"{' (MẶC ĐỊNH)' if t.default else ''} -> {t.dir}")
     for i, t in enumerate(plan_subs, 1):
-        print(f"  Phụ đề {i}: [{t.lang or 'không rõ ngôn ngữ'}] \"{t.name}\" {t.note} -> {t.dir}")
+        print(f"  Phụ đề {i}: [{t.lang or 'không rõ ngôn ngữ'}] \"{t.name}\" {t.note}"
+              f"{' (MẶC ĐỊNH)' if t.default else ''} -> {t.dir}")
     for s in skipped:
+        if "bị lọc do ngôn ngữ ngoài phạm vi" in s:   # lọc theo chính sách, không phải lỗi: chỉ ghi log, không tạo cảnh báo
+            print(f"  LỌC: {s}")
+            continue
         print(f"  BỎ QUA: {s}")
         print(f"::warning title=Bỏ qua luồng::{s}")
 

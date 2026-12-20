@@ -189,7 +189,11 @@ def deploy(a):
     body, ctype = multipart({"manifest": json.dumps(manifest), "branch": a.branch}, files)
     res = call("POST", f"{API}/accounts/{acct}/pages/projects/{a.project}/deployments", tok, body, ctype)
     print(f"Deploy xong trong {time.time() - t0:.1f}s")
-    print(f"DEPLOY_URL={(res or {}).get('url', '')}")
+    url = (res or {}).get("url", "")
+    print(f"DEPLOY_URL={url}")
+    if url and os.environ.get("GITHUB_ENV"):   # để bước verify so sánh URL deployment riêng với domain ổn định khi gặp 404
+        with open(os.environ["GITHUB_ENV"], "a") as f:
+            f.write(f"DEPLOY_URL={url}\n")
 
 
 def verify_hashes(a):

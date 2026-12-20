@@ -5,15 +5,17 @@
 
 Chất lượng: GIỮ CHẤT LƯỢNG GỐC, trần cố định 1080p (theo cạnh ngắn, không upscale) và trần bitrate hình CAP_MBPS (mặc định 5).
 Không còn lựa chọn 720p/1080p. Nguồn cao hơn 1080p tự hạ xuống 1080p; hình nặng hơn CAP_MBPS tự mã hóa xuống trần đó.
-Đầu vào (biến môi trường): CAP_MBPS (mặc định 5), ON_REENCODE, SMART_SHORT_MIN (20), SMART_FLASH_MIN (40),
+Đầu vào (biến môi trường): CAP_MBPS (mặc định 5), ON_REENCODE, SMART_SLICE_MIN (mặc định 0 = tắt), SMART_SHORT_MIN (20), SMART_FLASH_MIN (40),
 SMART_FLASH_HEVC (mặc định bật, đặt 0 để HEVC luôn đi một job), SMART_FLASH_HEVC_MIN (mặc định = SMART_FLASH_MIN).
-Đầu ra: work/smartplan.json, step output route = copy | flash | single, và một dòng log 'VCDN_SMARTROUTE {json}' cho dashboard.
+Đầu ra: work/smartplan.json, step output route = copy | slice | flash | single, và một dòng log 'VCDN_SMARTROUTE {json}' cho dashboard.
 
   copy    chạy fastcut (copy nếu được; không được thì theo on_reencode: ask / auto / skip)
+  slice   cắt HLS song song nhiều máy (slicecut.py), không mã hóa lại. Chỉ chọn khi copy được và SMART_SLICE_MIN > 0 (mặc định tắt);
+          phim nhỏ hoặc không chia an toàn được thì job encode tự lùi về cắt nhanh như copy
   flash   mã hóa song song nhiều máy (cách B: chunkenc.py). Không chia an toàn được thì tự lùi về single trong job encode
   single  một job: transcode.py --preset veryfast, trần CAP_MBPS
 
-Quy tắc, xét từ trên xuống:
+Quy tắc, xét từ trên xuống (slice là nhánh con của quy tắc 2):
   0. nguồn hỏng                                                  -> dừng, mã 3
   1. không copy được vì lý do KHÁC chiều cao (codec, profile, 10-bit, xen kẽ...) mà on_reencode != auto
                                                                   -> copy (fastcut dừng, báo 'Cần quyết định' hoặc bỏ qua theo on_reencode)
@@ -30,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hls
 from hls import BadInput, Unsuitable
 
-LABEL = {"copy": "Cắt nhanh", "flash": "Siêu tốc", "single": "Một job"}
+LABEL = {"copy": "Cắt nhanh", "flash": "Siêu tốc", "single": "Một job", "slice": "Cắt song song"}
 MAX_HEIGHT = 1080   # trần cố định theo cạnh ngắn (hls.check cho dung sai +16 px)
 REENCODE_X = 4.4   # như fastcut.py: tốc độ mã hóa so với thời gian thực, chỉ là gần đúng
 
@@ -78,6 +80,9 @@ def decide(info, path, env=os.environ):
         route, why = "copy", f"không copy được ({blockers[0]['detail']}): làm theo on_reencode={reencode}"
     elif copy_ok and mbps <= cap:
         route, why = "copy", f"copy được, hình {mbps:.1f} Mbps <= {cap:g} Mbps: giữ nguyên chất lượng gốc, nhanh nhất"
+        slice_min = fenv(env, "SMART_SLICE_MIN", 0)
+        if slice_min > 0 and dur_min >= slice_min:
+            route, why = "slice", f"{why}; phim dài {dur_min:.0f} phút nên chia lát cắt HLS song song nhiều máy"
     else:
         if tall:
             need = f"nguồn {w}x{h} cao hơn trần {MAX_HEIGHT}p: hạ xuống {MAX_HEIGHT}p, mã hóa lại (trần {cap:g} Mbps)"
@@ -97,7 +102,7 @@ def decide(info, path, env=os.environ):
             route, why = "single", f"{need}; một job đơn giản và ít lỗi"
 
     maxrate = int(max(500, (cap - 0.2) / 1.25 * 1000))
-    if route == "copy":
+    if route in ("copy", "slice"):
         size = Path(path).stat().st_size * 1.06
         minutes = max(1, round(dur_min / 40))   # copy: chủ yếu chờ tải + đóng gói, thô
     else:

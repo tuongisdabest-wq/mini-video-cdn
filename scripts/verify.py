@@ -99,6 +99,47 @@ def wait(url, tries=100):   # hỏi mỗi 1,5s (trước 5s x 30): playlist thư
     sys.exit(f"Không tải được playlist: {url}")
 
 
+RETRY_S = float(os.environ.get("VERIFY_RETRY_S") or 60)   # tổng thời gian thử lại một playlist/init/mảnh đầu bị 404/5xx
+
+
+def retry(fn, url, is_http, warns, label):
+    """fn(url); với URL công khai thì 404/5xx/lỗi mạng được thử lại tới RETRY_S giây (file vừa deploy có thể chưa lan
+    truyền xong; trước đây chỉ master được chờ, playlist con chỉ thử đúng một lần). Hết hạn vẫn lỗi thì ném lỗi như cũ.
+    Nếu phải thử lại mới được thì ghi CẢNH BÁO (kèm số giây): đó là bằng chứng lan truyền chậm, không bị giấu."""
+    t0, delay, first = time.time(), 2.0, None
+    while True:
+        try:
+            out = fn(url)
+            if first:
+                warns.append(f"{label}: lần đầu {first}, tải được sau {time.time() - t0:.0f}s (file mới deploy chưa lan truyền xong)")
+            return out
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:   # HTTPError là con của URLError
+            code = getattr(e, "code", None)
+            if not (is_http and (code is None or code in (404, 429, 500, 502, 503, 504))) or time.time() - t0 >= RETRY_S:
+                raise
+            first = first or (f"HTTP {code}" if code else type(e).__name__)
+        time.sleep(delay)
+        delay = min(delay * 1.5, 8)
+
+
+def diag(url):
+    """Chẩn đoán lỗi 404: hỏi CÙNG đường dẫn trên URL deployment riêng (biến DEPLOY_URL). Hai URL khác nhau là manh mối
+    (alias/lan truyền), không tự chứng minh nguyên nhân; cả hai cùng 404 thì nghi manifest/upload/cấu trúc gói."""
+    base = (os.environ.get("DEPLOY_URL") or "").rstrip("/")
+    u, b = urlsplit(url), urlsplit(base)
+    if not base or u.netloc == b.netloc:
+        return ""
+    try:
+        req = urllib.request.Request(f"{base}{u.path}", headers={"User-Agent": "vcdn-verify/1"}, method="HEAD")
+        with urllib.request.urlopen(req, timeout=30) as r:
+            code = r.status
+    except urllib.error.HTTPError as e:
+        code = e.code
+    except Exception as e:   # noqa: BLE001
+        return f" [URL deployment {b.netloc}: lỗi {type(e).__name__}]"
+    return f" [cùng đường dẫn trên URL deployment {b.netloc}: HTTP {code}]"
+
+
 def attrs(line):
     return {k: v.strip('"') for k, v in ATTR.findall(line.split(":", 1)[1])}
 
@@ -119,9 +160,9 @@ def parse_master(text):
 def check_media(url, is_http, errs, warns, label, pending):
     """Kiểm tra một media playlist cùng init và mảnh. Trả về tổng thời lượng."""
     try:
-        _, h, body = get(url)
+        _, h, body = retry(get, url, is_http, warns, label)
     except Exception as e:
-        errs.append(f"{label}: không tải được playlist ({e})")
+        errs.append(f"{label}: không tải được playlist ({e}){diag(url) if is_http else ''}")
         return 0
     text = body.decode(errors="replace")
     if not text.startswith("#EXTM3U"):
@@ -148,23 +189,23 @@ def check_media(url, is_http, errs, warns, label, pending):
     kinds = {Path(urlparse(s).path).suffix for s in segs}
     if m:
         try:
-            _, ih, ib = get(urljoin(url, m.group(1)))
+            _, ih, ib = retry(get, urljoin(url, m.group(1)), is_http, warns, f"{label} init")
             if ib[4:8] != b"ftyp":
                 errs.append(f"{label}: init segment không phải MP4 (thiếu ftyp)")
             if is_http and "mp4" not in (ih.get("content-type") or "").lower():
                 warns.append(f"{label}: Content-Type init là {ih.get('content-type')}")
         except Exception as e:
-            errs.append(f"{label}: không tải được init ({e})")
+            errs.append(f"{label}: không tải được init ({e}){diag(urljoin(url, m.group(1))) if is_http else ''}")
     elif ".m4s" in kinds:
         errs.append(f"{label}: có .m4s nhưng thiếu EXT-X-MAP (init)")
     for s in todo:
         try:
             if is_http:
-                st, sb = peek(urljoin(url, s))
+                st, sb = retry(peek, urljoin(url, s), is_http, warns, f"{label} {s}")
             else:
                 st, _, sb = get(urljoin(url, s))
         except Exception as e:
-            errs.append(f"{label}: không tải được {s} ({e})")
+            errs.append(f"{label}: không tải được {s} ({e}){diag(urljoin(url, s)) if is_http else ''}")
             continue
         ext = Path(urlparse(s).path).suffix
         ok = {".m4s": sb[4:8] in (b"moof", b"styp", b"sidx"), ".ts": sb[:1] == b"\x47",

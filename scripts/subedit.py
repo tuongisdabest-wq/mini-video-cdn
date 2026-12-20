@@ -344,29 +344,24 @@ def fetch_files(ops):
     return files
 
 
-def guess_lang(path):
-    """(mã ngôn ngữ, tên hiển thị) đoán từ đường dẫn file sub trong torrent."""
-    words = re.split(r"[^a-zà-ỹ]+", unicodedata.normalize("NFC", Path(path).stem).lower())
-    table = (("vi", "Tiếng Việt", {"vi", "vie", "viet", "vietnamese", "vietsub", "việt"}),
-             ("en", "Tiếng Anh", {"en", "eng", "english"}), ("ja", "Tiếng Nhật", {"ja", "jpn", "japanese"}),
-             ("zh", "Tiếng Trung", {"zh", "chi", "zho", "chinese", "chs", "cht"}),
-             ("ko", "Tiếng Hàn", {"ko", "kor", "korean"}))
-    for code, name, keys in table:
-        if keys & set(words[-4:]):
-            return code, name
-    return "", Path(path).stem[-40:]
-
-
 def local_subs(folder=Path("work/extsubs")):
-    """Sub rời tải kèm từ torrent: (ops add, files)."""
+    """Sub rời tải kèm từ torrent: (ops add, files). Chỉ nhận tiếng Việt/Anh (nhận diện từ tên file, không đoán);
+    Việt đứng trước Anh, mặc định là sub Việt đầu tiên, không có Việt thì Anh."""
+    import sublang
     items, files = [], {}
     for n in sorted(folder.glob("*.name")) if folder.is_dir() else []:
         src = n.read_text(encoding="utf-8")
+        lang, why = sublang.from_path(src)
+        if not lang:   # magnet.py đã lọc từ trước; đây là chốt chặn cho file đặt sẵn bằng đường khác
+            print(f"::warning title=Bỏ qua sub::{Path(src).name[:100]}: {why}")
+            continue
         data = folder / (n.stem + Path(src).suffix.lower())
-        lang, name = guess_lang(src)
         files[n.stem] = (data.name, data.read_bytes())
-        items.append({"key": n.stem, "name": name, "lang": lang, "offset": 0.0,
-                      "default": lang == "vi" and not any(i["default"] for i in items)})
+        items.append({"key": n.stem, "name": sublang.KEEP_NAMES[lang], "lang": lang, "offset": 0.0, "default": False})
+    items.sort(key=lambda i: sublang.rank(i["lang"]))
+    d = sublang.pick_default([(i["lang"], False) for i in items])
+    if d is not None:
+        items[d]["default"] = True
     return items, files
 
 
