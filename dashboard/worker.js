@@ -5,6 +5,7 @@ const CATS = ["long", "normal", "sensitive"];
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const enc = new TextEncoder();
 const MAX_LINKS = 30;
+const MAX_EP_SUBS = 300;   // chỉ chặn payload bất thường (số file sub kèm một tập), KHÔNG phải giới hạn phụ đề: sub Việt/Anh ghép đúng không bị loại vì số lượng
 const REENCODE = ["ask", "auto", "skip"];             // khi cắt nhanh không được: hỏi / tự mã hóa / bỏ qua
 const DECIDE_STEP = "Cần quyết định";                 // tên bước trong pipeline.yml
 const ROUTE_STEP = "Smart route";                    // tên bước trong pipeline.yml
@@ -148,7 +149,7 @@ async function routesOf(env, r) {
       const hit = [...log.matchAll(new RegExp(`${ROUTE_MARK} (\\{.*\\})\\s*$`, "gm"))].at(-1);
       if (!hit) continue;
       const p = JSON.parse(hit[1]);
-      if (!["copy", "flash", "single"].includes(p.route)) continue;
+      if (!["copy", "flash", "single", "slice"].includes(p.route)) continue;
       const n = (v) => (Number.isFinite(+v) && +v >= 0 ? +v : null);
       out.push({ id: String(p.id || "").slice(0, 64), route: p.route, codec: String(p.codec || "").slice(0, 20), w: n(p.w), h: n(p.h),
         dur: n(p.dur), mbps: n(p.mbps), min: n(p.min), gb: n(p.gb), why: String(p.why || "").slice(0, 300) });
@@ -332,8 +333,85 @@ async function scanStore(env, b) {
   return json({ ok: true });
 }
 
+// ---- Phim loại "sensitive" (nhãn 0001): KHÔNG nằm trong catalog công khai, chỉ ở KV của Worker ----
+// KV: sens:catalog = {videos}, sth:<id> = ảnh bìa (JPEG). Hai nơi xem: dashboard (cookie đăng nhập) và trang công khai (token 2 giờ).
+const SENS_KEY = "sens:catalog", SENS_TTL_MS = 2 * 36e5, SENS_BODY_MAX = 20e6, THUMB_MAX = 2e6;
+async function sensLoad(env) {
+  const raw = env.PIKPAK ? await env.PIKPAK.get(SENS_KEY) : null;
+  try { return raw ? JSON.parse(raw).videos || {} : {}; } catch { return {}; }
+}
+async function pubVideos(env) {
+  const r = await fetch(`${env.HUB_URL}/catalog/index.json?t=${Date.now()}`);
+  if (r.status === 404) return {};
+  if (!r.ok) throw new Error(`Không đọc được catalog: HTTP ${r.status}`);
+  return (await r.json()).videos || {};
+}
+// danh sách đầy đủ cho dashboard (đã đăng nhập): catalog công khai + phim sensitive (bản sensitive thắng khi trùng ID)
+async function fullVideos(env) {
+  const [pub, sens] = await Promise.all([pubVideos(env), sensLoad(env)]);
+  for (const [id, v] of Object.entries(sens)) pub[id] = { ...v, category: "sensitive", ...(v.sthumb ? { thumb: `/api/sthumb/${id}` } : {}) };
+  return pub;
+}
+async function sthumbGet(env, id, extra = {}) {
+  const buf = env.PIKPAK ? await env.PIKPAK.get("sth:" + id, "arrayBuffer") : null;
+  return buf ? new Response(buf, { headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=3600", ...extra } }) : json({ error: "Không có ảnh" }, 404, extra);
+}
+// Runner gửi danh sách phim sensitive sau mỗi lần dựng trang chính; trả về ảnh nào còn thiếu để runner gửi tiếp
+async function sensStore(env, b) {
+  if (!env.PIKPAK) return json({ error: "Chưa gắn KV PIKPAK" }, 503);
+  const vids = b && b.videos && typeof b.videos === "object" && !Array.isArray(b.videos) ? b.videos : null;
+  if (!vids || !Object.keys(vids).every((id) => ID.test(id))) return json({ error: "Dữ liệu không hợp lệ" }, 400);
+  const body = JSON.stringify({ videos: vids, at: new Date().toISOString() });
+  if (body.length > SENS_BODY_MAX) return json({ error: "Danh sách quá lớn" }, 400);
+  await env.PIKPAK.put(SENS_KEY, body);
+  const have = new Set();
+  let cursor;
+  do {
+    const l = await env.PIKPAK.list({ prefix: "sth:", cursor });
+    for (const k of l.keys) have.add(k.name.slice(4));
+    cursor = l.list_complete ? undefined : l.cursor;
+  } while (cursor);
+  for (const id of have) if (!(vids[id] && vids[id].sthumb)) { await env.PIKPAK.delete("sth:" + id); have.delete(id); }
+  const fresh = new Set(Array.isArray(b.fresh) ? b.fresh.map(String) : []);
+  const need = Object.keys(vids).filter((id) => vids[id].sthumb && (!have.has(id) || fresh.has(id)));
+  return json({ ok: true, count: Object.keys(vids).length, need });
+}
+const corsFor = (req, env) => {
+  const o = req.headers.get("origin");
+  return o && env.HUB_URL && o === env.HUB_URL
+    ? { "access-control-allow-origin": o, "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-max-age": "600", vary: "origin" }
+    : { vary: "origin" };
+};
+const sensTokenOk = async (req, env) => {
+  const m = /^Bearer (\d+)\.(.+)$/.exec(req.headers.get("authorization") || "");
+  return !!m && +m[1] > Date.now() && m[2] === (await sign(env, "s" + m[1]));
+};
+// Trang công khai (khác tên miền, không dùng cookie): đăng nhập bằng cùng mật khẩu dashboard, nhận token 2 giờ
+async function sensPublic(req, env, path) {
+  const cors = corsFor(req, env), method = req.method;
+  if (method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  if (!cors["access-control-allow-origin"]) return json({ error: "Sai nguồn" }, 403, cors);
+  const lim = async (k) => !env.LIMITER || (await env.LIMITER.limit({ key: k + (req.headers.get("cf-connecting-ip") || "?") })).success;
+  if (path === "/api/s/login" && method === "POST") {
+    if (!(await lim("s"))) return json({ error: "Thử quá nhiều lần, chờ 1 phút" }, 429, cors);
+    const body = await req.json().catch(() => ({}));
+    if ((await sign(env, "p" + String(body.password))) !== (await sign(env, "p" + env.ADMIN_PASSWORD))) return json({ error: "Sai mật khẩu" }, 401, cors);
+    const exp = String(Date.now() + SENS_TTL_MS);
+    return json({ token: `${exp}.${await sign(env, "s" + exp)}`, exp: +exp }, 200, cors);
+  }
+  if (!(await sensTokenOk(req, env))) {
+    if (!(await lim("t"))) return json({ error: "Thử quá nhiều lần" }, 429, cors);
+    return json({ error: "Hết phiên, nhập lại mật khẩu" }, 401, cors);
+  }
+  if (path === "/api/s/catalog" && method === "GET") return json({ videos: await sensLoad(env) }, 200, cors);
+  const th = /^\/api\/s\/thumb\/([^/]+)$/.exec(path);
+  if (th && ID.test(th[1]) && method === "GET") return sthumbGet(env, th[1], cors);
+  return json({ error: "Không tìm thấy" }, 404, cors);
+}
+
 async function api(req, env, path) {
   const method = req.method;
+  if (path.startsWith("/api/s/")) return sensPublic(req, env, path);
   if (path === "/api/runner/registry" && method === "POST") {
     const key = (/^Bearer (.+)$/.exec(req.headers.get("authorization") || "") || [])[1] || "";
     if ((await sign(env, "p" + key)) !== (await sign(env, "p" + env.ADMIN_PASSWORD))) {
@@ -351,6 +429,21 @@ async function api(req, env, path) {
     const denied = await runnerOk(req, env);
     if (denied) return denied;
     return scanStore(env, await req.json().catch(() => ({})));
+  }
+  if (path === "/api/runner/sens" && method === "POST") {
+    const denied = await runnerOk(req, env);
+    if (denied) return denied;
+    return sensStore(env, await req.json().catch(() => null));
+  }
+  const rth = /^\/api\/runner\/sthumb\/([^/]+)$/.exec(path);
+  if (rth && method === "POST") {
+    const denied = await runnerOk(req, env);
+    if (denied) return denied;
+    const buf = await req.arrayBuffer();
+    const u8 = new Uint8Array(buf);
+    if (!env.PIKPAK || !ID.test(rth[1]) || !buf.byteLength || buf.byteLength > THUMB_MAX || u8[0] !== 0xff || u8[1] !== 0xd8) return json({ error: "Ảnh không hợp lệ (cần JPEG dưới 2 MB)" }, 400);
+    await env.PIKPAK.put("sth:" + rth[1], buf);
+    return json({ ok: true });
   }
   if (method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) return json({ error: "Sai nguồn gửi" }, 403);
   const body = method === "POST" ? await req.json().catch(() => ({})) : {};
@@ -423,12 +516,9 @@ async function api(req, env, path) {
     return json({ ok: true });
   }
 
-  if (path === "/api/library" && method === "GET") {
-    const r = await fetch(`${env.HUB_URL}/catalog/index.json?t=${Date.now()}`);
-    if (r.status === 404) return json({ videos: {} });
-    if (!r.ok) throw new Error(`Không đọc được catalog: HTTP ${r.status}`);
-    return json(await r.json());
-  }
+  if (path === "/api/library" && method === "GET") return json({ videos: await fullVideos(env) });
+  const sth = /^\/api\/sthumb\/([^/]+)$/.exec(path);
+  if (sth && method === "GET" && ID.test(sth[1])) return sthumbGet(env, sth[1]);
   if (path === "/api/coord" && method === "GET") return coordStatus(env);
   if (path === "/api/sites" && method === "GET") {
     const r = await fetch(`${env.HUB_URL}/catalog/sites.json?t=${Date.now()}`);
@@ -608,7 +698,7 @@ async function api(req, env, path) {
     if (!/^\d{0,4}$/.test(magnet_files) || (magnet_files && (links.length !== 1 || !(/^magnet:/i.test(links[0]) || TORRENT.test(links[0]))))) return json({ error: "Số thứ tự file chỉ dùng với MỘT magnet" }, 400);
     const eps = Array.isArray(body.episodes) ? body.episodes : [];   // nhiều file của MỘT magnet, mỗi file một job
     if (eps.length && (eps.length > MAX_LINKS || links.length !== 1 || !(/^magnet:/i.test(links[0]) || TORRENT.test(links[0]))
-      || !eps.every((e) => e && num(e.file) && Array.isArray(e.subs) && e.subs.length <= 12 && e.subs.every(num)
+      || !eps.every((e) => e && num(e.file) && Array.isArray(e.subs) && e.subs.length <= MAX_EP_SUBS && e.subs.every(num)
         && (type !== "series" || (num(e.season) && num(e.episode))))))
       return json({ error: `Chọn từ 1 đến ${MAX_LINKS} file, phim bộ cần đủ season và số tập` }, 400);
     for (const link of links) {
@@ -627,7 +717,7 @@ async function api(req, env, path) {
       if (driveId(url) === "" && ["drive.google.com", "docs.google.com"].includes(url.hostname) && url.pathname.includes("/folders/")) return json({ error: "Dán link từng file, chưa hỗ trợ link thư mục" }, 400);
     }
     if (["series", "album"].includes(type) && !slug(name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
-    if (!CATS.includes(body.category) || !["auto", "b"].includes(body.mode))
+    if (!CATS.includes(body.category) || !["auto", "b", "slice"].includes(body.mode))
       return json({ error: "Thiếu loại phim hoặc chế độ" }, 400);
     const on_reencode = body.on_reencode === undefined ? "ask" : body.on_reencode;
     if (!REENCODE.includes(on_reencode)) return json({ error: "Lựa chọn 'Khi phải mã hóa lại' không hợp lệ" }, 400);
@@ -656,7 +746,8 @@ async function api(req, env, path) {
       const files = e ? [num(e.file), e.subs.map(num).join(",")].filter(Boolean).join(":") : magnet_files;
       const info = e && type === "series" ? JSON.stringify({ type, name, season: num(e.season), episode: num(e.episode) }) : album;
       // đuôi ngẫu nhiên: trùng tên không được đè phim cũ
-      const video_id = `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
+      // loại sensitive (0001): ID ngẫu nhiên hoàn toàn, không chứa tên phim nên link không lộ tên và khó đoán
+      const video_id = body.category === "sensitive" ? `x${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}` : `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
       try {
         await run(env, { action: "add", source_url: link, video_id, title: titleOf.get(link) || (jobs.length === 1 ? title : ""), category: body.category, on_reencode, mode: body.mode, album: info, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
       } catch (e) {
@@ -691,9 +782,7 @@ async function api(req, env, path) {
   }
   const subList = /^\/api\/subs\/([^/]+)$/.exec(path);
   if (subList && method === "GET" && ID.test(subList[1])) {   // danh sách sub hiện có của một phim
-    const r = await fetch(`${env.HUB_URL}/catalog/index.json?t=${Date.now()}`);
-    if (!r.ok) throw new Error(`Không đọc được catalog: HTTP ${r.status}`);
-    const v = ((await r.json()).videos || {})[subList[1]];
+    const v = (await fullVideos(env))[subList[1]];
     if (!v || !v.master) return json({ error: "Không tìm thấy phim" }, 404);
     return json({ subs: await masterSubs(env, v) });
   }
@@ -703,9 +792,7 @@ async function api(req, env, path) {
     try { ops = subOps({ ...(body.remove !== undefined ? { remove: body.remove } : {}), ...(body.add !== undefined ? { add: body.add } : {}) }); }
     catch (e) { return json({ error: e.message }, 400); }
     await subFileOk(env, ops);
-    const r = await fetch(`${env.HUB_URL}/catalog/index.json?t=${Date.now()}`);
-    if (!r.ok) throw new Error(`Không đọc được catalog: HTTP ${r.status}`);
-    const v = ((await r.json()).videos || {})[body.id];
+    const v = (await fullVideos(env))[body.id];
     if (!v || !Number.isInteger(+v.site)) return json({ error: "Không tìm thấy phim" }, 404);
     if (ops.remove && !ops.add) {   // chỉ xóa: báo ngay nếu phim không có sub để xóa
       const have = (await masterSubs(env, v)).map((x) => x.dir);
@@ -718,9 +805,7 @@ async function api(req, env, path) {
   if (path === "/api/nosub" && method === "POST") {   // xóa toàn bộ sub của nhiều phim; báo phim nào không có sub
     const ids = Array.isArray(body.ids) ? [...new Set(body.ids)] : [];
     if (!ids.length || ids.length > 50 || !ids.every((i) => ID.test(i))) return json({ error: "Chọn từ 1 đến 50 video" }, 400);
-    const r = await fetch(`${env.HUB_URL}/catalog/index.json?t=${Date.now()}`);
-    if (!r.ok) throw new Error(`Không đọc được catalog: HTTP ${r.status}`);
-    const videos = (await r.json()).videos || {};
+    const videos = await fullVideos(env);
     const started = [], none = [], missing = [];
     for (const id of ids) {
       const v = videos[id];
