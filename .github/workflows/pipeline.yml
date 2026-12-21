@@ -95,6 +95,7 @@ env:
   SLICE_MB: ${{ vars.SLICE_MB }}                  # mode slice: dung lượng mỗi lát (MB), mặc định 500
   SLICE_MAX: ${{ vars.SLICE_MAX }}                # mode slice: số lát tối đa mỗi phim, mặc định 24
   SOLO_AUDIO: ${{ vars.SOLO_AUDIO }}                # đổi nhiều tiếng song song trong fastcut; trống = bật, off = cách cũ
+  PREFETCH_PAGES: ${{ vars.PREFETCH_PAGES }}        # đẩy trước mảnh lên Cloudflare từ job encode; trống = bật, off = tắt
   STAGE_DOWN_WORKERS: ${{ vars.STAGE_DOWN_WORKERS }}  # số luồng tải gói từ kho tạm, mặc định 8
   SMART_SLICE_MIN: ${{ vars.SMART_SLICE_MIN }}    # Smart route: phim copy được dài từ mức này (phút) trở lên thì cắt lát song song; trống hoặc 0 = tắt
   SMART_SHORT_MIN: ${{ vars.SMART_SHORT_MIN }}    # Smart route: phim ngắn hơn mức này (phút) luôn một job, mặc định 20
@@ -354,10 +355,22 @@ jobs:
           # Verify lỗi thì dừng trước khi đẩy lên kho tạm, như trước.
           python3 scripts/verify.py --dir work/hls &
           VP=$!
+          # 3b: đẩy trước mảnh lên Cloudflare trong lúc kiểm + đóng gói. Không tạo deployment; lỗi chỉ cảnh báo.
+          PF=""
+          if [ "$PREFETCH_PAGES" != off ] && [ "$ACTION" = add ] && [ "$SITE_JOB" = true ] && [ -z "$BATCH_ID" ]; then
+            (python3 -m pip install -q --user --break-system-packages blake3 && timeout 240 python3 scripts/site.py prefetch "$VIDEO_ID") > work/prefetch.log 2>&1 &
+            PF=$!
+          fi
           KEEP_HLS=true python3 scripts/site.py pack "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" work "work/store/$VIDEO_ID.tar"
           wait "$VP" || { echo "::error::Kiểm tra offline lỗi, không đẩy lên kho tạm"; exit 1; }
-          rm -rf work/hls work/input.mp4
           python3 scripts/site.py stage-up "$VIDEO_ID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if [ -n "$PF" ]; then
+            T0=$(date +%s)
+            wait "$PF" || echo "::warning::Đẩy trước lên Cloudflare lỗi hoặc quá hạn, job deploy sẽ tự upload"
+            cat work/prefetch.log
+            echo "ĐO prefetch: job phải chờ thêm $(($(date +%s) - T0))s sau khi đẩy kho tạm"
+          fi
+          rm -rf work/hls work/input.mp4
 
       # Chỉ chạy khi job dừng chờ quyết định: lưu file đã tải để bấm Giữ nguyên không phải tải lại.
       - name: Lưu nguồn để chạy tiếp
