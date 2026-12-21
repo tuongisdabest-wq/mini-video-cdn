@@ -18,9 +18,9 @@ class Solo(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def make(self, name):
+    def make(self, name, rate=48000):
         src = self.tmp / name
-        sine = lambda f: ["-f", "lavfi", "-i", f"sine=frequency={f}:sample_rate=48000:duration=40"]
+        sine = lambda f: ["-f", "lavfi", "-i", f"sine=frequency={f}:sample_rate={rate}:duration=40"]
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                         "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24000/1001:duration=40", *sine(300), *sine(500),
                         "-itsoffset", "0.5", *sine(700), "-i", str(self.tmp / "vi.srt"),
@@ -76,6 +76,46 @@ class Solo(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout[-1500:] + r.stderr[-1500:])
         self.assertIn("::warning title=Tiếng song song lỗi", r.stdout)
         self.assertTrue((work / "hls" / "master.m3u8").exists())
+
+    def pcm(self, playlist):
+        import array
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(playlist), "-ac", "1", "-f", "f32le", "-"], capture_output=True, check=True).stdout
+        return array.array("f", raw)
+
+    def test_split_matches_track_mode(self):
+        self.split_vs_old("sp.mp4", 48000)
+
+    def test_split_44100_source(self):
+        self.split_vs_old("sp441.mp4", 44100)
+
+    def split_vs_old(self, name, rate):
+        src = self.make(name, rate)
+        old, new = self.tmp / (name + "-old"), self.tmp / (name + "-new")
+        self.cut(src, old, "off")
+        r = subprocess.run([sys.executable, str(HERE / "fastcut.py"), str(src), str(new / "hls")],
+                           env=dict(os.environ, SOLO_AUDIO="split", SPLIT_MIN_MIN="0.1"), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout[-1500:])
+        self.assertIn("NGHE THỬ", r.stdout)
+        self.assertNotIn("::warning title=Chia", r.stdout)
+        self.assertNotIn("::warning title=Ghép", r.stdout)
+        for d in ("audio/ja", "audio/en-2"):
+            a, b = (self.packets(w / "hls" / d / "index.m3u8") for w in (old, new))
+            ts = lambda rows: [int(x.split(",")[0]) for x in rows]
+            self.assertEqual(len(a), len(b), d)   # cùng số khung
+            if rate == 48000:
+                self.assertEqual(ts(a), ts(b), d)   # cùng mốc từng khung
+            else:   # nguồn 44,1k: đường cũ lệch +8 mẫu (0,17 ms) so với bội của 1024 do bộ lấy mẫu lại; đường chia tròn khung
+                self.assertLessEqual(max(abs(u - v) for u, v in zip(ts(a), ts(b))), 16, d)
+            x, y = (self.pcm(w / "hls" / d / "index.m3u8") for w in (old, new))
+            n = min(len(x), len(y))
+            self.assertLess(abs(len(x) - len(y)), 2048)
+            for i in range(0, n - 4800, 4800):   # mỗi 0,1s: sai khác nhỏ so với bản không chia (không lệch, không click)
+                err = sum((x[k] - y[k]) ** 2 for k in range(i, i + 4800)) / 4800
+                sig = sum(x[k] ** 2 for k in range(i, i + 4800)) / 4800
+                self.assertLess(err, 0.05 * sig + 1e-5, f"{d} giây {i / 48000:.1f}")
+        for d in ("video", "audio/en"):   # luồng copy cũng phải đứng đúng mốc so với tiếng
+            self.assertEqual(self.packets(old / "hls" / d / "index.m3u8"), self.packets(new / "hls" / d / "index.m3u8"), d)
+        self.assertEqual(list(new.glob("solo-a*")), [])
 
 
 if __name__ == "__main__":

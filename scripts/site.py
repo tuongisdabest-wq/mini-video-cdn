@@ -1273,6 +1273,16 @@ def repack_prepare():
     print(f"Đã {'sửa phụ đề' if SUB_OPS else 'đóng gói lại'} {vid}: {len(files)} file ({gb(sum(p.stat().st_size for p in files))})")
 
 
+def prefetch(vid):
+    """Job encode: đoán site đích (không giữ khóa, không sửa gì) rồi đẩy trước mảnh HLS lên Cloudflare.
+    Đoán sai chỉ phí lượt upload: job deploy vẫn hỏi Cloudflare thiếu gì."""
+    files = [p for p in Path("work/hls").rglob("*") if p.is_file()]
+    cap = int(float(os.environ.get("MAX_SITE_MB") or 5000) * 1e6)
+    n = choose(stores(), vid, sum(p.stat().st_size for p in files), len(files), cap)
+    project = f"{os.environ.get('PROJECT', 'vcdn')}-s{n}"
+    print(f"ĐO prefetch: đoán site {n} ({project})", flush=True)
+    pagesdeploy.prefetch(os.environ["CLOUDFLARE_ACCOUNT_ID"], project, os.environ["CLOUDFLARE_API_TOKEN"], "work/hls")
+
 def estimate_cmd():
     source()
     new, new_files, fast = estimate_new()
@@ -1289,6 +1299,7 @@ def main():
               "stage-fail", "registry-done", "coord-leftover", "coord-release", "finish-parallel"):
         sub.add_parser(n)
     sub.add_parser("coord-finish").add_argument("status")
+    sub.add_parser("prefetch").add_argument("video_id")
     k = sub.add_parser("coord-lock")
     k.add_argument("video_id")
     k.add_argument("version")
@@ -1308,7 +1319,9 @@ def main():
             gh_report(a.cmd, t0)
 
 def dispatch(a):
-    if a.cmd == "pack":
+    if a.cmd == "prefetch":
+        prefetch(a.video_id)
+    elif a.cmd == "pack":
         pack(a.video_id, a.version, a.work, a.out)
     elif a.cmd == "fetch":
         fetch()

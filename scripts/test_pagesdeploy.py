@@ -29,7 +29,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.f.calls.append(("GET", self.path))
-        self.reply({"jwt": "JWT"}) if self.path.endswith("/upload-token") else self.send_error(404)
+        no_project = getattr(self.server.f, "no_project", False)
+        self.reply({"jwt": "JWT"}) if self.path.endswith("/upload-token") and not no_project else self.send_error(404)
 
     def do_POST(self):
         f, raw = self.server.f, self.body()
@@ -42,6 +43,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send_error(403)
             f.uploads.append([i["key"] for i in items])
             f.have.update(i["key"] for i in items); self.reply(None)
+        elif self.path.endswith("/pages/projects"):
+            f.no_project = False; self.reply({"name": json.loads(raw)["name"]})
         elif self.path.endswith("/upsert-hashes"):
             self.reply(None)
         elif self.path.endswith("/deployments"):
@@ -103,6 +106,23 @@ class T(unittest.TestCase):
         self.assertEqual(c.exception.code, 3)
         self.assertEqual(json.loads(Path("need.json").read_text()), ["/videos/a/1/s0.m4s"])
         self.assertEqual(self.srv.f.deployments, [])   # không được deploy dở
+
+    def test_prefetch_then_deploy_uploads_nothing(self):
+        r = self.tree("hls", {"master.m3u8": b"m", "video/s0.m4s": b"A" * 9, "audio/ja/s0.m4s": b"B" * 9})
+        pd.prefetch("acct", "p", "tok", str(r))
+        self.assertEqual(sum(map(len, self.srv.f.uploads)), 3)
+        self.assertEqual(self.srv.f.deployments, [])   # chỉ đẩy file, không đổi site
+        site = self.tree("site", {"videos/a/1/master.m3u8": b"m", "videos/a/1/video/s0.m4s": b"A" * 9, "videos/a/1/audio/ja/s0.m4s": b"B" * 9})
+        Path("m.json").write_text(json.dumps(pd.hash_dir(site)))
+        pd.deploy(self.args(["m.json"], [str(site)]))
+        self.assertEqual(sum(map(len, self.srv.f.uploads)), 3)   # không upload lại
+        self.assertEqual(len(self.srv.f.deployments), 1)
+
+    def test_prefetch_skips_missing_project(self):
+        self.srv.f.no_project = True
+        pd.prefetch("acct", "p-s11", "tok", str(self.tree("hls", {"video/s0.m4s": b"A"})))
+        self.assertEqual(self.srv.f.uploads, [])   # không upload, không tạo project mồ côi
+        self.assertTrue(self.srv.f.no_project)
 
     def test_buckets_split(self):
         r = self.tree("s", {f"f{i}.m4s": bytes([i]) * 5 for i in range(5)})

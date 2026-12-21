@@ -8,6 +8,7 @@ Mã thoát: 0 = xong; 2 = hình không hợp để copy, hãy dùng transcode.py
 Khi thoát mã 2, ghi thêm <thư mục cha của outdir>/decision.json (lý do, cờ giữ nguyên khả thi, ước tính phút mã hóa)."""
 import argparse, json, os, shutil, subprocess, sys, time
 from pathlib import Path
+import splitaac
 from hls import (AUDIO_KBPS, LIMIT, MUX_AUDIO, NATIVE_HEIGHT, PROFILES, SEG_TRY, BadInput, Unsuitable, Plan, check,  # noqa: F401
                  describe, duration_of, finalize, fix_inits, hls_run, main_video, pick_seg, probe, read_playlist,
                  stats)
@@ -53,9 +54,21 @@ def decision_log(plan, copy_note):
 
 def solo_encode(src, work, plan):
     """Đổi AAC mỗi tiếng bằng một tiến trình ffmpeg chạy song song, ra work/solo-a{j}.mp4. Chỉ khi có từ 2 tiếng cần đổi.
+    SOLO_AUDIO=split: chia thêm theo thời gian (scripts/splitaac.py), chạy cả khi chỉ có 1 tiếng cần đổi.
     Lỗi thì xóa file phụ và trả về False: hls_run tự đổi tiếng như cũ."""
     todo = [(j, t) for j, t in enumerate(plan.audio) if t.action != "copy"]
-    if os.environ.get("SOLO_AUDIO") == "off" or len(todo) < 2:
+    mode = os.environ.get("SOLO_AUDIO")
+    if mode == "off" or not todo:
+        return False
+    if mode == "split":
+        work.mkdir(parents=True, exist_ok=True)
+        try:
+            splitaac.encode(src, work, todo)
+            return True
+        except (OSError, RuntimeError, ValueError, IndexError, TypeError, subprocess.CalledProcessError) as e:
+            solo_clean(work, plan)
+            print(f"::warning title=Chia tiếng theo thời gian lỗi::{e}. Quay về mỗi tiếng một tiến trình.", flush=True)
+    if len(todo) < 2:
         return False
     work.mkdir(parents=True, exist_ok=True)
     jobs, t0 = [], time.time()
@@ -97,7 +110,7 @@ def solo_encode(src, work, plan):
 def solo_clean(work, plan):
     for t in plan.audio:
         t.side = None
-    for p in work.glob("solo-a*.mp4"):
+    for p in [*work.glob("solo-a*.mp4"), *work.glob("solo-a*.aac")]:
         p.unlink(missing_ok=True)
 
 

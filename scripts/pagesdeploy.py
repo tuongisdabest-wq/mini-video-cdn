@@ -151,6 +151,45 @@ def buckets(items):   # items: [(hash, Path)]
         yield cur
 
 
+def upload(jwt, src):
+    """src: {hash: đường dẫn}. Đọc + gửi theo nhóm, nhiều luồng."""
+    t1, bks = time.time(), list(buckets(sorted(src.items())))
+    def put(bucket):   # mỗi nhóm đọc + base64 + gửi trong luồng riêng: bộ nhớ ~ UPLOAD_WORKERS x 55 MB
+        payload = [{"key": h, "value": base64.b64encode(p.read_bytes()).decode(),
+                    "metadata": {"contentType": MIME.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"},
+                    "base64": True} for h, p in bucket]
+        call("POST", f"{API}/pages/assets/upload", jwt, payload)
+        return len(bucket)
+    workers = max(1, min(int(os.environ.get("UPLOAD_WORKERS") or UPLOAD_WORKERS_DEFAULT), len(bks)))
+    with ThreadPoolExecutor(workers) as pool:   # lỗi một nhóm thì ném lỗi, deploy.sh rơi về đường cũ như trước
+        up = sum(pool.map(put, bks))
+    print(f"Đã upload {up} file mới ({len(bks)} nhóm, {workers} luồng song song, {time.time() - t1:.1f}s)")
+
+
+def prefetch(acct, project, token, root):
+    """Đẩy trước file Cloudflare còn thiếu (theo hash). KHÔNG tạo deployment nên site đang chạy không đổi."""
+    t0 = time.time()
+    by_hash = {}
+    for rel, p in walk(root):
+        if p.stat().st_size <= MAX_FILE:
+            by_hash[file_hash(p)] = p
+    try:
+        jwt = upload_token(acct, project, token)
+    except RuntimeError as e:
+        if " 404 " not in str(e):
+            raise
+        # project chưa có: KHÔNG tạo (đoán sai sẽ để lại project rỗng). Job deploy sẽ tự tạo và upload.
+        print(f"::warning::Prefetch bỏ qua: project {project} chưa có, job deploy sẽ tự upload")
+        return
+    hashes = sorted(by_hash)
+    missing = check_missing(jwt, hashes)
+    print(f"ĐO prefetch: {len(hashes)} hash, Cloudflare thiếu {len(missing)} ({time.time() - t0:.1f}s)", flush=True)
+    upload(jwt, {h: by_hash[h] for h in sorted(missing)})
+    for i in range(0, len(hashes), 5000):
+        call("POST", f"{API}/pages/assets/upsert-hashes", jwt, {"hashes": hashes[i:i + 5000]})
+    print(f"ĐO prefetch: xong lên {project} sau {time.time() - t0:.1f}s", flush=True)
+
+
 def deploy(a):
     acct, tok = os.environ["CLOUDFLARE_ACCOUNT_ID"], os.environ["CLOUDFLARE_API_TOKEN"]
     manifest = load_manifest(a.manifest)
@@ -173,17 +212,7 @@ def deploy(a):
         Path("need.json").write_text(json.dumps(sorted(need)))
         print(f"::warning::{len(need)} file Cloudflare chưa có mà không có bản cục bộ: ghi need.json, thoát 3")
         sys.exit(3)
-    t1, bks = time.time(), list(buckets(sorted(src.items())))
-    def put(bucket):   # mỗi nhóm đọc + base64 + gửi trong luồng riêng: bộ nhớ ~ UPLOAD_WORKERS x 55 MB
-        payload = [{"key": h, "value": base64.b64encode(p.read_bytes()).decode(),
-                    "metadata": {"contentType": MIME.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"},
-                    "base64": True} for h, p in bucket]
-        call("POST", f"{API}/pages/assets/upload", jwt, payload)
-        return len(bucket)
-    workers = max(1, min(int(os.environ.get("UPLOAD_WORKERS") or UPLOAD_WORKERS_DEFAULT), len(bks)))
-    with ThreadPoolExecutor(workers) as pool:   # lỗi một nhóm thì ném lỗi, deploy.sh rơi về đường cũ như trước
-        up = sum(pool.map(put, bks))
-    print(f"Đã upload {up} file mới ({len(bks)} nhóm, {workers} luồng song song, {time.time() - t1:.1f}s)")
+    upload(jwt, src)
     for i in range(0, len(hashes), 5000):
         call("POST", f"{API}/pages/assets/upsert-hashes", jwt, {"hashes": hashes[i:i + 5000]})
     files = {n: (Path(a.specials) / n).read_bytes() for n in sorted(SPECIAL - {"_worker.js", "_worker.bundle"})
