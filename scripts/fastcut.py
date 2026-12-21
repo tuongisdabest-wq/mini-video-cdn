@@ -6,9 +6,9 @@ còn lại đổi riêng luồng đó sang AAC), phụ đề chữ đổi sang W
 Tự chọn độ dài mảnh (6, 4, 3 rồi 2 giây) nhắm mảnh vài MB (SEG_TARGET_BYTES), tuyệt đối dưới 25 MiB của Cloudflare Pages.\nPhim chỉ có 1 tiếng: tiếng được gộp vào mảnh hình (ít file, ít request); lỗi thì tự quay về cách tách riêng.
 Mã thoát: 0 = xong; 2 = hình không hợp để copy, hãy dùng transcode.py; 3 = file nguồn hỏng.
 Khi thoát mã 2, ghi thêm <thư mục cha của outdir>/decision.json (lý do, cờ giữ nguyên khả thi, ước tính phút mã hóa)."""
-import argparse, json, shutil, subprocess, sys
+import argparse, json, os, shutil, subprocess, sys, time
 from pathlib import Path
-from hls import (LIMIT, MUX_AUDIO, NATIVE_HEIGHT, PROFILES, SEG_TRY, BadInput, Unsuitable, Plan, check,  # noqa: F401
+from hls import (AUDIO_KBPS, LIMIT, MUX_AUDIO, NATIVE_HEIGHT, PROFILES, SEG_TRY, BadInput, Unsuitable, Plan, check,  # noqa: F401
                  describe, duration_of, finalize, fix_inits, hls_run, main_video, pick_seg, probe, read_playlist,
                  stats)
 
@@ -51,6 +51,56 @@ def decision_log(plan, copy_note):
     describe(plan.audio, plan.subs, plan.skipped)
 
 
+def solo_encode(src, work, plan):
+    """Đổi AAC mỗi tiếng bằng một tiến trình ffmpeg chạy song song, ra work/solo-a{j}.mp4. Chỉ khi có từ 2 tiếng cần đổi.
+    Lỗi thì xóa file phụ và trả về False: hls_run tự đổi tiếng như cũ."""
+    todo = [(j, t) for j, t in enumerate(plan.audio) if t.action != "copy"]
+    if os.environ.get("SOLO_AUDIO") == "off" or len(todo) < 2:
+        return False
+    work.mkdir(parents=True, exist_ok=True)
+    jobs, t0 = [], time.time()
+    try:
+        for j, t in todo:
+            path = work / f"solo-a{j}.mp4"
+            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", str(src), "-map", f"0:{t.index}",
+                   "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-ac", "2", "-ar", "48000",
+                   "-map_metadata", "-1", "-map_chapters", "-1", "-movie_timescale", "48000", str(path)]
+            print("+ (song song)", " ".join(cmd), flush=True)
+            jobs.append((subprocess.Popen(cmd), j, t, path))
+        left = list(jobs)
+        while left:
+            for job in list(left):
+                pr, j, t, path = job
+                if pr.poll() is None:
+                    continue
+                left.remove(job)
+                if pr.returncode:
+                    raise RuntimeError(f"ffmpeg đổi tiếng #{j + 1} lỗi, mã {pr.returncode}")
+                print(f"ĐO solo: tiếng {t.dir} xong sau {time.time() - t0:.1f}s", flush=True)
+            time.sleep(0.5)
+        for _, j, t, path in jobs:
+            r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", str(path)],
+                               capture_output=True, text=True, check=True)
+            t.side, t.side_start = path, float(r.stdout.strip())
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as e:
+        for pr, *_ in jobs:
+            if pr.poll() is None:
+                pr.kill()
+                pr.wait()
+        solo_clean(work, plan)
+        print(f"::warning title=Tiếng song song lỗi::{e}. Đổi tiếng theo cách cũ.", flush=True)
+        return False
+    print(f"ĐO solo: {len(jobs)} tiếng song song hết {time.time() - t0:.1f}s, nproc={os.cpu_count()}", flush=True)
+    return True
+
+
+def solo_clean(work, plan):
+    for t in plan.audio:
+        t.side = None
+    for p in work.glob("solo-a*.mp4"):
+        p.unlink(missing_ok=True)
+
+
 def attempt(src, out, info, plan, mux, force_seg=None):
     """Cắt một lần (thử mảnh dài trước, ngắn dần cho tới khi mọi mảnh dưới LIMIT). Trả về meta."""
     v = plan.v
@@ -61,7 +111,9 @@ def attempt(src, out, info, plan, mux, force_seg=None):
     for seg in SEG_TRY[SEG_TRY.index(start):]:
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir(parents=True)
+        t0 = time.time()
         hls_run(src, out, seg, [{"dir": "video", "map": f"0:{v['index']}", "opts": opts}], plan.audio, mux=mux)
+        print(f"ĐO fastcut: ffmpeg cắt HLS {time.time() - t0:.1f}s", flush=True)
         fix_inits(out, ["video"] + adirs)
         biggest = max(max(s[2] for s in read_playlist(out / d)[1] or [(0, 0, 0)]) for d in ["video"] + adirs)
         print(f"Mảnh {seg} giây{' (đã gộp tiếng)' if mux else ''}: mảnh nặng nhất {biggest/1e6:.1f} MB", flush=True)
@@ -69,11 +121,13 @@ def attempt(src, out, info, plan, mux, force_seg=None):
             break
     else:
         raise Unsuitable(f"bitrate quá cao, mảnh 2 giây vẫn nặng {biggest/1e6:.1f} MB", "bitrate")
+    t0 = time.time()
     meta, _ = finalize(src, out, info, v, plan.fps, ["video"], plan.audio, plan.subs, plan.skipped,
                        plan.duration, {"mode": "fastcut", "segment": seg,
                                        "video": {"codec": plan.vcodec, "action": "copy",
                                                  "reason": "codec/container/profile tương thích HLS fMP4"}},
                        muxed=mux)
+    print(f"ĐO fastcut: phụ đề + master + kiểm tra {time.time() - t0:.1f}s", flush=True)
     return meta
 
 
@@ -95,7 +149,16 @@ def main():
         # phim 1 tiếng: gộp tiếng vào mảnh hình; lỗi thì tự quay lại cách tách riêng như cũ
         mux = MUX_AUDIO and len(plan.audio) == 1
         try:
-            meta = attempt(src, out, info, plan, mux, a.seg)
+            meta = None
+            if solo_encode(src, out.parent, plan):
+                try:
+                    meta = attempt(src, out, info, plan, mux, a.seg)
+                except (Unsuitable, subprocess.CalledProcessError, KeyError, ValueError) as e:
+                    print(f"::warning title=Ghép tiếng song song lỗi::{e}. Làm lại theo cách cũ.", flush=True)
+                finally:
+                    solo_clean(out.parent, plan)
+            if meta is None:
+                meta = attempt(src, out, info, plan, mux, a.seg)
         except (Unsuitable, subprocess.CalledProcessError, KeyError, ValueError) as e:
             if not mux:
                 raise

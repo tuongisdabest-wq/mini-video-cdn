@@ -123,6 +123,8 @@ class Track:
     action: str = ""          # copy | aac | webvtt
     channels: int = 0
     note: str = ""
+    side: object = None        # file tiếng đã đổi sẵn (fastcut.solo_encode)
+    side_start: float = 0.0
 
 
 def lang_code(tags):
@@ -291,6 +293,12 @@ def hls_run(src, out, seg, videos, audio, filter_complex=None, extra=(), mux=Fal
     mux = mux and len(videos) == 1 and len(audio) == 1
     out = Path(out)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", str(src)]
+    # tiếng đã đổi sẵn (fastcut.solo_encode): thêm làm input phụ rồi copy. -itsoffset = start_time của file phụ để giữ nguyên mốc.
+    side = {}
+    for j, a in enumerate(audio):
+        if a.side:
+            side[j] = len(side) + 1
+            cmd += ["-itsoffset", f"{a.side_start:.6f}", "-i", str(a.side)]
     if filter_complex:
         cmd += ["-filter_complex", filter_complex]
     vsm = []
@@ -300,8 +308,8 @@ def hls_run(src, out, seg, videos, audio, filter_complex=None, extra=(), mux=Fal
             cmd += [f"-{flag}:v:{i}", str(val)]
         vsm.append(f"v:{i},name:{v['dir']}")
     for j, a in enumerate(audio):
-        cmd += ["-map", f"0:{a.index}"]
-        if a.action == "copy":
+        cmd += ["-map", f"{side[j]}:a:0" if a.side else f"0:{a.index}"]
+        if a.action == "copy" or a.side:
             cmd += [f"-c:a:{j}", "copy"]
         else:
             cmd += [f"-c:a:{j}", "aac", f"-b:a:{j}", f"{AUDIO_KBPS}k", f"-ac:a:{j}", "2", f"-ar:a:{j}", "48000"]

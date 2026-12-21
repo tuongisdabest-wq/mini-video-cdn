@@ -3,7 +3,7 @@
 pack: đóng gói (tự chia phần). build: dựng site. publish: cập nhật kho gói sau khi deploy.
 plan-repack / repack-prepare: đóng gói lại phim cũ (gộp tiếng, mảnh nhỏ) không mã hóa lại.
 Cùng đường đi đó, khi có SUB_OPS thì xóa/thêm phụ đề của phim (scripts/subedit.py)."""
-import argparse, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.request
+import argparse, contextlib, json, os, re, shutil, subprocess, sys, tarfile, threading, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import coord
@@ -40,8 +40,31 @@ def groups(names):
 ADD_LIKE = ("add", "repack")   # hành động đưa gói mới vào site
 SUB_OPS = os.environ.get("SUB_OPS") or ""   # repack kiểu "sửa phụ đề" (xóa/thêm sub từ dashboard), xem scripts/subedit.py
 
+GH_STAT, GH_LOCK = {}, threading.Lock()   # {lệnh: [số lần, tổng giây]}
+
 def gh(*args):
-    return subprocess.check_output(["gh", "release", *args], text=True)
+    t0 = time.time()
+    try:
+        return subprocess.check_output(["gh", "release", *args], text=True)
+    finally:
+        with GH_LOCK:
+            s = GH_STAT.setdefault(args[0], [0, 0.0])
+            s[0] += 1
+            s[1] += time.time() - t0
+
+@contextlib.contextmanager
+def timed(label):
+    t0 = time.time()
+    try:
+        yield
+    finally:
+        print(f"ĐO {label}: {time.time() - t0:.1f}s", flush=True)
+
+def gh_report(cmd, t0):
+    """Giây của từng lệnh là CỘNG DỒN: chạy song song thì có thể lớn hơn thời gian thật."""
+    if GH_STAT:
+        detail = ", ".join(f"{k} {n} lần {s:.1f}s" for k, (n, s) in sorted(GH_STAT.items()))
+        print(f"ĐO gh ({cmd}, cả lệnh {time.time() - t0:.1f}s): {detail}", flush=True)
 
 def set_env(**kv):
     """Ghi biến cho các bước sau của job (GITHUB_ENV) và cho chính tiến trình này."""
@@ -92,7 +115,9 @@ def tag_of(n):
 def stores():
     """{số site: {tên asset: dung lượng}} của mọi kho gói."""
     tags = [r["tagName"] for r in json.loads(gh("list", "--limit", "1000", "--json", "tagName"))]
-    return {int(m[1] or 1): assets(t) for t in tags if (m := STORE.match(t))}
+    found = [(int(m[1] or 1), t) for t in tags if (m := STORE.match(t))]
+    with ThreadPoolExecutor(max_workers=8) as pool:   # mỗi site một lệnh gh: hỏi song song
+        return dict(zip((n for n, _ in found), pool.map(assets, (t for _, t in found))))
 
 def state(n, have):
     if "state.json" not in have:
@@ -118,12 +143,14 @@ def choose(all_, vid, new, new_files, cap):
         return TEST_SITE   # video test luôn ở site riêng, không đụng site phim thật
     has_owner = any(vid in groups(h) for h in all_.values())
     busy = set() if has_owner else avoid_sites()
+    with ThreadPoolExecutor(max_workers=8) as pool:   # tải state.json của các site cùng lúc; lỗi chỉ ném ra khi vòng dưới dùng tới
+        states = {n: pool.submit(state, n, have) for n, have in all_.items() if n != TEST_SITE}
     for n, have in sorted(all_.items()):
         if n == TEST_SITE:
             continue   # phim thật không bao giờ vào site test
         best = groups(have)
         used = sum(have[p] for k, (_, ps) in best.items() if k != vid for p in ps)
-        files = sum(v["files"] for k, v in state(n, have).items() if k != vid)
+        files = sum(v["files"] for k, v in states[n].result().items() if k != vid)
         fits = used + new <= cap and files + new_files <= SITE_FILES
         owner = next((s for s, h in all_.items() if vid in groups(h)), None)
         if owner == n:
@@ -226,7 +253,7 @@ def estimate_new():
         f_muxed = MUX_AUDIO and len(t_audio) == 1
         flash_files = (int(dur / FLASH_SEG) + 4) * (n_video + (0 if f_muxed else n_audio)) + 2 * n_sub + 10
         if flash_files > new_files:
-            print(f"Ước tính theo route flash (mảnh {FLASH_SEG:g} giây): {flash_files} file (đường cắt nhanh: {new_files})")
+            print(f"Dự phòng nếu smart route chọn flash (mảnh {FLASH_SEG:g} giây): {flash_files} file (đường cắt nhanh: {new_files})")
             new_files = flash_files
     print(f"Ước tính số file của video mới: {new_files} (mảnh {seg_len} giây{', tiếng gộp vào hình' if muxed else ''})")
     return new, new_files, fast
@@ -749,8 +776,10 @@ def stage_down(vid, ver):
         Path("work/stage").mkdir(parents=True, exist_ok=True)
         parts = [p for it in batch["items"] for p in it["parts"]]
         side = [n for it in batch["items"] for n in it["side"] if not EST.match(n)]
-        for i in range(0, len(parts), 20):
-            gh("download", STAGE, *[x for p in parts[i:i + 20] for x in ("-p", p)], "-D", "work/store", "--clobber")
+        t0 = time.time()
+        with ThreadPoolExecutor(max_workers=max(1, int(os.environ.get("STAGE_DOWN_WORKERS") or 8))) as pool:
+            list(pool.map(lambda p: gh("download", STAGE, "-p", p, "-D", "work/store", "--clobber"), parts))
+        print(f"ĐO stage-down: {len(parts)} phần trong {time.time() - t0:.1f}s", flush=True)
         for i in range(0, len(side), 20):
             gh("download", STAGE, *[x for n in side[i:i + 20] for x in ("-p", n)], "-D", "work/stage", "--clobber")
         print(f"Đã tải lô {len(batch['items'])} phim, {len(parts)} phần từ kho tạm")
@@ -881,8 +910,10 @@ def claim(vid, ver):
     """Chạy khi đã giữ khóa deploy. Gom MỌI gói đã mã hóa xong (không chỉ của run này) vào một lần deploy;
     run nào xếp sau mà phim đã được đăng thì thoát ngay (NOOP)."""
     action = os.environ["ACTION"]
-    all_ = stores()
-    entries = stage_entries(stage_assets())
+    with timed("claim: đọc kho gói"):
+        all_ = stores()
+    with timed("claim: đọc kho tạm"):
+        entries = stage_entries(stage_assets())
     pending = [e for e in entries if not superseded(e["id"], e["ver"], all_)]
     owner = {i: s for s, h in all_.items() for i in groups(h)}
     if action == "add" and not os.environ.get("BATCH_ID"):
@@ -917,7 +948,8 @@ def claim(vid, ver):
     cap = int(float(os.environ.get("MAX_SITE_MB") or 5000) * 1e6)
     off = {int(x) for x in re.findall(r"\d+", os.environ.get("DISABLED_SITES") or "")}
     L = est[leader["id"]]
-    n = choose(all_, leader["id"], int(L["new"]), int(L["new_files"]), cap) if action == "add" else site
+    with timed("claim: chọn site"):
+        n = choose(all_, leader["id"], int(L["new"]), int(L["new_files"]), cap) if action == "add" else site
     have_n = all_.get(n, {})
     here = {e["id"] for e in pending if owner.get(e["id"]) == n}   # phim của site này sẽ được thay: không tính vào chỗ đã dùng
     base_used = sum(have_n[x] for k, (_, ps) in groups(have_n).items() if k not in here for x in ps)
@@ -974,7 +1006,8 @@ def coord_grant(batch):
     return [b for b in batch if (b["id"], b["ver"]) in granted]
 
 def write_batch(n, leader, batch, new=None, files=None, size=None):
-    batch = coord_grant(batch)
+    with timed("claim: D1 nhận phim"):
+        batch = coord_grant(batch)
     if not batch:
         return noop("mọi phim của lô đã có lần deploy khác nhận")
     new, files, size = (sum(b[k] for b in batch) for k in ("new", "new_files", "size"))
@@ -1091,7 +1124,9 @@ def coord_lock(vid, ver):
             coord.soft("unlock", owner=coord.owner(), site=held)
             held = None
         move = action == "add" and held is None and movable_batch()
-        if not coord.lock_wait(n, wait_s=0 if move else 150 * 60):
+        with timed(f"coord-lock: khóa site {n}"):
+            got = coord.lock_wait(n, wait_s=0 if move else 150 * 60)
+        if not got:
             if not move:
                 fail(f"Chờ khóa site {n} quá lâu, chưa đăng gì. Phim vẫn ở kho tạm, chạy lại sau.")
             avoid = {int(x) for x in re.findall(r"\d+", os.environ.get("AVOID_SITES") or "")} | {n}
@@ -1265,6 +1300,14 @@ def main():
         q.add_argument("video_id")
         q.add_argument("version")
     a = ap.parse_args()
+    t0 = time.time()
+    try:
+        dispatch(a)
+    finally:
+        if a.cmd in ("claim", "coord-lock", "stage-down", "stage-clean", "finish-parallel"):
+            gh_report(a.cmd, t0)
+
+def dispatch(a):
     if a.cmd == "pack":
         pack(a.video_id, a.version, a.work, a.out)
     elif a.cmd == "fetch":
