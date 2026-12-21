@@ -94,6 +94,8 @@ env:
   B_SLOTS: ${{ vars.B_SLOTS }}                    # số máy chạy song song tối đa của bchunks, mặc định 20 (khớp max-parallel của job bchunks)
   SLICE_MB: ${{ vars.SLICE_MB }}                  # mode slice: dung lượng mỗi lát (MB), mặc định 500
   SLICE_MAX: ${{ vars.SLICE_MAX }}                # mode slice: số lát tối đa mỗi phim, mặc định 24
+  SOLO_AUDIO: ${{ vars.SOLO_AUDIO }}                # đổi nhiều tiếng song song trong fastcut; trống = bật, off = cách cũ
+  STAGE_DOWN_WORKERS: ${{ vars.STAGE_DOWN_WORKERS }}  # số luồng tải gói từ kho tạm, mặc định 8
   SMART_SLICE_MIN: ${{ vars.SMART_SLICE_MIN }}    # Smart route: phim copy được dài từ mức này (phút) trở lên thì cắt lát song song; trống hoặc 0 = tắt
   SMART_SHORT_MIN: ${{ vars.SMART_SHORT_MIN }}    # Smart route: phim ngắn hơn mức này (phút) luôn một job, mặc định 20
   SMART_FLASH_MIN: ${{ vars.SMART_FLASH_MIN }}    # Smart route: H.264 từ mức này (phút) trở lên chia song song, mặc định 40
