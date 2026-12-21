@@ -11,7 +11,7 @@ ném Skip: phim cũ được giữ nguyên.
 """
 import json, re, shutil, subprocess, sys
 from pathlib import Path
-from hls import MUX_AUDIO, first_is_keyframe, first_pts, fix_inits, pick_seg, read_playlist, run, stats
+from hls import MUX_AUDIO, NO_EDITLIST, first_is_keyframe, first_pts, fix_inits, pick_seg, read_playlist, run, stats
 
 MAX_SKEW = 0.30      # giây: lệch mốc thời gian hình so với bản cũ (phụ đề dựa vào mốc này)
 MAX_DUR_DIFF = 0.02  # lệch thời lượng tối đa so với bản cũ (2%)
@@ -81,7 +81,7 @@ def repack(old, out, old_seg=6):
            "-i", str(old / vdir / "index.m3u8"), "-i", str(old / adir / "index.m3u8"),
            "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", *(["-tag:v", "hvc1"] if hevc else []),
            "-map_metadata", "-1", "-map_chapters", "-1",
-           "-f", "hls", "-hls_time", f"{seg - 0.1:.1f}", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
+           "-f", "hls", "-hls_time", f"{seg - 0.1:.1f}", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4", *NO_EDITLIST,
            "-hls_flags", "independent_segments", "-hls_fmp4_init_filename", "init.mp4",
            "-hls_segment_filename", f"{out}/%v/segment_%05d.m4s",
            "-var_stream_map", "v:0,a:0,name:video", f"{out}/%v/index.m3u8"]

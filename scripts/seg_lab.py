@@ -149,7 +149,7 @@ def hls_cmd(src, vdir, target, vopts, aopts):
              "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1", "-sn"]
             + vopts + aopts +
             ["-f", "hls", "-hls_time", str(target), "-hls_playlist_type", "vod",
-             "-hls_segment_type", "fmp4", "-hls_flags", "independent_segments",
+             "-hls_segment_type", "fmp4", *hls.NO_EDITLIST, "-hls_flags", "independent_segments",
              "-hls_fmp4_init_filename", "init.mp4",
              "-hls_segment_filename", str(vdir / "segment_%05d.m4s"), str(vdir / "index.m3u8")])
 

@@ -22,6 +22,9 @@ AUDIO_KBPS = 192
 SEG_TRY = [6, 4, 3, 2]  # giây, thử từ dài đến ngắn
 # Mảnh nhắm tới dưới ~4 MB: Pages không có Range nên player phải tải trọn mảnh mới phát/tua được.
 SEG_TARGET = int(os.environ.get("SEG_TARGET_BYTES") or 4_000_000)
+# Không ghi edit list vào init.mp4: ExoPlayer (Media3) bỏ qua edit list có 2 entry, nên mốc lệch giữa hình và tiếng
+# nếu chỉ nằm trong edit list sẽ mất ở app. Để mốc nằm thẳng trong timestamp mảnh thì mọi trình phát đọc giống nhau.
+NO_EDITLIST = ["-hls_segment_options", "use_editlist=0"]
 MUX_AUDIO = os.environ.get("MUX_AUDIO", "1") != "0"   # phim chỉ 1 tiếng: gộp tiếng vào mảnh hình (đặt 0 để tắt)
 LIMIT = int(os.environ.get("FASTCUT_LIMIT_BYTES") or 24 * 1024 * 1024)  # dưới 25 MiB của Cloudflare Pages
 ALLOW_HEVC_10BIT = os.environ.get("HEVC_10BIT", "1") != "0"   # HEVC Main 10 (x265 10-bit rất phổ biến)
@@ -317,7 +320,7 @@ def hls_run(src, out, seg, videos, audio, filter_complex=None, extra=(), mux=Fal
     if mux:
         vsm = [f"v:0,a:0,name:{videos[0]['dir']}"]
     cmd += ["-map_metadata", "-1", "-map_chapters", "-1", *extra,
-            "-f", "hls", "-hls_time", str(seg), "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
+            "-f", "hls", "-hls_time", str(seg), "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4", *NO_EDITLIST,
             "-hls_flags", "independent_segments", "-hls_fmp4_init_filename", "init.mp4",
             "-hls_segment_filename", f"{out}/%v/segment_%05d.m4s",
             "-var_stream_map", " ".join(vsm), f"{out}/%v/index.m3u8"]
