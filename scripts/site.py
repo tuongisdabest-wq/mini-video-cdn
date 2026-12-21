@@ -645,7 +645,8 @@ def hub():
         label = labels.get(vid, {})
         v.update(title=label.get("title", vid), category=label.get("category", "normal"),
                  added_at=label.get("added_at"))
-        v.update({k: label[k] for k in ("group", "season", "episode", "cover", "movie", "year") if k in label})
+        v.pop("tmdb", None)   # để lệnh gỡ TMDB có hiệu lực
+        v.update({k: label[k] for k in ("group", "season", "episode", "cover", "movie", "year", "tmdb") if k in label})
         if f"thumb-{vid}.jpg" in have:
             cached = Path("thumbcache") / f"{vid}.jpg"
             if not cached.exists() or vid == os.environ.get("VIDEO_ID") or vid in batch_ids():

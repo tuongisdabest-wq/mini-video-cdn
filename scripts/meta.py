@@ -90,6 +90,16 @@ def classify(name):
         return "movie", title, int(years[-1][1] or years[-1][2])
     return ("video",)
 
+def clean_tmdb(t):
+    """{"id": số nguyên dương, "type": movie|tv, "season"?: 0..99}; sai thì trả None."""
+    if not isinstance(t, dict) or type(t.get("id")) is not int or t["id"] <= 0 or t.get("type") not in ("movie", "tv"):
+        return None
+    out = {"id": t["id"], "type": t["type"]}
+    s = t.get("season")
+    if out["type"] == "tv" and type(s) is int and 0 <= s <= 99:
+        out["season"] = s
+    return out
+
 def apply(labels, vid, opts, title="", category="", src_name=""):
     """Cập nhật nhãn của một video trong labels (chưa lưu).
     opts: type = series | album | none (không có = giữ nguyên), name, season, episode, cover."""
@@ -149,6 +159,13 @@ def apply(labels, vid, opts, title="", category="", src_name=""):
     new["title"] = title or old.get("title") or vid
     new["category"] = category if category in CATS else old.get("category", "normal")
     new["added_at"] = old.get("added_at") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if "tmdb" in opts:   # null = gỡ; dữ liệu sai = giữ nguyên
+        if opts["tmdb"] is None:
+            new.pop("tmdb", None)
+        elif clean_tmdb(opts["tmdb"]):
+            new["tmdb"] = clean_tmdb(opts["tmdb"])
+    if new["category"] == "sensitive":
+        new.pop("tmdb", None)
     labels[vid] = new
 
 def options():
