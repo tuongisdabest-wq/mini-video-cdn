@@ -837,6 +837,22 @@ async function api(req, env, path) {
     await run(env, { action: "relabel", video_id: ids[0], album: JSON.stringify(album) });
     return json({ ok: true });
   }
+  if (path === "/api/tmdb" && method === "POST") {
+    const ids = Array.isArray(body.ids) ? body.ids : [];
+    if (!ids.length || ids.length > 300 || !ids.every((i) => ID.test(i))) return json({ error: "Chọn từ 1 đến 300 video" }, 400);
+    const sens = await sensLoad(env);
+    if (ids.some((i) => sens[i])) return json({ error: "Phim sensitive không gắn TMDB" }, 400);
+    let tmdb = null; // tmdb_id = null nghĩa là gỡ
+    if (body.tmdb_id !== null) {
+      const id = Number(body.tmdb_id);
+      if (!Number.isSafeInteger(id) || id <= 0 || !["movie", "tv"].includes(body.type)) return json({ error: "TMDB id hoặc loại không hợp lệ" }, 400);
+      tmdb = { id, type: body.type };
+      const s = body.season;
+      if (body.type === "tv" && Number.isInteger(s) && s >= 0 && s <= 99) tmdb.season = s;
+    }
+    await run(env, { action: "relabel", video_id: ids[0], album: JSON.stringify({ ids, tmdb }) });
+    return json({ ok: true });
+  }
   if (path === "/api/relabel" && method === "POST") {
     if (!ID.test(body.id) || !CATS.includes(body.category)) return json({ error: "Dữ liệu không hợp lệ" }, 400);
     await run(env, { action: "relabel", video_id: body.id, category: body.category });

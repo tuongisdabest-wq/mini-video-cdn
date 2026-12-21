@@ -244,15 +244,15 @@ function drawLib(){const b=$("#libBody");if(!b)return;
  $$("#lfl button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.id==S.flt));
  const all=r.length&&r.every(f=>S.sel.has(f.id));
  const cards=S.group?groupHead():groupCards();
- b.innerHTML=cards+(!r.length?(cards?"":'<p class="mut">Không có phim nào.</p>'):S.view=="grid"?`<div class="cards">${r.map(f=>`<div class="card"><input type="checkbox" data-sel="${esc(f.id)}" ${S.sel.has(f.id)?"checked":""} aria-label="Chọn ${esc(f.title)}">${f.thumb?`<img src="${esc(f.thumb)}" alt="" loading="lazy">`:`<div class="ph" style="background:${PAL[f.id.length%PAL.length]}">${esc((f.title[0]||"?").toUpperCase())}</div>`}<b>${esc(f.title)}</b><small>${epName(f)?epName(f)+" · ":""}${mins(f.duration||0)} · ${esc((f.renditions||[])[0]||"-")} · ${f.bytes?gb(f.bytes):"-"}</small><div style="display:flex;justify-content:space-between;align-items:center"><span class="chip">${CATS[f.category]}</span><span class="acts"><button class="btn pri sq" data-a="play" data-id="${esc(f.id)}" aria-label="Phát">${ic("play")}</button><button class="btn sq" data-a="copy" data-id="${esc(f.id)}" aria-label="Sao chép link">${ic("copy")}</button></span></div></div>`).join("")}</div>`
- :`<div class="tbl lib"><div class="tr h"><input type="checkbox" data-all ${all?"checked":""} aria-label="Chọn tất cả"><span>Phim</span><span>Loại</span><span>Thời lượng</span><span>Chất lượng</span><span>Dung lượng</span><span></span></div>${r.map(f=>{const q=(f.renditions||[])[0]||"-",sz=f.bytes?gb(f.bytes):"-";return `<div class="tr"><input type="checkbox" data-sel="${esc(f.id)}" ${S.sel.has(f.id)?"checked":""} aria-label="Chọn ${esc(f.title)}"><div class="nm">${thumb(f)}<div><b>${esc(f.title)}</b><small class="m">${epName(f)?epName(f)+" · ":""}${mins(f.duration||0)}<br>${esc(q)}, ${sz}</small></div></div><span class="chip">${CATS[f.category]}</span><span class="d">${mins(f.duration||0)}</span><span class="d">${esc(q)}</span><span class="d">${sz}</span><span class="d acts"><button class="btn pri sq" data-a="play" data-id="${esc(f.id)}" aria-label="Phát">${ic("play")}</button><button class="btn sq" data-a="copy" data-id="${esc(f.id)}" aria-label="Sao chép link">${ic("copy")}</button></span></div>`}).join("")}</div>`);
+ b.innerHTML=cards+(!r.length?(cards?"":'<p class="mut">Không có phim nào.</p>'):S.view=="grid"?`<div class="cards">${r.map(f=>`<div class="card"><input type="checkbox" data-sel="${esc(f.id)}" ${S.sel.has(f.id)?"checked":""} aria-label="Chọn ${esc(f.title)}">${f.thumb?`<img src="${esc(f.thumb)}" alt="" loading="lazy">`:`<div class="ph" style="background:${PAL[f.id.length%PAL.length]}">${esc((f.title[0]||"?").toUpperCase())}</div>`}<b>${esc(f.title)}</b><small>${f.tmdb?"TMDB "+f.tmdb.id+" · ":""}${epName(f)?epName(f)+" · ":""}${mins(f.duration||0)} · ${esc((f.renditions||[])[0]||"-")} · ${f.bytes?gb(f.bytes):"-"}</small><div style="display:flex;justify-content:space-between;align-items:center"><span class="chip">${CATS[f.category]}</span><span class="acts"><button class="btn pri sq" data-a="play" data-id="${esc(f.id)}" aria-label="Phát">${ic("play")}</button><button class="btn sq" data-a="copy" data-id="${esc(f.id)}" aria-label="Sao chép link">${ic("copy")}</button></span></div></div>`).join("")}</div>`
+ :`<div class="tbl lib"><div class="tr h"><input type="checkbox" data-all ${all?"checked":""} aria-label="Chọn tất cả"><span>Phim</span><span>Loại</span><span>Thời lượng</span><span>Chất lượng</span><span>Dung lượng</span><span></span></div>${r.map(f=>{const q=(f.renditions||[])[0]||"-",sz=f.bytes?gb(f.bytes):"-";return `<div class="tr"><input type="checkbox" data-sel="${esc(f.id)}" ${S.sel.has(f.id)?"checked":""} aria-label="Chọn ${esc(f.title)}"><div class="nm">${thumb(f)}<div><b>${esc(f.title)}</b><small class="m">${f.tmdb?"TMDB "+f.tmdb.id+" · ":""}${epName(f)?epName(f)+" · ":""}${mins(f.duration||0)}<br>${esc(q)}, ${sz}</small></div></div><span class="chip">${CATS[f.category]}</span><span class="d">${mins(f.duration||0)}</span><span class="d">${esc(q)}</span><span class="d">${sz}</span><span class="d acts"><button class="btn pri sq" data-a="play" data-id="${esc(f.id)}" aria-label="Phát">${ic("play")}</button><button class="btn sq" data-a="copy" data-id="${esc(f.id)}" aria-label="Sao chép link">${ic("copy")}</button></span></div>`}).join("")}</div>`);
  bulk()}
 function bulk(){const e=$("#bulk"),n=S.sel.size;e.hidden=S.tab!="thu-vien"||!n;if(e.hidden){S.menu=false;return}
  const one=n==1?S.films.find(f=>f.id==[...S.sel][0]):null;
  const pop=S.menu=="cat"?Object.entries(CATS).map(([k,v])=>`<button data-a="bset" data-id="${k}">${v}</button>`).join("")
  :S.menu=="grp"?`<button data-a="gset" data-id="series">Gắn vào phim bộ</button><button data-a="gset" data-id="album">Gắn vào album</button>${[...S.sel].some(i=>S.films.find(f=>f.id==i)?.group)?'<button data-a="gset" data-id="none">Gỡ khỏi nhóm</button>':""}<button data-a="gset" data-id="movie">Đặt là Điện ảnh</button><button data-a="gset" data-id="none">Đặt là Video thường</button>${one?.group?.type=="series"?'<button data-a="gep">Sửa số tập</button>':""}${one?.group?'<button data-a="gcover">Đặt làm ảnh bìa</button>':""}`:"";
  e.innerHTML=`<b>Đã chọn ${n} video</b>${pop?`<div class="pop">${pop}</div>`:""}
- <button data-a="bgrp">${ic("grid")}Nhóm</button><button data-a="bcat">${ic("tag")}Đổi loại</button><button data-a="bcopy">${ic("copy")}Chép link</button>${one?`<button data-a="bsub">${ic("tag")}Sửa sub</button>`:""}<button class="del" data-a="bnosub">${ic("trash")}Xóa sub</button><button class="mb" data-a="bplay">${ic("play")}Phát</button><button class="del" data-a="bdel">${ic("trash")}Xóa</button>`}
+ <button data-a="bgrp">${ic("grid")}Nhóm</button><button data-a="btmdb">${ic("tag")}TMDB</button><button data-a="bcat">${ic("tag")}Đổi loại</button><button data-a="bcopy">${ic("copy")}Chép link</button>${one?`<button data-a="bsub">${ic("tag")}Sửa sub</button>`:""}<button class="del" data-a="bnosub">${ic("trash")}Xóa sub</button><button class="mb" data-a="bplay">${ic("play")}Phát</button><button class="del" data-a="bdel">${ic("trash")}Xóa</button>`}
 function sendGroup(extra,msg){const ids=S.films.filter(f=>S.sel.has(f.id)).sort((a,b)=>a.title.localeCompare(b.title,"vi",{numeric:true})).map(f=>f.id);
  if(!ids.length)return;S.menu=false;S.sel.clear();drawLib();act(()=>call("/api/group","POST",{ids,...extra}),msg+" Vài phút nữa sẽ cập nhật.").then(later)}
 
@@ -1118,6 +1118,42 @@ document.addEventListener("change",async e=>{if(e.target.id!="zf"||!S.zip)return
   if(!entries.length)throw new Error("Zip không có file sub (.srt, .vtt, .ass, .ssa)");
   Object.assign(z,zipMatch(entries,g?g.items:[]));say("")}catch(err){z.ok=[];z.skip=[];say(err.message)}
  drawZip()});
+/* ---------- gắn TMDB ---------- */
+const TMDB_API="https://tmdb-proxy.tuongisdabest.workers.dev/tmdb";
+function tmdbDialog(){
+ const picked=S.films.filter(f=>S.sel.has(f.id)&&f.category!="sensitive");
+ if(!picked.length)return say("Phim sensitive không gắn TMDB");
+ const gids=new Set(picked.map(f=>f.group?.id).filter(Boolean));
+ const cur=picked[0].tmdb||{},name=picked[0].group?.name||picked[0].title;
+ const d=document.createElement("dialog");d.className="card";
+ d.style.cssText="width:min(94vw,460px);max-height:88vh;overflow:auto;color:var(--fg)";
+ d.innerHTML=`<h2>Gắn TMDB (${picked.length} video)</h2>
+ <div class="fld"><label>TMDB id</label><input class="in" id="tid" type="number" inputmode="numeric" min="1" value="${cur.id||""}"></div>
+ <div class="fld"><label>Loại</label><select class="in" id="tty"><option value="movie">Phim lẻ</option><option value="tv">Phim bộ</option></select></div>
+ <div class="fld" id="tsf"><label>Season TMDB (không bắt buộc)</label><input class="in" id="tse" type="number" inputmode="numeric" min="0" max="99" value="${cur.season??""}"></div>
+ ${gids.size?'<label style="display:flex;gap:8px;margin-bottom:16px"><input type="checkbox" id="tall" checked> Áp dụng cho cả bộ/album</label>':""}
+ <div class="fld"><label>Hoặc tìm theo tên</label><input class="in" id="tq" value="${esc(name)}"><button type="button" class="btn" id="tfind">Tìm</button><div id="tres" style="display:grid;gap:6px"></div></div>
+ <div class="tools"><button class="btn pri" id="tsave">Lưu</button><button class="btn" id="tdel">Gỡ TMDB</button><button class="btn" id="tx">Đóng</button></div>`;
+ document.body.append(d);d.showModal();
+ const q=s=>d.querySelector(s),ty=q("#tty"),show=()=>q("#tsf").hidden=ty.value!="tv";
+ ty.value=cur.type||(picked[0].group?.type=="series"?"tv":"movie");ty.onchange=show;show();
+ d.addEventListener("close",()=>d.remove());q("#tx").onclick=()=>d.close();
+ q("#tfind").onclick=async()=>{const box=q("#tres"),text=q("#tq").value.trim();if(!text)return;box.textContent="Đang tìm…";
+  try{const r=await fetch(`${TMDB_API}/search/multi?language=vi-VN&query=${encodeURIComponent(text)}`);if(!r.ok)throw new Error("HTTP "+r.status);
+   const list=((await r.json()).results||[]).filter(x=>x.media_type=="movie"||x.media_type=="tv").slice(0,8);
+   box.textContent=list.length?"":"Không thấy kết quả.";
+   for(const x of list){const b=document.createElement("button");b.type="button";b.className="btn";
+    b.textContent=`${x.title||x.name} (${(x.release_date||x.first_air_date||"").slice(0,4)||"?"}) · ${x.media_type=="tv"?"Bộ":"Lẻ"} · ${x.id}`;
+    b.onclick=()=>{q("#tid").value=x.id;ty.value=x.media_type;show();box.textContent="Đã chọn: "+b.textContent};box.append(b)}
+  }catch(e){box.textContent="Không tìm được ("+e.message+"). Bạn vẫn có thể dán id."}};
+ const send=tmdb_id=>{let ids=picked.map(f=>f.id);
+  if(q("#tall")?.checked)ids=S.films.filter(f=>f.category!="sensitive"&&(S.sel.has(f.id)||gids.has(f.group?.id))).map(f=>f.id);
+  const body={ids,tmdb_id,type:ty.value};if(q("#tse").value!=="")body.season=Number(q("#tse").value);
+  d.close();S.sel.clear();drawLib();act(()=>call("/api/tmdb","POST",body),"Đã gửi. Vài phút nữa sẽ cập nhật.").then(later)};
+ q("#tsave").onclick=()=>{const id=Number(q("#tid").value);if(id>0)send(id);else q("#tid").focus()};
+ q("#tdel").onclick=()=>send(null);
+}
+document.addEventListener("click",e=>{if(e.target.closest('[data-a="btmdb"]'))tmdbDialog()});
 const act=async(fn,ok)=>{say("Đang gửi…");try{await fn();say(ok)}catch(e){say(e.message)}};
 document.addEventListener("click",async e=>{const t=e.target.closest("[data-a]");if(!t){if(S.menu&&!e.target.closest(".pop")){S.menu=false;bulk()}return}
  const a=t.dataset.a,id=t.dataset.id;
