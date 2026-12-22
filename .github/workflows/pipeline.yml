@@ -52,8 +52,8 @@ on:
         options: [auto, cut-a, cut-b, b, slice]
         default: auto
       cap_mbps:
-        description: "Trần bitrate xem (Mbps): cách B và đường một job (auto/skip) bị giới hạn theo trần này; cut-a ghi vào log. Mặc định 5"
-        default: "5"
+        description: "Trần bitrate xem (Mbps): cách B và đường một job (auto/skip) bị giới hạn theo trần này; cut-a ghi vào log. Mặc định 16"
+        default: "16"
 
 permissions:
   contents: write      # đọc/ghi release assets
@@ -307,7 +307,7 @@ jobs:
               --target 2 --cap-mbps "${CAP_MBPS:-8}"
             rm -f work/input.mp4
           elif [ "$STAGED" = false ] || [ "$ROUTE" = single ]; then
-            python3 scripts/transcode.py work/input.mp4 work/hls --preset veryfast --cap-mbps "${CAP_MBPS:-5}"
+            python3 scripts/transcode.py work/input.mp4 work/hls --preset veryfast --cap-mbps "${CAP_MBPS:-16}"
           else
             RC=0
             python3 scripts/fastcut.py work/input.mp4 work/hls --max-height "$MAX_HEIGHT" || RC=$?
@@ -318,7 +318,7 @@ jobs:
               case "$ON_REENCODE" in
                 auto)
                   rm -f work/decision.json
-                  python3 scripts/transcode.py work/input.mp4 work/hls --preset veryfast --cap-mbps "${CAP_MBPS:-5}"
+                  python3 scripts/transcode.py work/input.mp4 work/hls --preset veryfast --cap-mbps "${CAP_MBPS:-16}"
                   ;;
                 skip)
                   python3 scripts/stash.py notice --skip
@@ -432,7 +432,7 @@ jobs:
       - name: Cài FFmpeg (bản tĩnh, apt nếu lỗi)
         run: bash scripts/ffmpeg_static.sh
       - name: Mã hóa đoạn (cách B)
-        run: python3 scripts/chunkenc.py work "$VID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$IDX" --cap-mbps "${CAP_MBPS:-5}"
+        run: python3 scripts/chunkenc.py work "$VID" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$IDX" --cap-mbps "${CAP_MBPS:-16}"
 
   bmerge:
     needs: [encode, bplan, bchunks]
