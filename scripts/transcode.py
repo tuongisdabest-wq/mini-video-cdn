@@ -49,7 +49,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("input")
     ap.add_argument("outdir")
-    ap.add_argument("--cap-mbps", type=float, default=CAP_MBPS, help="trần bitrate hình (mặc định 5 Mbps)")
+    ap.add_argument("--cap-mbps", default=CAP_MBPS, help="trần bitrate hình (mặc định 5 Mbps)")
     ap.add_argument("--preset", default="fast", help="preset x264 (veryfast = nhanh hơn, file nặng hơn chút)")
     ap.add_argument("--reason", default="", help="lý do mã hóa lại (mặc định tự suy ra)")
     a = ap.parse_args()
@@ -74,9 +74,15 @@ def main():
     forced = a.reason
     if from_fastcut:
         forced = forced or f"fastcut không copy được: {from_fastcut}"
-    reason = why(info, forced, a.input, a.cap_mbps)
+    keep = a.cap_mbps == "source"   # giữ bitrate gốc: mã hóa theo bitrate hình của nguồn
+    if keep:
+        from smartroute import video_mbps
+        cap = video_mbps(info, video, float(info["format"]["duration"]), a.input)
+    else:
+        cap = float(a.cap_mbps)
+    reason = why(info, forced, a.input, cap)
     audio, subs, skipped = tracks(info)
-    ladder = pick(min(video["width"], video["height"]), rate=cap_kbps(a.cap_mbps))   # một mức, maxrate theo --cap-mbps
+    ladder = pick(min(video["width"], video["height"]), rate=int(cap * 1000) if keep else cap_kbps(cap))   # một mức, maxrate theo --cap-mbps
     fps = fps_of(video) or 24.0
     print("== Quyết định xử lý (transcode) ==")
     print(f"  Hình: {video.get('codec_name')} {video.get('profile')} {video['width']}x{video['height']} "
@@ -93,8 +99,8 @@ def main():
                       f"setsar=1,format=yuv420p[v{i}]")
         branches.append(f"[b{i}]")
         videos.append({"dir": "video", "map": f"[v{i}]",
-                       "opts": [("c", "libx264"), ("crf", crf), ("maxrate", f"{maxrate}k"),
-                                ("bufsize", f"{maxrate * 2}k")]})
+                       "opts": [("c", "libx264"), *([("b", f"{maxrate}k"), ("maxrate", f"{maxrate * 3 // 2}k"), ("bufsize", f"{maxrate * 3}k")] if keep
+                                else [("crf", crf), ("maxrate", f"{maxrate}k"), ("bufsize", f"{maxrate * 2}k")])]})
     head = f"[0:{video['index']}]null[b0]"
     fc = ";".join([head] + chains)
     hls_run(a.input, out, SEG, videos, audio, filter_complex=fc,

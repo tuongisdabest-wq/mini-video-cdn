@@ -61,9 +61,13 @@ def decide(info, path, env=os.environ):
     dur_min = dur / 60
     codec = v.get("codec_name")
     w, h = int(v.get("width") or 0), int(v.get("height") or 0)
-    cap = fenv(env, "CAP_MBPS", 5) or 5
+    cap = 5 if env.get("CAP_MBPS") == "source" else fenv(env, "CAP_MBPS", 5) or 5
     reencode = env.get("ON_REENCODE") or "ask"
     mbps = video_mbps(info, v, dur, path)
+
+    keep = env.get("CAP_MBPS") == "source"   # giữ bitrate gốc
+    if keep:
+        cap = -int(-mbps * 10 // 1) / 10
 
     blockers, copy_ok = [], True
     try:
@@ -101,7 +105,7 @@ def decide(info, path, env=os.environ):
         else:
             route, why = "single", f"{need}; một job đơn giản và ít lỗi"
 
-    maxrate = int(max(500, (cap - 0.2) / 1.25 * 1000))
+    maxrate = int(mbps * 1000) if keep else int(max(500, (cap - 0.2) / 1.25 * 1000))
     if route in ("copy", "slice"):
         size = Path(path).stat().st_size * 1.06
         minutes = max(1, round(dur_min / 40))   # copy: chủ yếu chờ tải + đóng gói, thô

@@ -206,6 +206,9 @@ def estimate_new():
     v = main_video(info)
     if not v:
         fail("File không có luồng video")
+    if os.environ.get("CAP_MBPS") == "source":   # giữ bitrate gốc: đổi ra số để ước lượng dung lượng
+        from smartroute import video_mbps
+        os.environ["CAP_MBPS"] = str(video_mbps(info, v, dur, "work/input.mp4") * 1.25 + 0.2)
     cap_auto = float(os.environ.get("CAP_MBPS") or 5) or 5
     ladder = pick(min(v["width"], v["height"]), rate=cap_kbps(cap_auto))   # một mức: giữ cỡ gốc, trần 1080p
     t_audio, t_subs, _ = tracks(info)   # mỗi tiếng ≈ 192 kbps, mỗi phụ đề chỉ vài chục KB

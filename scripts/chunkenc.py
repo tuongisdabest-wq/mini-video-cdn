@@ -67,6 +67,13 @@ def count_packets(path):
     return int(r.stdout.strip().split(",")[0])
 
 
+def src_mbps(info, src, dur):
+    """Bitrate hình của cả phim nguồn, ghi vào plan.json cho chế độ giữ bitrate."""
+    from smartroute import video_mbps
+    v = hls.main_video(info)
+    return video_mbps(info, v, dur, src) if v else 0
+
+
 def plan(src, chunk_min, min_total_min, max_chunks, max_chunk_bytes, slots=0, films=1):
     info = hls.probe(src)
     dur = hls.duration_of(info)
@@ -85,7 +92,7 @@ def plan(src, chunk_min, min_total_min, max_chunks, max_chunk_bytes, slots=0, fi
                 cuts.append(k)
         n = len(cuts) + 1
     CH.mkdir(parents=True, exist_ok=True)
-    (CH / "plan.json").write_text(json.dumps({"n": n, "cuts": cuts, "duration": dur}))
+    (CH / "plan.json").write_text(json.dumps({"n": n, "cuts": cuts, "duration": dur, "src_mbps": src_mbps(info, src, dur)}))
     print(f"Phim {dur / 60:.1f} phút -> {n} đoạn, điểm chia: {[round(c, 2) for c in cuts]}")
     return n
 
@@ -387,10 +394,16 @@ def encode(i, cap, target):
         if not step:
             sys.exit(f"::error::Đoạn {i}: thiếu nhịp khung trong plan.json để dựng lại mốc thời gian")
         vf = f"select=gte(n\\,{skip}),setpts=N*{step:.9f}/TB," + vf   # mốc sau khi ghép bị rối nên dựng lại theo nhịp đều
-    maxr = int(max(500, (cap - 0.2) / 1.25 * 1000))   # cùng công thức với seg_lab.py cách B
+    if cap == "source":   # giữ bitrate gốc
+        br = int(json.loads((CH / "plan.json").read_text())["src_mbps"] * 1000)
+        rate, maxr, buf = ["-b:v", f"{br}k"], br * 3 // 2, br * 3
+    else:
+        maxr = int(max(500, (float(cap) - 0.2) / 1.25 * 1000))
+        rate, buf = ["-crf", "20"], maxr // 2
+   # cùng công thức với seg_lab.py cách B
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", str(src), "-map", f"0:{v['index']}",
-           "-an", "-sn", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "20",
-           "-maxrate", f"{maxr}k", "-bufsize", f"{maxr // 2}k",
+           "-an", "-sn", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", *rate,
+           "-maxrate", f"{maxr}k", "-bufsize", f"{buf}k",
            "-force_key_frames", f"expr:gte(t,n_forced*{target:g})", "-sc_threshold", "0",
            "-fps_mode", "passthrough", "-video_track_timescale", "90000", str(out)]
     sh(cmd, check=True)
@@ -699,7 +712,7 @@ def main():
     b.add_argument("input")
     c = sp.add_parser("encode")
     c.add_argument("index", type=int)
-    c.add_argument("--cap-mbps", type=float, default=8.0)
+    c.add_argument("--cap-mbps", default="8")
     c.add_argument("--target", type=float, default=FLASH_SEG)
     d = sp.add_parser("merge")
     d.add_argument("--target", type=float, default=FLASH_SEG)
@@ -710,7 +723,7 @@ def main():
     f.add_argument("video_id")
     f.add_argument("version")
     f.add_argument("index", type=int)
-    f.add_argument("--cap-mbps", type=float, default=8.0)
+    f.add_argument("--cap-mbps", default="8")
     f.add_argument("--target", type=float, default=FLASH_SEG)
     fs = sp.add_parser("flash-split")
     fs.add_argument("input")
