@@ -63,7 +63,7 @@ function play() {
   $('quality').hidden = true; $('quality').replaceChildren(); $('now').textContent = '';
   if (window.Hls && Hls.isSupported()) {
     hls = new Hls({abrEwmaDefaultEstimate: 8e6,
-      maxBufferLength: 90, maxMaxBufferLength: 180, maxBufferSize: 150e6, backBufferLength: 30,
+      maxBufferLength: 90, maxMaxBufferLength: 180, maxBufferSize: 150e6, backBufferLength: 8,
       fragLoadPolicy: {default: {maxTimeToFirstByteMs: 4000, maxLoadTimeMs: 120000,
         timeoutRetry: {maxNumRetry: 4, retryDelayMs: 0, maxRetryDelayMs: 0},
         errorRetry: {maxNumRetry: 6, retryDelayMs: 1000, maxRetryDelayMs: 8000}}}});  // bắt đầu ở chất lượng cao
