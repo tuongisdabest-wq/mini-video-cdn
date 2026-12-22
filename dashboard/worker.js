@@ -409,9 +409,67 @@ async function sensPublic(req, env, path) {
   return json({ error: "Không tìm thấy" }, 404, cors);
 }
 
+// ---- Tab "Server app": phim được chọn để hiện trong app. Khóa là id bộ/album, phim lẻ là id video.
+// Lưu ở KV (đổi là có ngay, không phải chạy job GitHub); app đọc qua /api/public/server.
+const SRV_KEY = "server:list", SRV_MAX = 500, SRV_ID = /^[a-z0-9][a-z0-9-]{0,99}$/, TMDB_IMG = /^\/[A-Za-z0-9._-]{1,100}$/;
+const srvText = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+async function srvLoad(env) {
+  if (!env.PIKPAK) throw new Error("Chưa gắn KV PIKPAK. Thêm quyền Workers KV Storage: Edit cho API token Cloudflare rồi chạy lại workflow Deploy dashboard");
+  const raw = await env.PIKPAK.get(SRV_KEY);
+  if (!raw) return {};
+  return JSON.parse(raw).items || {};   // dữ liệu hỏng thì báo lỗi, không coi là rỗng (kẻo lần lưu sau xóa mất danh sách)
+}
+const srvKeys = (videos) => new Set(Object.entries(videos).filter(([, v]) => v.category !== "sensitive").map(([id, v]) => v.group?.id || id));
+function srvEntry(b) {
+  const t = b.tmdb;
+  let tmdb = null;
+  if (t) {
+    const id = Number(t.id);
+    if (!Number.isSafeInteger(id) || id <= 0 || !["movie", "tv"].includes(t.type)) throw new Error("TMDB id hoặc loại không hợp lệ");
+    tmdb = { id, type: t.type };
+    if (t.type === "tv" && Number.isInteger(t.season) && t.season >= 0 && t.season <= 99) tmdb.season = t.season;
+  }
+  return {
+    name: srvText(b.name, 150),
+    tmdb,
+    vi: tmdb ? srvText(b.vi, 200) : "",
+    year: tmdb && /^\d{4}$/.test(b.year) ? b.year : "",
+    genres: tmdb && Array.isArray(b.genres) ? b.genres.map((g) => srvText(g, 40)).filter(Boolean).slice(0, 8) : [],
+    poster: tmdb && TMDB_IMG.test(b.poster || "") ? b.poster : "",
+  };
+}
+async function srvSave(env, body) {
+  const key = String(body.key || "");
+  if (!SRV_ID.test(key)) return json({ error: "Mã phim không hợp lệ" }, 400);
+  const items = await srvLoad(env);
+  if (body.remove === true) delete items[key];
+  else {
+    if (!srvKeys(await pubVideos(env)).has(key)) return json({ error: "Phim này không có trong thư viện công khai (đã xóa, đổi nhóm, hoặc loại 0001)" }, 404);
+    const old = items[key];
+    if (body.top === true) {
+      if (!old) return json({ error: "Phim chưa có trên Server" }, 404);
+      old.at = Date.now();
+    } else {
+      if (!old && Object.keys(items).length >= SRV_MAX) return json({ error: `Tối đa ${SRV_MAX} phim` }, 400);
+      let entry;
+      try { entry = srvEntry(body); } catch (e) { return json({ error: e.message }, 400); }
+      items[key] = { ...entry, at: old?.at || Date.now() };
+    }
+  }
+  await env.PIKPAK.put(SRV_KEY, JSON.stringify({ items }));
+  return json({ items });
+}
+// Công khai cho app: chỉ trả phim còn nằm trong catalog công khai, để tên phim đã chuyển sang 0001 không lộ ra.
+async function srvPublic(env) {
+  const [items, videos] = await Promise.all([srvLoad(env), pubVideos(env)]);
+  const keys = srvKeys(videos);
+  return json({ items: Object.fromEntries(Object.entries(items).filter(([k]) => keys.has(k))) });
+}
+
 async function api(req, env, path) {
   const method = req.method;
   if (path.startsWith("/api/s/")) return sensPublic(req, env, path);
+  if (path === "/api/public/server" && method === "GET") return srvPublic(env);
   if (path === "/api/runner/registry" && method === "POST") {
     const key = (/^Bearer (.+)$/.exec(req.headers.get("authorization") || "") || [])[1] || "";
     if ((await sign(env, "p" + key)) !== (await sign(env, "p" + env.ADMIN_PASSWORD))) {
@@ -516,6 +574,8 @@ async function api(req, env, path) {
     return json({ ok: true });
   }
 
+  if (path === "/api/server" && method === "GET") return json({ items: await srvLoad(env) });
+  if (path === "/api/server" && method === "POST") return srvSave(env, body);
   if (path === "/api/library" && method === "GET") return json({ videos: await fullVideos(env) });
   const sth = /^\/api\/sthumb\/([^/]+)$/.exec(path);
   if (sth && method === "GET" && ID.test(sth[1])) return sthumbGet(env, sth[1]);
@@ -725,6 +785,7 @@ async function api(req, env, path) {
     const pikpak = String(body.pikpak || "");
     if (pikpak && (!PK_ID.test(pikpak) || !(await pkLoad(env))[pikpak])) return json({ error: "Tài khoản PikPak không tồn tại, hãy thêm ở Cài đặt" }, 400);
     const album = type === "single" ? "" : !["series", "album"].includes(type) ? JSON.stringify({ type }) : JSON.stringify({ type, name, ...(type === "series" && season ? { season } : {}) });
+    const keep = body.keep_bitrate === true ? { cap_mbps: "source" } : {};
     const no_subs = body.no_subs === true;   // bỏ sub có sẵn trong file (áp dụng cho mọi link)
     let sub_ops = "";
     if (body.subfile) {   // sub mới chỉ gắn cho phim lẻ một link
@@ -732,7 +793,7 @@ async function api(req, env, path) {
       try { const ops = subOps({ add: [body.subfile] }); await subFileOk(env, ops); sub_ops = JSON.stringify(ops); }
       catch (e) { return json({ error: e.message }, 400); }
     }
-    const extra = { ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}) };
+    const extra = { ...keep, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}) };
     // từ 2 link và không chọn "Hỏi tôi": một run duy nhất, encode song song, đăng một lần
     if (!eps.length && links.length > 1 && on_reencode !== "ask") {
       await run(env, { action: "add", source_urls: links.map((l) => l.replace(/\|/g, "%7C")).join("\n"),
@@ -749,7 +810,7 @@ async function api(req, env, path) {
       // loại sensitive (0001): ID ngẫu nhiên hoàn toàn, không chứa tên phim nên link không lộ tên và khó đoán
       const video_id = body.category === "sensitive" ? `x${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}` : `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
       try {
-        await run(env, { action: "add", source_url: link, video_id, title: titleOf.get(link) || (jobs.length === 1 ? title : ""), category: body.category, on_reencode, mode: body.mode, album: info, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
+        await run(env, { action: "add", source_url: link, video_id, title: titleOf.get(link) || (jobs.length === 1 ? title : ""), category: body.category, on_reencode, mode: body.mode, album: info, ...keep, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
       } catch (e) {
         return json({ error: `Mới gửi được ${ids.length}/${jobs.length} job. ${e.message}`, sent: ids.length }, 502);
       }
