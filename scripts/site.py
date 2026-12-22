@@ -209,7 +209,7 @@ def estimate_new():
     if os.environ.get("CAP_MBPS") == "source":   # giữ bitrate gốc: đổi ra số để ước lượng dung lượng
         from smartroute import video_mbps
         os.environ["CAP_MBPS"] = str(video_mbps(info, v, dur, "work/input.mp4") * 1.25 + 0.2)
-    cap_auto = float(os.environ.get("CAP_MBPS") or 5) or 5
+    cap_auto = float(os.environ.get("CAP_MBPS") or 16) or 16
     ladder = pick(min(v["width"], v["height"]), rate=cap_kbps(cap_auto))   # một mức: giữ cỡ gốc, trần 1080p
     t_audio, t_subs, _ = tracks(info)   # mỗi tiếng ≈ 192 kbps, mỗi phụ đề chỉ vài chục KB
     n_audio, n_sub = max(1, len(t_audio)), len(t_subs)
@@ -220,8 +220,8 @@ def estimate_new():
         new += int(dur * 24000)   # tiếng
         fast = True
     elif mode == "b":   # mã hóa cách B song song (chunkenc.py): hình bị chặn bởi trần Mbps, thường nhỏ hơn nguồn
-        cap = float(os.environ.get("CAP_MBPS") or 8)
-        ceil_v = dur * max(0.5, (cap - 0.2) / 1.25) * 1e6 / 8 * 1.05   # trần: mọi mảnh ở mức maxrate
+        cap = float(os.environ.get("CAP_MBPS") or 16)
+        ceil_v = dur * cap_kbps(cap) * 1e3 / 8 * 1.05   # trần: mọi mảnh ở mức maxrate
         new = int(min(ceil_v, Path("work/input.mp4").stat().st_size * 1.3)) + int(dur * 24000 * n_audio)
         fast = True   # nguồn bị xóa sau khi xẻ đoạn
     else:  # auto: cắt nhanh (dung lượng ≈ file gốc) hoặc mã hóa 1 mức, trần CAP_MBPS

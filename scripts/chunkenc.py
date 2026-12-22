@@ -7,7 +7,7 @@
         xẻ HÌNH thành đoạn c000.mp4... bằng stream copy tại keyframe sẵn có (nhanh);
         tiếng + phụ đề chữ làm MỘT lần cho cả phim ra side.mkv (không mã hóa tiếng riêng từng đoạn)
   chunkenc.py encode <i> [--cap-mbps 8] [--target 2]
-        mã hóa đoạn i theo cách B (x264 veryfast CRF20 + VBV, keyframe mỗi 2s) -> work/enc/e<i>.mp4
+        mã hóa đoạn i theo cách B (x265 10-bit veryfast CRF21 + VBV, keyframe mỗi 2s) -> work/enc/e<i>.mp4
   chunkenc.py merge  [--target 2]
         nối các đoạn (copy) + side.mkv -> full.mkv, rồi dựng HLS bằng fastcut.py (copy, mảnh 2s) -> work/hls, work/meta.json
 
@@ -388,23 +388,20 @@ def encode(i, cap, target):
         warm = 0
     short = min(int(v.get("width") or 0), int(v.get("height") or 0)) or 1080
     # trần 1080p theo cạnh ngắn (như transcode.py), video dọc 1080x1920 không bị ép nhỏ đi
-    vf = ("scale=w='if(gt(iw,ih),-2,1080)':h='if(gt(iw,ih),1080,-2)',setsar=1,format=yuv420p"
-          if short > 1080 else "format=yuv420p")
+    vf = ("scale=w='if(gt(iw,ih),-2,1080)':h='if(gt(iw,ih),1080,-2)',setsar=1,format=yuv420p10le"
+          if short > 1080 else "format=yuv420p10le")
     if warm:   # bỏ phần gối đầu: các khung của đoạn là `a - warm` khung CUỐI theo thứ tự hiển thị, nên bỏ `skip` khung đầu
         if not step:
             sys.exit(f"::error::Đoạn {i}: thiếu nhịp khung trong plan.json để dựng lại mốc thời gian")
         vf = f"select=gte(n\\,{skip}),setpts=N*{step:.9f}/TB," + vf   # mốc sau khi ghép bị rối nên dựng lại theo nhịp đều
+    from transcode import cap_kbps, x265_opts   # cùng cài đặt x265 với đường một job
     if cap == "source":   # giữ bitrate gốc
-        br = int(json.loads((CH / "plan.json").read_text())["src_mbps"] * 1000)
-        rate, maxr, buf = ["-b:v", f"{br}k"], br * 3 // 2, br * 3
+        opts = x265_opts(int(json.loads((CH / "plan.json").read_text())["src_mbps"] * 1000), bitrate=True)
     else:
-        maxr = int(max(500, (float(cap) - 0.2) / 1.25 * 1000))
-        rate, buf = ["-crf", "20"], maxr // 2
-   # cùng công thức với seg_lab.py cách B
+        opts = x265_opts(cap_kbps(float(cap)))
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-i", str(src), "-map", f"0:{v['index']}",
-           "-an", "-sn", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", *rate,
-           "-maxrate", f"{maxr}k", "-bufsize", f"{buf}k",
-           "-force_key_frames", f"expr:gte(t,n_forced*{target:g})", "-sc_threshold", "0",
+           "-an", "-sn", "-vf", vf, "-preset", "veryfast", *[y for k, val in opts for y in (f"-{k}:v", str(val))],
+           "-force_key_frames", f"expr:gte(t,n_forced*{target:g})",
            "-fps_mode", "passthrough", "-video_track_timescale", "90000", str(out)]
     sh(cmd, check=True)
     a, b = count_packets(src) - warm, count_packets(out)
@@ -432,14 +429,14 @@ def merge(target):
     for x in parts:
         x.unlink(missing_ok=True)
     out = WORK / "hls"
-    # fastcut: hình H.264 đã chuẩn nên chỉ đóng gói (copy); ép mảnh = target giây, giữ nguyên độ phân giải
+    # fastcut: hình H.265 đã chuẩn nên chỉ đóng gói (copy); ép mảnh = target giây, giữ nguyên độ phân giải
     r = sh([sys.executable, str(Path(__file__).resolve().parent / "fastcut.py"), str(full), str(out),
             "--max-height", "native", "--seg", f"{target:g}"])
     if r.returncode:
         sys.exit(f"::error::Dựng HLS từ bản ghép lỗi (mã {r.returncode})")
     meta = json.loads((WORK / "meta.json").read_text())
     meta.update(mode="chunk-b", chunks=p["n"])
-    meta["video"] = {"codec": "h264", "action": "encode", "reason": f"cách B song song, {p['n']} đoạn"}
+    meta["video"] = {"codec": "hevc", "action": "encode", "reason": f"cách B song song, {p['n']} đoạn"}
     (WORK / "meta.json").write_text(json.dumps(meta))
     full.unlink(missing_ok=True)
     (WORK / "side.mkv").unlink(missing_ok=True)
@@ -712,7 +709,7 @@ def main():
     b.add_argument("input")
     c = sp.add_parser("encode")
     c.add_argument("index", type=int)
-    c.add_argument("--cap-mbps", default="8")
+    c.add_argument("--cap-mbps", default="16")
     c.add_argument("--target", type=float, default=FLASH_SEG)
     d = sp.add_parser("merge")
     d.add_argument("--target", type=float, default=FLASH_SEG)
@@ -723,7 +720,7 @@ def main():
     f.add_argument("video_id")
     f.add_argument("version")
     f.add_argument("index", type=int)
-    f.add_argument("--cap-mbps", default="8")
+    f.add_argument("--cap-mbps", default="16")
     f.add_argument("--target", type=float, default=FLASH_SEG)
     fs = sp.add_parser("flash-split")
     fs.add_argument("input")

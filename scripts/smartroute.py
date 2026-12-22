@@ -3,9 +3,9 @@
 
   smartroute.py [input=work/input.mp4]
 
-Chất lượng: GIỮ CHẤT LƯỢNG GỐC, trần cố định 1080p (theo cạnh ngắn, không upscale) và trần bitrate hình CAP_MBPS (mặc định 5).
+Chất lượng: GIỮ CHẤT LƯỢNG GỐC, trần cố định 1080p (theo cạnh ngắn, không upscale) và trần bitrate hình CAP_MBPS (mặc định 16).
 Không còn lựa chọn 720p/1080p. Nguồn cao hơn 1080p tự hạ xuống 1080p; hình nặng hơn CAP_MBPS tự mã hóa xuống trần đó.
-Đầu vào (biến môi trường): CAP_MBPS (mặc định 5), ON_REENCODE, SMART_SLICE_MIN (mặc định 0 = tắt), SMART_SHORT_MIN (20), SMART_FLASH_MIN (40),
+Đầu vào (biến môi trường): CAP_MBPS (mặc định 16), ON_REENCODE, SMART_SLICE_MIN (mặc định 0 = tắt), SMART_SHORT_MIN (20), SMART_FLASH_MIN (40),
 SMART_FLASH_HEVC (mặc định bật, đặt 0 để HEVC luôn đi một job), SMART_FLASH_HEVC_MIN (mặc định = SMART_FLASH_MIN).
 Đầu ra: work/smartplan.json, step output route = copy | slice | flash | single, và một dòng log 'VCDN_SMARTROUTE {json}' cho dashboard.
 
@@ -61,7 +61,7 @@ def decide(info, path, env=os.environ):
     dur_min = dur / 60
     codec = v.get("codec_name")
     w, h = int(v.get("width") or 0), int(v.get("height") or 0)
-    cap = 5 if env.get("CAP_MBPS") == "source" else fenv(env, "CAP_MBPS", 5) or 5
+    cap = 16 if env.get("CAP_MBPS") == "source" else fenv(env, "CAP_MBPS", 16) or 16
     reencode = env.get("ON_REENCODE") or "ask"
     mbps = video_mbps(info, v, dur, path)
 
@@ -105,7 +105,8 @@ def decide(info, path, env=os.environ):
         else:
             route, why = "single", f"{need}; một job đơn giản và ít lỗi"
 
-    maxrate = int(mbps * 1000) if keep else int(max(500, (cap - 0.2) / 1.25 * 1000))
+    from transcode import cap_kbps   # nhập muộn: transcode cũng nhập smartroute
+    maxrate = int(mbps * 1000) if keep else cap_kbps(cap)
     if route in ("copy", "slice"):
         size = Path(path).stat().st_size * 1.06
         minutes = max(1, round(dur_min / 40))   # copy: chủ yếu chờ tải + đóng gói, thô

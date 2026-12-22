@@ -14,7 +14,7 @@ T0=$(date +%s)
 use_dir() {   # $1 = thư mục chứa ffmpeg/ffprobe
   [ -x "$1/ffmpeg" ] && [ -x "$1/ffprobe" ] || return 1
   "$1/ffmpeg" -hide_banner -version >/dev/null 2>&1 || return 1
-  "$1/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q libx264 || return 1
+  "$1/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q libx265 || return 1
   echo "$1" >> "${GITHUB_PATH:-/dev/null}"
   export PATH="$1:$PATH"
   return 0
