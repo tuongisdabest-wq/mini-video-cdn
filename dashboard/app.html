@@ -140,7 +140,7 @@ const IC={tv:'<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M17 2l-5
 const ic=n=>`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC[n][0]=="<"?IC[n]:`<path d="${IC[n]}"/>`}</svg>`;
 const esc=s=>String(s??"").replace(/[&<>"']/g,m=>"&#"+m.charCodeAt(0)+";");
 const TOTAL=2000e9,CATS={long:"Phim dài",normal:"Thường",sensitive:"0001"},PAL=["#c0328c","#1f9d73","#8b5cd6","#d9722b","#5c7aa3","#3b78e0"];
-const H0="Giữ chất lượng gốc, trần 1080p. Hình trên 5 Mbps được nén xuống 5 Mbps, trừ khi chọn Giữ bitrate gốc.",HINT={long:H0,normal:H0,sensitive:H0};
+const H0="Giữ chất lượng gốc, trần 1080p. Hình trên 16 Mbps được nén xuống tối đa 15 Mbps, trừ khi chọn Giữ bitrate gốc.",HINT={long:H0,normal:H0,sensitive:H0};
 const K={add:"Thêm phim",delete:"Xóa phim",redeploy:"Dựng lại site",relabel:"Sửa nhãn",backfill:"Chụp ảnh",repack:"Đóng gói lại",sub:"Sửa sub"};
 const NUM=(n,d=1)=>n.toLocaleString("vi-VN",{minimumFractionDigits:d,maximumFractionDigits:d});
 const gb=n=>NUM(n/1e9)+" GB";
@@ -288,7 +288,7 @@ function pAdd(first){
   <div class="fld" id="fpk" hidden><label for="pk">Tài khoản PikPak</label><select class="in" id="pk"></select><small id="pkh"></small></div>
   <div class="fld" style="margin:0"><label>Loại phim</label><div class="seg" id="cs">${Object.entries(CATS).map(([k,v])=>`<button type="button" data-a="cat" data-id="${k}">${v}</button>`).join("")}</div><small id="ch"></small></div></div>
   <div class="card sum"><h2>Tóm tắt</h2><div class="r"><span>Cách xử lý</span><select id="md" aria-label="Cách xử lý"><option value="auto">Cắt nhanh</option><option value="slice">Cắt HLS song song (không mã hóa lại)</option><option value="b">Mã hóa cách B (song song, mảnh 2s)</option></select></div>
-  <div class="r"><span>Bitrate</span><select id="br" aria-label="Bitrate"><option value="">Tối đa 5 Mbps</option><option value="1" >Giữ bitrate gốc</option></select></div>
+  <div class="r"><span>Bitrate</span><select id="br" aria-label="Bitrate"><option value="">Tối đa 16 Mbps</option><option value="1" >Giữ bitrate gốc</option></select></div>
   <div class="r"><span>Khi phải mã hóa lại</span><select id="re" aria-label="Khi phải mã hóa lại"><option value="ask">Hỏi tôi</option><option value="auto">Tự mã hóa</option><option value="skip">Bỏ qua</option></select></div>
   <div class="r"><span>Hàng đợi</span><b id="qq"></b></div><button class="btn" type="button" data-a="draft" style="min-height:48px">Lưu nháp</button></div><div class="lkbar"><div><b id="lkn"></b><small id="lke" class="bad"></small></div><button class="btn pri" id="go">Bắt đầu xử lý</button></div></form>`;
   $("#gn").value=d.name||"";$("#gsn").value=d.season||"";S.titles={...(d.titles||{})};S.reSet=!!d.re;$("#lks").dataset.sig="?";$("#u").value=d.url||"";$("#re").value=d.re||"ask";$("#br").value=d.br||"";$("#md").value=["b","slice"].includes(d.mode)?d.mode:"auto";$("#pk").innerHTML=pkOpts("");let lp="";try{lp=localStorage.getItem("cdnmini.pk")||""}catch{}$("#pk").value=d.pk||lp}
@@ -486,7 +486,7 @@ function mgList(){const e=$("#mgl");if(!e)return;MG.dirty=0;
  let no=0;
  e.innerHTML=`<div class="mgc" id="mgs">${mgStat()}</div>${MG.groups.map(g=>g.ok?mgGrp(g,++no):mgBad(g,++no)).join("")}
  ${wait.map(u=>`<div class="mgc it"><span class="no">${++no}</span><div><span class="acc">Đang lấy thông tin</span> · magnet …${esc(mgBt(u).slice(-8))}</div></div>`).join("")}
- ${ok.length?`<div class="lkbar"><b>${sel} video đã chọn${sel?" ("+mb(selB)+")":""}</b><select id="mgbr" class="in" aria-label="Bitrate"><option value="">Tối đa 5 Mbps</option><option value="1" ${MG.br?"selected":""}>Giữ bitrate gốc</option></select><button class="btn pri" data-mg="add">Thêm vào hàng đợi</button></div>`:""}`}
+ ${ok.length?`<div class="lkbar"><b>${sel} video đã chọn${sel?" ("+mb(selB)+")":""}</b><select id="mgbr" class="in" aria-label="Bitrate"><option value="">Tối đa 16 Mbps</option><option value="1" ${MG.br?"selected":""}>Giữ bitrate gốc</option></select><button class="btn pri" data-mg="add">Thêm vào hàng đợi</button></div>`:""}`}
 // đang gõ trong ô nhập thì không vẽ lại (mất con trỏ): chỉ cập nhật dòng trạng thái, vẽ lại khi gõ xong
 const mgTyping=()=>{const a=document.activeElement;return !!(a&&$("#mgl")?.contains(a)&&a.matches("input:not([type=checkbox]),select,textarea"))};
 function mgDraw(){if(mgTyping()){MG.dirty=1;const s=$("#mgs");if(s)s.innerHTML=mgStat();return}mgList()}
