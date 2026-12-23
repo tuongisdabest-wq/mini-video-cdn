@@ -4,7 +4,7 @@
 Chỉ dùng cho nội dung bạn sở hữu hoặc có quyền sao chép. Không xử lý DRM.
 Link và header không bao giờ được in ra log (chỉ in tên máy chủ).
 """
-import base64, functools, hashlib, http.client, ipaddress, json, os, re, shutil, socket, subprocess, sys, time, traceback
+import base64, functools, hashlib, http.client, ipaddress, json, os, re, shutil, socket, subprocess, sys, threading, time, traceback
 import urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -106,14 +106,40 @@ def retry(fn, tries=6):
             time.sleep(min(2 ** n, 20))
 
 
+def push_progress(obj):
+    """Gửi tiến độ tải về dashboard. Lỗi mạng thì bỏ qua, không làm hỏng job."""
+    url, key, vid = (os.environ.get(k) or "" for k in ("DASH_URL", "DASH_PASSWORD", "VIDEO_ID"))
+    if not (url and key and vid):
+        return
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"{url.rstrip('/')}/api/runner/progress?id={vid}", headers={
+            "authorization": f"Bearer {key}", "user-agent": "vcdn-runner",
+            "x-progress": json.dumps({"src": "fetch", "stage": "download", **obj})}), timeout=10).close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class Meter:
     def __init__(self):
         self.bytes, self.start, self.last = 0, time.time(), time.time()
+        self.provider, self.total = "", 0
+        self.sent, self.sender = (time.time(), 0), None
+
+    def report(self, done):
+        now, (t, d) = time.time(), self.sent
+        if not self.provider or now - t < 2 or (self.sender and self.sender.is_alive()):
+            return
+        speed = max(done - d, 0) / (now - t) if d else done / max(now - self.start, 1)
+        self.sent = (now, done)
+        obj = {"provider": self.provider, "done": done, "total": self.total, "speed": round(speed)}
+        self.sender = threading.Thread(target=push_progress, args=(obj,), daemon=True)   # không chặn luồng tải
+        self.sender.start()
 
     def add(self, n):
         self.bytes += n
         if self.bytes > MAX_BYTES:
             raise Fail(f"Nguồn lớn hơn giới hạn {MAX_BYTES / 1e9:.1f} GB (biến MAX_SOURCE_BYTES)")
+        self.report(self.bytes)
         if time.time() - self.last > 10:
             self.last = time.time()
             if shutil.disk_usage(WORK).free < RESERVE:
@@ -142,6 +168,8 @@ def save(url, dest, meter, byterange=None):
                     raise Fail("File lớn hơn giới hạn MAX_SOURCE_BYTES")
                 if size + RESERVE > shutil.disk_usage(WORK).free:
                     raise Fail("Không đủ đĩa trên runner cho file này")
+                if size > 5e7 and not byterange:   # file đơn: biết tổng để tính thời gian còn lại
+                    meter.total = size
                 while chunk := r.read(1 << 20):
                     f.write(chunk)
                     got += len(chunk)
@@ -563,6 +591,7 @@ def pk_download(fid, meter, secrets):
         last = time.time()
         while proc.poll() is None:
             time.sleep(2)
+            meter.report(sum(f.stat().st_size for f in WORK.glob("pikpak.bin*") if f.is_file()))
             if time.time() - last > 10:
                 last = time.time()
                 got = sum(f.stat().st_size for f in WORK.glob("pikpak.bin*") if f.is_file())
@@ -705,12 +734,25 @@ def fetch_yandex(url, meter):
     return info.get("name")
 
 
-def fetch_drive(url):
+def fetch_drive(url, meter):
     dl = WORK / "dl"
     dl.mkdir(exist_ok=True)
     subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gdown"], check=True)
     # không in output của gdown vì có chứa link
-    r = subprocess.run(["gdown", url, "-O", f"{dl}/"], capture_output=True)
+    stop = threading.Event()
+
+    def watch():   # gdown không cho biết tiến độ nên đo dung lượng đã ghi xuống đĩa
+        while not stop.wait(2):
+            try:
+                meter.report(sum(p.stat().st_size for p in dl.iterdir() if p.is_file()))
+            except OSError:
+                pass
+
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        r = subprocess.run(["gdown", url, "-O", f"{dl}/"], capture_output=True)
+    finally:
+        stop.set()
     files = [p for p in dl.iterdir() if p.is_file()]
     if r.returncode or not files:
         raise Fail("Không tải được từ Drive. Kiểm tra link đã chia sẻ 'Bất kỳ ai có liên kết' chưa.")
@@ -817,6 +859,8 @@ def main():
         if x:
             print(f"::add-mask::{x}")
     provider, meter = detect(url), Meter()
+    if provider not in ("magnet", "torrent", "upload"):
+        meter.provider = provider
     if provider == "magnet":   # che luôn mã hash 40 ký tự và tên hiển thị (dn=) vì aria2 hoặc ffmpeg có thể in ra
         for h in re.findall(r"(?i)btih:([a-z0-9]{32,40})", url):
             print(f"::add-mask::{h}")
@@ -836,7 +880,7 @@ def main():
     elif provider == "pikpak":
         name = fetch_pikpak(url, password, meter)
     elif provider == "drive":
-        name = fetch_drive(url)
+        name = fetch_drive(url, meter)
         meter.bytes = OUT.stat().st_size
     elif provider == "yandex":
         name = fetch_yandex(url, meter)

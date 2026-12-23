@@ -47,15 +47,15 @@ _pushed = ["", 0.0]   # giai đoạn và lúc gửi gần nhất
 
 
 def push(obj):
-    """Gửi tiến độ về dashboard (tối đa 1 lần/phút mỗi giai đoạn, vì KV miễn phí giới hạn lượt ghi). Lỗi thì bỏ qua."""
+    """Gửi tiến độ về dashboard (tối đa 1 lần mỗi 2 giây cho một giai đoạn). Lỗi thì bỏ qua."""
     url, key, vid = (os.environ.get(k) or "" for k in ("DASH_URL", "DASH_PASSWORD", "VIDEO_ID"))
     stage = obj.get("stage", "")
-    if not (url and key and vid) or (stage == _pushed[0] and time.time() - _pushed[1] < 60):
+    if not (url and key and vid) or (stage == _pushed[0] and time.time() - _pushed[1] < 2):
         return
     _pushed[:] = [stage, time.time()]
     try:
         urllib.request.urlopen(urllib.request.Request(f"{url.rstrip('/')}/api/runner/progress?id={vid}", headers={
-            "authorization": f"Bearer {key}", "user-agent": "vcdn-runner", "x-progress": json.dumps(obj)}), timeout=10).close()
+            "authorization": f"Bearer {key}", "user-agent": "vcdn-runner", "x-progress": json.dumps(obj)}), timeout=3).close()
     except Exception:  # noqa: BLE001
         pass
 
@@ -281,13 +281,15 @@ def download(torrent, f, budget, extra=()):
                 raise MagnetFail("Hết đĩa trên runner (aria2 mã 9)" if code == "9" else f"aria2 báo lỗi (mã {code})")
             bad = wd.feed(now, done)
             speed = int(st["downloadSpeed"])
+            free = shutil.disk_usage(WORK).free
+            eta = (size - done) / speed if speed else None
+            info = {"stage": "download" if done else "peers", "done": done, "total": size, "speed": speed,
+                    "seeds": int(st["numSeeders"]), "conns": int(st["connections"]),
+                    "eta": round(eta) if eta else None, "free": free, "elapsed": round(now - start)}
+            push(info)   # realtime cho dashboard; log vẫn chỉ in 30 giây một lần
             if now - last_print >= t(30):
                 last_print = now
-                free = shutil.disk_usage(WORK).free
-                eta = (size - done) / speed if speed else None
-                emit(PROGRESS_MARK, {"stage": "download" if done else "peers", "done": done, "total": size, "speed": speed,
-                                     "seeds": int(st["numSeeders"]), "conns": int(st["connections"]),
-                                     "eta": round(eta) if eta else None, "free": free, "elapsed": round(now - start)})
+                print(f"{PROGRESS_MARK} {json.dumps(info, separators=(',', ':'))}", flush=True)
                 print(f"  đã tải {done / 1e6:.0f}/{size / 1e6:.0f} MB, {speed / 1e6:.1f} MB/s, seed {st['numSeeders']}, "
                       f"kết nối {st['connections']}", flush=True)
             if bad:
