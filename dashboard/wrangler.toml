@@ -23,6 +23,15 @@ namespace_id = "7301"
 [[kv_namespaces]]
 binding = "PIKPAK"
 
+# tiến độ tải realtime: Durable Object giữ trong bộ nhớ và đẩy qua WebSocket
+[[durable_objects.bindings]]
+name = "PROGRESS"
+class_name = "Progress"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Progress"]
+
 # sổ đăng ký đợt. Wrangler tự tạo database ở lần deploy đầu;
 # API token Cloudflare cần thêm quyền Account -> D1 -> Edit
 [[d1_databases]]

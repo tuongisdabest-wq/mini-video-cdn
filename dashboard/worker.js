@@ -530,9 +530,9 @@ async function api(req, env, path) {
     }
     if (path === "/api/runner/progress") {
       const id = new URL(req.url).searchParams.get("id") || "", raw = req.headers.get("x-progress") || "";
-      if (!ID.test(id) || !env.PIKPAK || raw.length > 1000) return json({ error: "Dữ liệu không hợp lệ" }, 400);
+      if (!ID.test(id) || !env.PROGRESS || raw.length > 1000) return json({ error: "Dữ liệu không hợp lệ" }, 400);
       let p; try { p = JSON.parse(raw); } catch { return json({ error: "Dữ liệu không hợp lệ" }, 400); }
-      await env.PIKPAK.put("mprog:" + id, JSON.stringify(p), { expirationTtl: 86400 });
+      await setProgress(env, id, p);
       return json({ ok: true });
     }
     if (path === "/api/runner/torrent") {
@@ -547,6 +547,10 @@ async function api(req, env, path) {
     return json({ token: a.token, exp: a.exp || null, label: a.label });
   }
   if (!(await authed(req, env))) return json({ error: "Cần đăng nhập" }, 401);
+  if (path === "/api/ws") {
+    if (req.headers.get("origin") !== new URL(req.url).origin || !env.PROGRESS) return json({ error: "Không hợp lệ" }, 403);
+    return progress(env).fetch(req);
+  }
 
   if (path === "/api/pikpak" && method === "GET") {   // không bao giờ trả token đầy đủ về trình duyệt
     const all = await pkLoad(env);
@@ -729,9 +733,8 @@ async function api(req, env, path) {
   }
   if (path === "/api/magnet/progress" && method === "GET") {
     const ids = (new URL(req.url).searchParams.get("ids") || "").split(",").filter((i) => ID.test(i)).slice(0, 40);
-    const out = {};
-    if (env.PIKPAK) await Promise.all(ids.map(async (i) => { const v = await env.PIKPAK.get("mprog:" + i); if (v) out[i] = JSON.parse(v); }));
-    return json(out);
+    if (!env.PROGRESS) return json({});
+    return json(await (await progress(env).fetch("https://do/?ids=" + ids.join(","))).json());
   }
   if (path === "/api/movies" && method === "POST") {
     const type = body.type || "single";
@@ -815,7 +818,7 @@ async function api(req, env, path) {
       } catch (e) {
         return json({ error: `Mới gửi được ${ids.length}/${jobs.length} job. ${e.message}`, sent: ids.length }, 502);
       }
-      if ((/^magnet:/i.test(link) || TORRENT.test(link)) && env.PIKPAK) await env.PIKPAK.put("mprog:" + video_id, '{"stage":"queued"}', { expirationTtl: 86400 }).catch(() => {});
+      if ((/^magnet:/i.test(link) || TORRENT.test(link)) && env.PROGRESS) await setProgress(env, video_id, { stage: "queued" }).catch(() => {});
       ids.push(video_id);
     }
     return json({ ids, skipped });
@@ -931,6 +934,35 @@ async function api(req, env, path) {
   }
   return json({ error: "Không tìm thấy" }, 404);
 }
+
+// Tiến độ tải. Số mới nhất nằm trong bộ nhớ; chỉ ghi đĩa khi đổi giai đoạn để còn kết quả cuối.
+export class Progress {
+  constructor(ctx) { this.ctx = ctx; this.live = new Map(); }
+  async fetch(req) {
+    if (req.headers.get("upgrade") === "websocket") {
+      const [client, server] = Object.values(new WebSocketPair());
+      this.ctx.acceptWebSocket(server);
+      server.send(JSON.stringify(Object.fromEntries(this.live)));
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    if (req.method === "POST") {
+      const { id, p } = await req.json();
+      const old = this.live.get(id) || (await this.ctx.storage.get(id));
+      this.live.set(id, p);
+      if (!old || old.stage !== p.stage) await this.ctx.storage.put(id, p);
+      for (const ws of this.ctx.getWebSockets()) { try { ws.send(JSON.stringify({ [id]: p })); } catch { /* đã đóng */ } }
+      return new Response("ok");
+    }
+    const out = {};
+    for (const id of (new URL(req.url).searchParams.get("ids") || "").split(",").filter(Boolean)) {
+      const v = this.live.get(id) || (await this.ctx.storage.get(id));
+      if (v) out[id] = v;
+    }
+    return new Response(JSON.stringify(out));
+  }
+}
+const progress = (env) => env.PROGRESS.get(env.PROGRESS.idFromName("all"));
+const setProgress = (env, id, p) => progress(env).fetch("https://do/", { method: "POST", body: JSON.stringify({ id, p }) });
 
 export default {
   async fetch(req, env) {

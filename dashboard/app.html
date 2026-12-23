@@ -7,8 +7,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Fira+Sans+Extra+Condensed:wght@700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box}[hidden]{display:none!important}
-:root{color-scheme:light;--bg:#f5f7fb;--card:#fff;--fg:#0f172a;--mut:#64748b;--line:#e5e9f0;--acc:#2556f6;--accbg:#e8eefe;--ok:#0f8a5f;--warn:#b7791f;--bad:#d92d20;--chip:#eef0f4;--dark:#0f172a}
-:root[data-theme=dark]{color-scheme:dark;--bg:#0b1018;--card:#131a24;--fg:#e8edf4;--mut:#93a0b2;--line:#222c3a;--acc:#5b84ff;--accbg:#1a2745;--ok:#34c791;--warn:#e0a63a;--bad:#ff6b5e;--chip:#1d2633;--dark:#05080d}
+:root{color-scheme:light;--bg:#eef4f2;--card:#fff;--fg:#0f172a;--mut:#64748b;--line:#e5e9f0;--acc:#08766a;--accbg:#dcf0ec;--ok:#0f8a5f;--warn:#b7791f;--bad:#d92d20;--chip:#eef0f4;--dark:#0f172a}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0b1018;--card:#131a24;--fg:#e8edf4;--mut:#93a0b2;--line:#222c3a;--acc:#149c89;--accbg:#12332f;--ok:#34c791;--warn:#e0a63a;--bad:#ff6b5e;--chip:#1d2633;--dark:#05080d}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 h1,h2,.brand{font-family:"Fira Sans Extra Condensed","Arial Narrow",system-ui,sans-serif;font-weight:800;margin:0}
 h1{font-size:40px;line-height:1.1}h2{font-size:21px}
@@ -119,15 +119,26 @@ textarea.in{min-height:130px;resize:vertical;font:inherit;padding-top:12px;white
 .lkbar small{display:block}
 @media(max-width:899px){.lkbar{bottom:calc(78px + env(safe-area-inset-bottom,0px))}}
 .it{display:grid;grid-template-columns:28px minmax(0,1fr) 32px;gap:10px}.it .x{border:0;background:none;color:var(--mut);font-size:22px;height:44px}.it>.no{width:28px;height:28px;margin-top:8px;border-radius:8px;background:var(--fg);color:var(--card);font-weight:600;display:grid;place-items:center}.it.err{border-color:var(--bad)}.it summary{cursor:pointer;margin:8px 0;font-size:13px}
+.shell{grid-template-columns:minmax(0,1fr);align-content:start}
+aside{flex-direction:row;align-items:center;height:64px;padding:8px 24px;border-right:0;border-bottom:1px solid var(--line);z-index:6}aside .brand{padding:0 18px 0 0;font-size:20px}aside .ni{padding:9px 12px}aside .ni b{margin-left:4px}
+button.ni{border:0;background:none;position:relative}.dots{font-size:22px!important;line-height:20px;margin:0!important}.badge{position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:8px;background:var(--bad)}.top{top:64px}
+.more{position:fixed;top:60px;left:min(600px,60vw);width:220px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 40px #0004;padding:6px;z-index:20}.more .ni{min-height:44px}
+.tabbar button{display:flex;flex:1;flex-direction:column;align-items:center;gap:2px;border:0;background:none;color:var(--mut);font-size:11.5px;position:relative}.tabbar button.on{color:var(--acc)}
+.ch{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.run{padding:12px 0;border-top:1px solid var(--line);cursor:pointer}.run>div{display:flex;align-items:center;gap:10px}.run b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.run strong,.site strong{margin-left:auto}.run .bar{display:block;margin:8px 0}.run em{margin-left:auto;font-style:normal;font-weight:700;white-space:nowrap}.run small:last-child{margin-left:auto;white-space:nowrap}.run em+small:last-child{margin-left:0}
+.ov{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px}.cap{text-align:center}.ring{width:180px;max-width:100%}.ring circle{fill:none;stroke:var(--chip);stroke-width:13}.ring .v{stroke:var(--acc)}.ring text{text-anchor:middle;fill:var(--fg);font-size:22px;font-weight:700}.ring .s{font-size:11px;fill:var(--mut)}
+.site{margin-top:12px}.site>div:first-child{display:flex;gap:10px;margin-bottom:5px}
+.grow{display:flex;align-items:flex-end;gap:6px;margin:16px 0 8px}.grow>div{flex:1;text-align:center}.grow span{display:flex;flex-direction:column;justify-content:flex-end;background:var(--accbg);border-radius:5px}.grow i{background:var(--acc);border-radius:5px}
+@media(max-width:899px){.ov{grid-template-columns:minmax(0,1fr)}.cap{display:flex;align-items:center;gap:16px;text-align:left}.ring{width:120px}.more{top:auto;left:auto;right:10px;bottom:calc(74px + env(safe-area-inset-bottom,0px))}}
+.madd{display:none}@media(max-width:899px){.madd{display:inline-flex}}
 </style></head><body>
 <div id="login" hidden><form id="lf" class="card"><div class="brand"><span class="logo" id="lg"></span>CDN Mini</div><input class="in" id="pw" type="password" autocomplete="current-password" placeholder="Mật khẩu" aria-label="Mật khẩu" required><button class="btn pri">Đăng nhập</button></form></div>
 <div class="shell" id="shell" hidden>
 <aside><div class="brand"><span class="logo" id="lg2"></span>CDN Mini</div>
-<a class="ni" data-n="tong-quan" href="#tong-quan"></a><a class="ni" data-n="magnet" href="#magnet"></a><a class="ni" data-n="hang-doi" href="#hang-doi"></a><a class="ni" data-n="thu-vien" href="#thu-vien"></a><a class="ni" data-n="server" href="#server"></a>
-<small>Hệ thống</small><a class="ni" data-n="toc-do-cdn" href="#toc-do-cdn"></a><a class="ni" data-n="seglab" href="#seglab"></a><a class="ni" id="ghl" href="https://github.com" target="_blank" rel="noreferrer"></a><a class="ni" data-n="cai-dat" href="#cai-dat"></a></aside>
+<a class="ni" data-n="tong-quan" href="#tong-quan"></a><a class="ni" data-n="thu-vien" href="#thu-vien"></a><a class="ni" data-n="hang-doi" href="#hang-doi"></a><a class="ni" data-n="server" href="#server"></a><button class="ni" data-more></button></aside>
 <div><div class="top"><span class="crumb" id="crumb"></span><div class="srch"><span id="si"></span><input class="in" id="gs" placeholder="Tìm phim, job" aria-label="Tìm phim, job"></div><span class="pill" id="pill"><i></i><span></span></span><a class="btn pri hd" id="addb" href="#them-phim"></a></div>
 <div class="main" id="page"></div></div></div>
 <nav class="tabbar" id="tabbar" hidden></nav>
+<div class="more" id="more" hidden></div>
 <div class="bulk" id="bulk" hidden></div>
 <div class="sheet" id="sheet" hidden><div></div></div>
 <div class="sheet" id="subm" hidden><div></div></div>
@@ -187,6 +198,24 @@ function jobRows(list){return list.map(j=>{const s=st(j),f=film(j),w=S.jobs.filt
  return `<div class="tr" data-a="job" data-id="${j.id}"><div class="nm">${f?thumb(f):av(ttl(j),String(j.id))}<div><b>${esc(ttl(j))}</b><small class="m ${STC[s]}">${[STX[s]+(s=="run"&&j.step?": "+esc(j.step):""),routeTxt(j.route),s=="bad"||s=="wait"?"":ago(j.at)].filter(Boolean).join(" · ")}</small></div></div>
  <span class="chip d">${esc(f?CATS[f.category]:K[kind(j)]||kind(j))}</span><span class="d ${STC[s]}">${STX[s]}${s=="ok"?" ✓":""}</span><span class="d">${f&&f.bytes?gb(f.bytes):"-"}</span><span class="d">${when}</span>
  ${s=="bad"?`<span class="m"><button class="btn" data-a="retry" data-id="${j.id}">${ic("refresh")}Thử lại</button></span>`:`<span class="chip m">${esc(f?CATS[f.category]:K[kind(j)]||"")}</span>`}</div>`}).join("")||'<div class="tr mut">Chưa có job nào.</div>'}
+function runCard(j){const p=(S.prog||{})[vid(j)],dl=p&&p.stage=="download"&&(p.src!="fetch"||/Tải video/i.test(j.step||""));
+ const known=dl&&p.total>0&&p.done<=p.total,pc=Math.round(known?100*p.done/p.total:j.total?100*j.done/j.total:5);
+ const eta=dl&&p.eta?p.eta:known&&p.speed>0?(p.total-p.done)/p.speed:0;
+ const src=p&&p.provider?({drive:"Google Drive",m3u8:"HLS",pikpak:"PikPak",yandex:"Yandex",direct:"Link trực tiếp"}[p.provider]||p.provider):p&&p.src!="fetch"?"Magnet":K[kind(j)]||kind(j);
+ return `<div class="run" data-a="job" data-id="${j.id}"><div><span class="chip">${esc(src)}</span><b>${esc(ttl(j))}</b><strong>${known||!j.total?pc+"%":"bước "+(j.done||0)+"/"+j.total}</strong></div><div class="bar"><i style="width:${pc}%"></i></div><div><small>${esc(j.step||"Chuẩn bị")}${known?` · ${gb(p.done)} / ${gb(p.total)}`:dl&&p.done?` · đã tải ${gb(p.done)}`:""}</small>${dl&&p.speed>0?`<em>${NUM(p.speed/1e6)} MB/s</em>`:""}<small>${eta?"còn "+dur(eta):since(j)}</small></div></div>`}
+function runCards(){return S.jobs.filter(j=>st(j)=="run").map(runCard).join("")||'<p class="mut">Không có job nào đang chạy.</p>'}
+let WS;
+function live(){if(WS||document.hidden||$("#shell").hidden)return;
+ WS=new WebSocket(location.origin.replace(/^http/,"ws")+"/api/ws");
+ WS.onmessage=e=>{for(const [id,p] of Object.entries(JSON.parse(e.data))){(S.prog||={})[id]=p;if(p.src!="fetch")MG.prog[id]=p}
+  if(S.tab=="tong-quan"&&$("#runs"))$("#runs").innerHTML=runCards();else if(S.tab=="magnet")mgJobs()};
+ WS.onclose=()=>{WS=null}}
+setInterval(live,3000);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)WS?.close();else live()});
+function capRing(u){const f=Math.min(1,u/TOTAL);return `<svg viewBox="0 0 120 120" class="ring" role="img" aria-label="Còn trống ${NUM((TOTAL-u)/1e9)} GB"><circle cx="60" cy="60" r="50"/><circle class="v" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="${100*f} 100" transform="rotate(-90 60 60)"/><text x="60" y="62">${NUM(Math.max(0,TOTAL-u)/1e9,0)}</text><text class="s" x="60" y="78">GB trống</text></svg>`}
+function siteRows(){return [...S.sites].sort((a,b)=>(b.cap-b.bytes)-(a.cap-a.bytes)).map(x=>`<div class="site"><div><b>${esc(x.project)}</b>${x.status!="active"?`<span class="${x.status=="near_limit"?"warn":"bad"}">${SX[x.status]||esc(x.status)}</span>`:""}<strong>${gb(Math.max(0,x.cap-x.bytes))}</strong></div><div class="bar"><i style="width:${Math.min(100,100*x.bytes/x.cap)}%"></i></div></div>`).join("")||'<p class="mut">Chưa có site.</p>'}
+function growth(days,used){const v=days.map(d=>{const end=+d+864e5;let later=0,day=0;for(const f of S.films){const at=+new Date(f.added_at||0);if(at>=end)later+=f.bytes||0;else if(at>=+d)day+=f.bytes||0}return[Math.max(0,used-later),day]}),m=Math.max(1,...v.map(x=>x[0]));
+ return `<div class="grow">${v.map(([t,n],i)=>`<div title="${days[i].getDate()}/${days[i].getMonth()+1}: ${gb(t)}, thêm ${gb(n)}"><span style="height:${130*t/m}px"><i style="height:${t?100*Math.min(n,t)/t:0}%"></i></span><small>${days[i].getDate()}</small></div>`).join("")}</div>`}
 function pOver(){
  const run=S.jobs.filter(j=>st(j)=="run"),wt=S.jobs.filter(j=>st(j)=="wait"),bad=S.jobs.filter(j=>st(j)=="bad"&&Date.now()-new Date(j.at)<864e5);
  const used=S.sites.length?S.sites.reduce((a,s)=>a+s.bytes,0):S.films.reduce((a,f)=>a+(f.bytes||0),0);
@@ -195,16 +224,16 @@ function pOver(){
  const days=[...Array(14)].map((_,i)=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-13+i);return d}),key=d=>d.toDateString();
  const cnt=days.map(d=>shown().filter(f=>f.added_at&&key(new Date(f.added_at))==key(d)).length),er=days.map(d=>S.jobs.filter(j=>st(j)=="bad"&&key(new Date(j.at))==key(d)).length),mx=Math.max(1,...cnt);
  const lab=d=>d.getDate()+"/"+(d.getMonth()+1),j=run[0];
- $("#page").innerHTML=`<div class="head"><div><h1>Tổng quan</h1><p>${ic("refresh")}Tự làm mới mỗi 10 giây</p></div></div>
- <div class="card store"><div class="row"><div><b>Dung lượng đã dùng</b><br><small>Tổng ${NUM(TOTAL/1e12,0)} TB cho mọi site</small></div><div><span class="big">${NUM(used/1e9)} GB</span> <small>/ ${NUM(TOTAL/1e12,0)} TB</small></div></div>
- <div class="bar"><i style="width:${Math.min(100,100*used/TOTAL)}%"></i></div><div class="row"><small>Đã dùng ${NUM(100*used/TOTAL)}%</small><small>Còn trống ${NUM((TOTAL-used)/1e9)} GB</small></div></div>
+ $("#page").innerHTML=`<div class="head"><div><h1>Tổng quan</h1><p>${ic("refresh")}Tự làm mới mỗi 10 giây</p></div><a class="btn pri madd" href="#them-phim">${ic("plus")}Thêm</a></div>
  <div class="stats">
  <div class="card st"><small>Phim sẵn sàng</small><b>${shown().length}</b><span class="ok">+${wk} tuần này</span></div>
  <div class="card st"><small>Đang chạy</small><b>${run.length}</b><span class="acc">${j?esc(j.step||"Chuẩn bị")+", "+since(j):"Rảnh"}</span></div>
  <div class="card st"><small>Đang chờ</small><b>${wt.length}</b><span class="warn">${wt.length?(avg?"~"+Math.max(1,Math.round(wt.length*avg/6e4))+" phút nữa":"đang xếp hàng"):"Không có job chờ"}</span></div>
  <div class="card st"><small>Lỗi 24 giờ qua</small><b>${bad.length}</b><span class="${bad.length?"bad":"ok"}">${bad.length?"Cần thử lại":"Không có lỗi"}</span></div></div>
- <div class="two"><div class="card"><h2>Phim xử lý mỗi ngày</h2><div class="chart">${cnt.map((c,i)=>`<div title="${lab(days[i])}: ${c} phim">${er[i]?"<i></i>":""}<b class="${c?"":"z"}" style="height:${c?Math.max(10,130*c/mx):4}px"></b></div>`).join("")}</div><div class="axis"><span>${lab(days[0])}</span><span>${lab(days[6])}</span><span>${lab(days[13])}</span></div></div>
- <div class="card"><h2>Đang chạy</h2>${j?`<div style="display:flex;justify-content:space-between;gap:8px;margin:10px 0"><b>${esc(ttl(j))}</b><span class="chip">${esc(K[kind(j)]||kind(j))}</span></div><div class="bar"><i style="width:${j.total?100*j.done/j.total:5}%"></i></div>${S.runD?`<div class="log">${esc(logLines(S.runD).slice(-4).join("\n"))}</div>`:""}`:'<p class="mut">Không có job nào đang chạy.</p>'}</div></div>
+ <div class="card"><div class="ch"><h2>Đang xử lý</h2><small>${run.length} đang chạy, ${wt.length} đang chờ</small></div><div id="runs">${runCards()}</div></div>
+ <div class="ov"><div class="card cap">${capRing(used)}<div><b>Đã dùng ${NUM(used/1e9)} GB</b><br><small>trên tổng ${NUM(TOTAL/1e12,0)} TB (${NUM(100*used/TOTAL)}%)</small></div></div>
+ <div class="card"><h2>Còn trống mỗi site</h2>${siteRows()}</div></div>
+ <div class="card"><h2>Tăng trưởng 14 ngày</h2>${growth(days,used)}<small>Cột đậm là phần thêm trong ngày. Tính từ phim đang còn trong thư viện.</small></div>
  <div class="tbl jobs"><div class="tr h"><span>Phim</span><span>Loại</span><span>Trạng thái</span><span>Dung lượng</span><span>Thời gian</span></div>${jobRows(S.jobs.slice(0,5))}</div>`}
 
 /* ---------- hàng đợi ---------- */
@@ -520,7 +549,7 @@ function mgJobs(){if(!$("#mgj"))return;
  $("#mgj").innerHTML=run.map(j=>mgCard(j,MG.prog[vid(j)])).join("")||'<div class="mgc">Chưa có job magnet nào đang chạy.</div>';
  $("#mgr").innerHTML='<div class="mgc"><b>Gần đây</b>'+(all.filter(j=>!run.includes(j)).map(j=>`<div class="mgf"><span>${esc(ttl(j))}<br>${st(j)=="ok"?'<span class="ok">Hoàn tất</span>':st(j)=="ask"?'<a href="#hang-doi">Cần quyết định</a>':st(j)=="cancel"?"Đã hủy":`<a class="bad" href="${esc(j.url)}" target="_blank" rel="noopener">Lỗi: ${esc(MG.prog[vid(j)].reason||"xem log")}</a>`}</span></div>`).join("")||"<p>Chưa có.</p>")+"</div>"}
 async function mgProg(){const ids=S.jobs.filter(j=>kind(j)=="add").map(vid).filter(Boolean).slice(0,40);
- if(!ids.length)return;try{MG.prog=await call("/api/magnet/progress?ids="+ids.join(","));mgJobs()}catch{}}
+ if(!ids.length)return;try{MG.prog=Object.fromEntries(Object.entries(await call("/api/magnet/progress?ids="+ids.join(","))).filter(([,p])=>p.src!="fetch"));mgJobs()}catch{}}
 document.addEventListener("input",e=>{const t=e.target,d=t.dataset;
  if(t.id=="mgu")MG.urls=t.value;
  else if(d.g&&d.k){const g=mgG(d.g);if(g)g[d.k]=t.value}
@@ -571,11 +600,14 @@ const NAV=[["tong-quan","home","Tổng quan"],["magnet","magnet","Magnet"],["han
 const TITLE={server:"Server app",magnet:"Magnet","tong-quan":"Tổng quan","hang-doi":"Hàng đợi","thu-vien":"Thư viện","them-phim":"Thư viện › Thêm phim","cai-dat":"Cài đặt","toc-do-cdn":"Tốc độ CDN",seglab:"HLS Segment Lab"};
 function nav(){const t=S.tab,c={"hang-doi":S.jobs.filter(j=>st(j)=="run"||st(j)=="wait"||st(j)=="ask").length,"thu-vien":shown().length};const me=MG.groups.filter(g=>!g.ok).length+S.jobs.filter(j=>MG.prog[vid(j)]&&st(j)=="bad").length;if(me)c.magnet=me;
  $$("aside .ni[data-n]").forEach(a=>{const [k,i,n]=NAV.find(x=>x[0]==a.dataset.n)||["cai-dat","gear","Cài đặt"];a.className="ni"+(t==k||(k=="thu-vien"&&t=="them-phim")?" on":"");a.innerHTML=ic(i)+n+(c[k]!=null?`<b>${c[k]}</b>`:"")});
- const tb=[["tong-quan","home","Tổng quan"],["magnet","magnet","Magnet"],["hang-doi","list","Hàng đợi"],["them-phim","plus",""],["thu-vien","film","Thư viện"],["server","tv","Server"],["cai-dat","gear","Cài đặt"]];
- $("#tabbar").innerHTML=tb.map(([k,i,n])=>`<a href="#${k}" class="${k=="them-phim"?"plus":t==k?"on":""}" ${k=="them-phim"?'aria-label="Thêm phim"':""}>${ic(i)}${n}</a>`).join("");
+ const tb=[["tong-quan","home","Tổng quan"],["thu-vien","film","Thư viện"],["hang-doi","list","Hàng đợi"],["server","tv","Server app"]],MORE=[["them-phim","plus","Thêm phim"],["magnet","magnet","Magnet"],["toc-do-cdn","gauge","Tốc độ CDN"],["seglab","film","HLS Lab"],["cai-dat","gear","Cài đặt"]],inMore=MORE.some(x=>x[0]==t&&x[0]!="them-phim"),dots=`<b class="dots">⋯</b>${me?'<i class="badge"></i>':""}`;
+ $("aside [data-more]").innerHTML=dots;$("aside [data-more]").className="ni"+(inMore?" on":"");$("aside [data-more]").setAttribute("aria-label","Thêm mục");
+ $("#more").innerHTML=MORE.map(([k,i,n])=>`<a class="ni${t==k?" on":""}" href="#${k}">${ic(i)}${n}${k=="magnet"&&me?`<b>${me}</b>`:""}</a>`).join("")+`<a class="ni" href="${esc(S.gh?S.gh+"/actions":"https://github.com")}" target="_blank" rel="noreferrer">${ic("git")}GitHub Actions</a>`;
+ $("#tabbar").innerHTML=tb.map(([k,i,n])=>`<a href="#${k}" class="${t==k?"on":""}">${ic(i)}${n}</a>`).join("")+`<button data-more class="${inMore?"on":""}">${dots}Thêm</button>`;
  $("#crumb").textContent=TITLE[t]||"";$("#addb").innerHTML=ic("plus")+"Thêm phim";$("#addb").hidden=t=="them-phim";
- const p=$("#pill");p.className="pill"+(S.ok?"":" off");p.lastElementChild.textContent=S.ok?"GitHub Actions bình thường":"Không kết nối được GitHub";
- if(S.gh){const g=$("#ghl");g.href=S.gh+"/actions";g.innerHTML=ic("git")+"GitHub Actions"}else $("#ghl").innerHTML=ic("git")+"GitHub Actions"}
+ const p=$("#pill");p.className="pill"+(S.ok?"":" off");p.lastElementChild.textContent=S.ok?"GitHub Actions bình thường":"Không kết nối được GitHub";}
+document.addEventListener("click",e=>{const m=$("#more");if(e.target.closest("[data-more]"))m.hidden=!m.hidden;else m.hidden=true});
+addEventListener("keydown",e=>{if(e.key=="Escape")$("#more").hidden=true});
 function route(){const p=location.hash.slice(1);S.tab=PAGES[p]?p:"tong-quan";S.menu=false;nav();PAGES[S.tab](true);bulk();scrollTo(0,0)}
 function paint(){nav();if(S.tab=="thu-vien")drawLib();else if(S.tab=="cai-dat"){if(!$("#pkf")?.contains(document.activeElement)&&!$("#pkt")?.value)pSet()}else if(["tong-quan","hang-doi","magnet"].includes(S.tab))PAGES[S.tab]();else if(S.tab=="them-phim")pAdd();else if(S.tab=="toc-do-cdn")bSync();else if(S.tab=="server")srvDraw();drawSheet()}
 async function refresh(first){
@@ -587,6 +619,8 @@ async function refresh(first){
  S.ok=j.status=="fulfilled";
  if(S.ok){S.jobs=j.value;S.gh=(S.jobs[0]?.url||"").replace(/\/actions\/runs\/.*/,"");const r=S.jobs.find(x=>st(x)=="run");S.runD=r?await call("/api/jobs/"+r.id).catch(()=>null):null}
  if(s.status=="fulfilled")S.sites=s.value.sites||[];
+ const ids=(S.jobs||[]).filter(x=>st(x)=="run").map(vid).filter(Boolean).slice(0,40);
+ S.prog=ids.length?await call("/api/magnet/progress?ids="+ids.join(",")).catch(()=>S.prog||{}):{};
  if(S.sheet?.id&&S.sheet.d?.status!="completed")await loadSheet();
  const e=[l,j].find(x=>x.status=="rejected");if(first&&e&&!$("#shell").hidden)say(e.reason.message);
  paint()}
