@@ -74,6 +74,23 @@ def src_mbps(info, src, dur):
     return video_mbps(info, v, dur, src) if v else 0
 
 
+def idr_times(src, codec, stream, begin, length):
+    """Mốc pts (giây) của các khung IDR H.264/HEVC trong khoảng [begin, begin+length] (tính từ đầu file). Cắt tại IDR thì không rơi khung.
+    Lọc NAL ngay trên dòng copy nên mốc lấy từ chính gói IDR, không phụ thuộc việc seek rơi vào keyframe nào."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-copyts", "-ss", f"{max(0.0, begin):.3f}",
+                        "-t", f"{length:.3f}", "-i", str(src), "-map", f"0:{stream}", "-c", "copy", "-bsf:v",
+                        f"{codec}_mp4toannexb,filter_units=pass_types={'5' if codec == 'h264' else '19-20'}",
+                        "-avoid_negative_ts", "disabled", "-f", "framecrc", "pipe:1"], capture_output=True, text=True)
+    tb, out = 0.0, []
+    for row in r.stdout.splitlines():
+        if row.startswith("#tb"):
+            num, den = row.split()[-1].split("/")
+            tb = int(num) / int(den)
+        elif row and row[0] != "#":
+            out.append(int(row.split(",")[2]) * tb)
+    return out
+
+
 def plan(src, chunk_min, min_total_min, max_chunks, max_chunk_bytes, slots=0, films=1):
     info = hls.probe(src)
     dur = hls.duration_of(info)
@@ -91,12 +108,44 @@ def plan(src, chunk_min, min_total_min, max_chunks, max_chunk_bytes, slots=0, fi
     if n > 1:
         keys = keyframes(src)
         t0 = keys[0] if keys else 0.0
+        v = hls.main_video(info) or {}
+        codec, stream = v.get("codec_name"), v.get("index", 0)
+        start = float((info.get("format") or {}).get("start_time") or 0) if isinstance(info, dict) else 0.0
+        spacing = dur / n
+        # cửa sổ tìm IDR: tối đa ±25% độ dài đoạn, hẹp hơn nếu đoạn trung bình đã gần trần 2 GiB
+        room = max(0.05, min(0.25, (MAX_ASSET / (Path(src).stat().st_size / n) - 1) / 2))
+        points = []   # (mốc keyframe, có phải IDR/không cần dò)
         for i in range(1, n):
             want = t0 + dur * i / n
             k = min(keys, key=lambda x: abs(x - want))
+            # GOP hở: dời sang keyframe IDR gần nhất; không có trong cửa sổ thì giữ keyframe cũ (vá gối đầu như trước)
+            reach = spacing * room
+            ok = True
+            if codec in ("h264", "hevc"):   # dò dư 2s mỗi đầu vì seek bám keyframe
+                found = idr_times(src, codec, stream, want - start - reach - 2, 2 * reach + 4)
+                clean = [x for x in keys if abs(x - want) <= reach and any(abs(x - y) < 0.02 for y in found)]
+                if clean:
+                    k = min(clean, key=lambda x: abs(x - want))
+                else:
+                    ok = False
+            points.append((k, ok))
+        # Điểm không có IDR gần đó: bỏ luôn (gộp hai đoạn) nếu đoạn gộp vẫn lọt trần release. Chỉ làm khi phim có IDR ở nơi khác,
+        # nếu không thì giữ như cũ để đường vá gối đầu vẫn chạy được.
+        rate = Path(src).stat().st_size / dur
+        any_clean = any(ok for _, ok in points)
+        dirty = dropped = 0
+        for j, (k, ok) in enumerate(points):
+            if not ok:
+                after = points[j + 1][0] if j + 1 < len(points) else t0 + dur
+                if any_clean and (after - (cuts[-1] if cuts else t0)) * rate * 1.25 < MAX_ASSET:
+                    dropped += 1
+                    continue
+                dirty += 1
             if k > t0 and (not cuts or k > cuts[-1] + 30):   # mỗi đoạn ít nhất 30 giây
                 cuts.append(k)
         n = len(cuts) + 1
+        if dirty or dropped:
+            print(f"Không có keyframe IDR ở gần: bỏ {dropped} điểm chia, giữ {dirty} điểm (sẽ vá gối đầu)")
     CH.mkdir(parents=True, exist_ok=True)
     (CH / "plan.json").write_text(json.dumps({"n": n, "cuts": cuts, "duration": dur, "src_mbps": src_mbps(info, src, dur)}))
     print(f"Phim {dur / 60:.1f} phút -> {n} đoạn, điểm chia: {[round(c, 2) for c in cuts]}")
