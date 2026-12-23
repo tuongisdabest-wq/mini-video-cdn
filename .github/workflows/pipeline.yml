@@ -47,13 +47,18 @@ on:
       pikpak_account:
         description: "add: tên tài khoản PikPak đã lưu ở dashboard (Cài đặt). Để trống = dùng secret PIKPAK_TOKEN"
       mode:
-        description: "auto = Smart route: tự dò nguồn rồi chọn cắt nhanh (copy) / siêu tốc (mã hóa song song nhiều máy) / một job, trần cap_mbps; mặc định giữ chất lượng gốc, trần 1080p | cut-a / cut-b: HLS Segment Lab (A copy theo keyframe, B encode lại keyframe 2s), video_id phải là cuta-001 / cutb-001 | b: luôn mã hóa lại cách B (x264, mảnh 2s, trần cap_mbps); phim dài được chia nhiều đoạn mã hóa song song nhiều máy rồi ghép lại | slice: chỉ CẮT HLS (không mã hóa lại hình), chia phim thành nhiều lát cắt song song nhiều máy rồi ghép lại; hình không copy được thì theo on_reencode như đường cắt nhanh"
+        description: "auto = Smart route: tự dò nguồn rồi chọn cắt nhanh (copy) / siêu tốc (mã hóa song song nhiều máy) / một job, trần cap_mbps; mặc định giữ chất lượng gốc, trần 1080p | cut-a / cut-b: HLS Segment Lab (A copy theo keyframe, B encode lại keyframe 2s), video_id phải là cuta-001 / cutb-001 | b: luôn mã hóa lại cách B (codec theo ô codec, mảnh 2s, trần cap_mbps); phim dài được chia nhiều đoạn mã hóa song song nhiều máy rồi ghép lại | slice: chỉ CẮT HLS (không mã hóa lại hình), chia phim thành nhiều lát cắt song song nhiều máy rồi ghép lại; hình không copy được thì theo on_reencode như đường cắt nhanh"
         type: choice
         options: [auto, cut-a, cut-b, b, slice]
         default: auto
       cap_mbps:
         description: "Trần bitrate xem (Mbps): cách B và đường một job (auto/skip) bị giới hạn theo trần này; cut-a ghi vào log. Mặc định 16"
         default: "16"
+      codec:
+        description: "add: codec khi PHẢI mã hóa lại (phim copy được thì giữ nguyên codec gốc). Mặc định h264"
+        type: choice
+        options: [h264, h265]
+        default: h264
 
 permissions:
   contents: write      # đọc/ghi release assets
@@ -89,6 +94,7 @@ env:
   SITE_JOB: ${{ inputs.action != 'relabel' && inputs.action != 'backfill' }}
   MODE: ${{ inputs.mode }}
   CAP_MBPS: ${{ inputs.cap_mbps }}
+  VCODEC: ${{ inputs.codec }}                    # h264 (mặc định) | h265: codec khi phải mã hóa lại
   CHUNK_MIN: ${{ vars.CHUNK_MIN }}                # mode b: độ dài mỗi đoạn mã hóa (phút), mặc định 3 (số đoạn vẫn bị chặn theo B_SLOTS; phim nặng cần hơn một đợt thì làm tròn lên cho đầy đợt)
   CHUNK_MIN_TOTAL: ${{ vars.CHUNK_MIN_TOTAL }}    # mode b: phim ngắn hơn mức này (phút) không chia, mặc định 20
   B_SLOTS: ${{ vars.B_SLOTS }}                    # số máy chạy song song tối đa của bchunks, mặc định 20 (khớp max-parallel của job bchunks)
