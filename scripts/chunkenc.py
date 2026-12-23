@@ -80,7 +80,13 @@ def plan(src, chunk_min, min_total_min, max_chunks, max_chunk_bytes, slots=0, fi
     n = 1 if dur < min_total_min * 60 else max(1, min(max_chunks, math.ceil(dur / (chunk_min * 60))))
     if slots and n > 1:   # chia theo số máy rảnh: cả đợt chỉ cần ~slots đoạn là mọi máy đều bận một lượt, chia nhỏ hơn chỉ tốn phần cố định
         n = max(1, min(n, slots // max(1, films)))
-    n = max(n, math.ceil(Path(src).stat().st_size / max_chunk_bytes))   # mỗi đoạn phải lọt giới hạn 2 GiB của release
+    need = math.ceil(Path(src).stat().st_size / max_chunk_bytes)   # mỗi đoạn phải lọt giới hạn 2 GiB của release
+    if need > n:
+        share = max(1, slots // max(1, films)) if slots else 0
+        if share and need > share:   # quá một đợt máy: làm tròn lên cho đầy đợt (27 -> 40), không để đợt cuối bỏ trống máy
+            n = max(need, min(max_chunks, math.ceil(need / share) * share))
+        else:
+            n = need
     cuts = []
     if n > 1:
         keys = keyframes(src)
@@ -403,8 +409,11 @@ def encode(i, cap, target):
            "-an", "-sn", "-vf", vf, "-preset", "veryfast", *[y for k, val in opts for y in (f"-{k}:v", str(val))],
            "-force_key_frames", f"expr:gte(t,n_forced*{target:g})",
            "-fps_mode", "passthrough", "-video_track_timescale", "90000", str(out)]
+    t0 = time.time()
     sh(cmd, check=True)
+    took = time.time() - t0
     a, b = count_packets(src) - warm, count_packets(out)
+    print(f"ĐO encode đoạn {i}: {took:.0f}s, {b / max(took, 0.001):.1f} khung/giây, {os.cpu_count()} CPU", flush=True)
     print(f"Đoạn {i}: {a} gói vào" + (f" (đã trừ {warm} gói gối đầu)" if warm else "") + f", {b} khung ra")
     if a != b:
         sys.exit(f"::error::Đoạn {i} lệch số khung hình ({a} vào, {b} ra): nguồn GOP hở hoặc lỗi giải mã. "
