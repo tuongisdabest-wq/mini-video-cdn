@@ -785,7 +785,8 @@ async function api(req, env, path) {
     const pikpak = String(body.pikpak || "");
     if (pikpak && (!PK_ID.test(pikpak) || !(await pkLoad(env))[pikpak])) return json({ error: "Tài khoản PikPak không tồn tại, hãy thêm ở Cài đặt" }, 400);
     const album = type === "single" ? "" : !["series", "album"].includes(type) ? JSON.stringify({ type }) : JSON.stringify({ type, name, ...(type === "series" && season ? { season } : {}) });
-    const keep = body.keep_bitrate === true ? { cap_mbps: "source" } : {};
+    // codec chỉ gửi khi chọn H.265; bỏ trống thì workflow dùng H.264
+    const keep = { ...(body.keep_bitrate === true ? { cap_mbps: "source" } : {}), ...(body.codec === "h265" ? { codec: "h265" } : {}) };
     const no_subs = body.no_subs === true;   // bỏ sub có sẵn trong file (áp dụng cho mọi link)
     let sub_ops = "";
     if (body.subfile) {   // sub mới chỉ gắn cho phim lẻ một link
