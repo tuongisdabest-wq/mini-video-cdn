@@ -746,6 +746,15 @@ async function api(req, env, path) {
       const k = firstLink(String(l || "").trim()), t = String(body.titles[i] || "").replace(/[\r\n]+/g, " ").trim().slice(0, 150);
       if (t && !titleOf.has(k)) titleOf.set(k, t);
     });
+    // link trang xem đi kèm (cùng thứ tự với body.links): gửi "link trang-xem", fetch.py dùng link thứ hai làm Referer
+    const refOf = new Map();
+    if (Array.isArray(body.referers) && Array.isArray(body.links)) for (const [i, l] of body.links.entries()) {
+      const r = String(body.referers[i] || "").trim();
+      if (!r) continue;
+      if (!/^https?:\/\/[^\s|]+$/i.test(r) || r.length > 2000) return json({ error: "Link trang xem không hợp lệ" }, 400);
+      refOf.set(firstLink(String(l || "").trim()), r.replace(/[.,;)]+$/, ""));
+    }
+    const withRef = (l) => (refOf.has(l) ? `${l} ${refOf.get(l)}` : l);
     if (!["single", "series", "album", "movie", "video"].includes(type)) return json({ error: "Kiểu không hợp lệ" }, 400);
     if (!links.length || links.length > MAX_LINKS) return json({ error: `Cần từ 1 đến ${MAX_LINKS} link` }, 400);
     const seen = new Set(), unique = [];
@@ -800,7 +809,7 @@ async function api(req, env, path) {
     const extra = { ...keep, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}) };
     // từ 2 link và không chọn "Hỏi tôi": một run duy nhất, encode song song, đăng một lần
     if (!eps.length && links.length > 1 && on_reencode !== "ask") {
-      await run(env, { action: "add", source_urls: links.map((l) => l.replace(/\|/g, "%7C")).join("\n"),
+      await run(env, { action: "add", source_urls: links.map((l) => withRef(l).replace(/\|/g, "%7C")).join("\n"),
         titles: JSON.stringify(links.map((l) => titleOf.get(l) || "")), title: `Đợt ${links.length} phim`,
         category: body.category, on_reencode, mode: body.mode, album, ...extra });
       return json({ ids: [], batch: links.length, skipped });
@@ -814,7 +823,7 @@ async function api(req, env, path) {
       // loại sensitive (0001): ID ngẫu nhiên hoàn toàn, không chứa tên phim nên link không lộ tên và khó đoán
       const video_id = body.category === "sensitive" ? `x${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}` : `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
       try {
-        await run(env, { action: "add", source_url: link, video_id, title: titleOf.get(link) || (jobs.length === 1 ? title : ""), category: body.category, on_reencode, mode: body.mode, album: info, ...keep, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
+        await run(env, { action: "add", source_url: withRef(link), video_id, title: titleOf.get(link) || (jobs.length === 1 ? title : ""), category: body.category, on_reencode, mode: body.mode, album: info, ...keep, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
       } catch (e) {
         return json({ error: `Mới gửi được ${ids.length}/${jobs.length} job. ${e.message}`, sent: ids.length }, 502);
       }
@@ -967,6 +976,7 @@ const setProgress = (env, id, p) => progress(env).fetch("https://do/", { method:
 export default {
   async fetch(req, env) {
     const path = new URL(req.url).pathname;
+    if (path === "/xem" && env.HUB_URL) return Response.redirect(env.HUB_URL, 302);   // nút "Trang xem phim": mở trang chính
     if (!env.ADMIN_PASSWORD || !env.GH_TOKEN) return new Response("Chưa cấu hình secret", { status: 503 });
     if (path.startsWith("/api/")) return api(req, env, path).catch((e) => json({ error: e.message }, 502));
     return new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8", "x-frame-options": "DENY", "referrer-policy": "no-referrer" } });
