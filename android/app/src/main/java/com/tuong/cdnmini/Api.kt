@@ -10,16 +10,16 @@ import java.net.URL
 
 class Unauthorized(message: String) : Exception(message)
 
-data class Film(
-    val id: String, val title: String, val category: String, val duration: Double,
-    val quality: String, val bytes: Long, val thumb: String?, val addedAt: String,
-)
+/** Lỗi từ máy chủ; `sent` là số job đã gửi được trước khi lỗi. */
+class ApiError(message: String, val sent: Int = 0) : Exception(message)
 
-data class Site(
-    val project: String, val status: String, val bytes: Long, val cap: Long, val movies: Int,
-)
-
-data class Data(val films: List<Film>, val sites: List<Site>, val running: Int, val waiting: Int)
+fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)
+fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { optString(it) }
+fun JSONObject?.entries(): List<Pair<String, JSONObject>> =
+    if (this == null) emptyList() else keys().asSequence().mapNotNull { k -> optJSONObject(k)?.let { k to it } }.toList()
+fun arr(items: Iterable<Any?>) = JSONArray().also { a -> items.forEach { a.put(it) } }
+fun obj(vararg pairs: Pair<String, Any?>) = JSONObject().also { o -> pairs.forEach { (k, v) -> o.put(k, v ?: JSONObject.NULL) } }
 
 /** Gọi API của Worker dashboard. Mật khẩu không được lưu, chỉ lưu cookie phiên. */
 class Api(context: Context) {
@@ -35,7 +35,7 @@ class Api(context: Context) {
         require(url.startsWith("https://")) { "Địa chỉ phải dùng https" }
         base = url
         cookie = ""
-        request("/api/login", JSONObject().put("password", password))
+        post("/api/login", obj("password" to password))
         check(cookie.isNotEmpty()) { "Máy chủ không trả phiên đăng nhập" }
         prefs.edit().putString("base", base).putString("cookie", cookie).apply()
     }
@@ -48,54 +48,32 @@ class Api(context: Context) {
     /** Địa chỉ ảnh đầy đủ; cookie chỉ gửi cho chính dashboard. */
     fun absolute(path: String) = if (path.startsWith("/")) base + path else path
 
-    suspend fun load(): Data {
-        val videos = JSONObject(request("/api/library")).optJSONObject("videos") ?: JSONObject()
-        val films = videos.keys().asSequence().map { id ->
-            val v = videos.getJSONObject(id)
-            Film(
-                id = id,
-                title = v.text("title") ?: id,
-                category = v.text("category") ?: "normal",
-                duration = v.optDouble("duration", 0.0),
-                quality = v.optJSONArray("renditions")?.optString(0) ?: "-",
-                bytes = v.optLong("bytes"),
-                thumb = v.text("thumb"),
-                addedAt = v.text("added_at") ?: "",
-            )
-        }.sortedByDescending { it.addedAt }.toList()
+    suspend fun get(path: String) = JSONObject(request("GET", path, null))
+    suspend fun getArray(path: String) = JSONArray(request("GET", path, null))
+    suspend fun post(path: String, body: JSONObject = JSONObject()) = JSONObject(request("POST", path, body))
+    suspend fun delete(path: String) = JSONObject(request("DELETE", path, null))
 
-        val sites = JSONObject(request("/api/sites")).optJSONArray("sites").objects().map {
-            Site(it.optString("project"), it.optString("status"), it.optLong("bytes"), it.optLong("cap"), it.optInt("movies"))
-        }.sortedByDescending { it.project.substringAfterLast("-s").toIntOrNull() ?: 0 }
-
-        val jobs = JSONArray(request("/api/jobs")).objects()
-        return Data(
-            films, sites,
-            running = jobs.count { it.optString("status") == "in_progress" },
-            waiting = jobs.count { it.optString("status") !in listOf("in_progress", "completed") },
-        )
-    }
-
-    private suspend fun request(path: String, body: JSONObject? = null): String = withContext(Dispatchers.IO) {
+    private suspend fun request(method: String, path: String, body: JSONObject?): String = withContext(Dispatchers.IO) {
         val c = URL(base + path).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 15_000
-            c.readTimeout = 30_000
+            c.readTimeout = 60_000
             c.instanceFollowRedirects = false
+            c.requestMethod = method
             if (cookie.isNotEmpty()) c.setRequestProperty("Cookie", cookie)
+            if (method != "GET") c.setRequestProperty("Origin", base)   // Worker chỉ nhận ghi từ cùng nguồn
             if (body != null) {
-                c.requestMethod = "POST"
                 c.doOutput = true
                 c.setRequestProperty("Content-Type", "application/json")
-                c.setRequestProperty("Origin", base)   // Worker chỉ nhận POST cùng nguồn
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
             }
             val code = c.responseCode
             val text = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) {
-                val message = runCatching { JSONObject(text).getString("error") }.getOrDefault("Lỗi $code")
-                if (code == 401) throw Unauthorized(message)
-                error(message)
+                val error = runCatching { JSONObject(text) }.getOrNull()
+                val message = error?.optString("error")?.ifEmpty { null } ?: "Lỗi $code"
+                if (code == 401 && path != "/api/login") throw Unauthorized(message)
+                throw ApiError(message, error?.optInt("sent") ?: 0)
             }
             c.headerFields.entries.firstOrNull { it.key.equals("set-cookie", ignoreCase = true) }
                 ?.value?.firstOrNull()?.let { cookie = it.substringBefore(';') }
@@ -104,7 +82,4 @@ class Api(context: Context) {
             c.disconnect()
         }
     }
-
-    private fun JSONObject.text(key: String) = if (isNull(key)) null else optString(key).ifEmpty { null }
-    private fun JSONArray?.objects() = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
 }

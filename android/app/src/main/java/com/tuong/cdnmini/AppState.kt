@@ -1,0 +1,94 @@
+package com.tuong.cdnmini
+
+import androidx.compose.runtime.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+sealed interface Screen {
+    data object Sites : Screen
+    data class Play(val id: String) : Screen
+    data class Add(val prefill: String = "") : Screen
+    data class JobDetail(val id: Long) : Screen
+    data class Subs(val id: String) : Screen
+    data class ZipSubs(val groupId: String) : Screen
+    data object Magnet : Screen
+    data object Settings : Screen
+    data object Speed : Screen
+    data object Lab : Screen
+}
+
+/** Dữ liệu dùng chung và các thao tác của toàn ứng dụng. */
+class AppState(val api: Api, private val scope: CoroutineScope, private val onLogout: () -> Unit) {
+    var films by mutableStateOf<List<Film>>(emptyList())
+    var sites by mutableStateOf<List<Site>>(emptyList())
+    var jobs by mutableStateOf<List<Job>>(emptyList())
+    var accounts by mutableStateOf<List<PikPak>>(emptyList())
+    var progress by mutableStateOf<Map<String, JSONObject>>(emptyMap())
+    var loaded by mutableStateOf(false)
+    var error by mutableStateOf("")
+    var message by mutableStateOf("")
+    var busy by mutableStateOf(false)
+    var tab by mutableIntStateOf(0)
+    val stack = mutableStateListOf<Screen>()
+
+    fun open(screen: Screen) { stack.add(screen) }
+    fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else tab = 0 }
+    fun logout() { api.logout(); onLogout() }
+
+    fun film(job: Job) = films.firstOrNull { it.id == job.title || it.title == job.title || (job.videoId.isNotEmpty() && it.id == job.videoId) }
+
+    suspend fun refresh() {
+        try {
+            coroutineScope {
+                val library = async { runCatching { api.get("/api/library") } }
+                val jobList = async { runCatching { api.getArray("/api/jobs") } }
+                val siteList = async { runCatching { api.get("/api/sites") } }
+                val pk = async { runCatching { api.get("/api/pikpak") } }
+                val results = listOf(library.await(), jobList.await(), siteList.await(), pk.await())
+                results.firstNotNullOfOrNull { it.exceptionOrNull() as? Unauthorized }?.let { throw it }
+                library.await().onSuccess { o ->
+                    films = o.optJSONObject("videos").entries().map { (id, v) -> parseFilm(id, v) }.sortedByDescending { it.addedAt }
+                    loaded = true
+                }
+                jobList.await().onSuccess { jobs = it.objects().map(::parseJob) }
+                siteList.await().onSuccess { sites = it.optJSONArray("sites").objects().map(::parseSite).sortedByDescending { s -> s.site } }
+                pk.await().onSuccess { accounts = it.optJSONArray("accounts").objects().map { a -> PikPak(a.text("id"), a.text("label"), a.text("hint"), a.text("exp")) } }
+                error = results.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { if (it is CancellationException) throw it else it.message ?: "Không tải được" } ?: ""
+            }
+        } catch (e: Unauthorized) {
+            logout()
+        }
+    }
+
+    suspend fun refreshProgress() {
+        val ids = jobs.filter { it.state == "run" }.map { it.videoId }.filter { it.isNotEmpty() }.take(40)
+        if (ids.isEmpty()) return
+        runCatching { api.get("/api/magnet/progress?ids=" + ids.joinToString(",")) }
+            .onSuccess { progress = it.entries().toMap() }
+    }
+
+    /** Chạy một thao tác ghi, báo kết quả rồi tải lại. */
+    fun act(done: String, block: suspend () -> Unit) {
+        if (busy) { message = "Đang gửi lệnh trước, chờ một chút"; return }
+        busy = true
+        scope.launch {
+            try {
+                block()
+                if (done.isNotEmpty()) message = done
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Unauthorized) {
+                logout()
+            } catch (e: Exception) {
+                message = e.message ?: "Không thực hiện được"
+            } finally {
+                busy = false
+            }
+        }
+    }
+}

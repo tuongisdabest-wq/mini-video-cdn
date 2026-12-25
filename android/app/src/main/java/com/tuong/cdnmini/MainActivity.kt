@@ -1,21 +1,28 @@
 package com.tuong.cdnmini
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -23,16 +30,23 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val api = Api(applicationContext)
-        setContent { AppTheme { App(api) } }
-    }
-}
-
-@Composable
-private fun App(api: Api) {
-    var loggedIn by remember { mutableStateOf(api.cookie.isNotEmpty()) }
-    Surface(Modifier.fillMaxSize()) {
-        if (loggedIn) Home(api) { api.logout(); loggedIn = false }
-        else Login(api) { loggedIn = true }
+        val prefs = getSharedPreferences("ui", Context.MODE_PRIVATE)
+        setContent {
+            var theme by remember { mutableStateOf(prefs.getString("theme", "dark") ?: "dark") }
+            val dark = theme == "dark" || (theme == "auto" && isSystemInDarkTheme())
+            LaunchedEffect(dark) {
+                val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                bars.isAppearanceLightStatusBars = !dark
+                bars.isAppearanceLightNavigationBars = !dark
+            }
+            AppTheme(dark) {
+                Surface(Modifier.fillMaxSize()) {
+                    var loggedIn by remember { mutableStateOf(api.cookie.isNotEmpty()) }
+                    if (loggedIn) Shell(api, theme, { theme = it; prefs.edit().putString("theme", it).apply() }) { loggedIn = false }
+                    else Login(api) { loggedIn = true }
+                }
+            }
+        }
     }
 }
 
@@ -79,42 +93,54 @@ private fun Login(api: Api, done: () -> Unit) {
 }
 
 @Composable
-private fun Home(api: Api, logout: () -> Unit) {
-    var tab by remember { mutableIntStateOf(0) }
-    var data by remember { mutableStateOf<Data?>(null) }
-    var error by remember { mutableStateOf("") }
-    var reload by remember { mutableIntStateOf(0) }
-    LaunchedEffect(reload) {
-        error = ""
-        try { data = api.load() }
-        catch (e: CancellationException) { throw e }
-        catch (e: Unauthorized) { logout() }
-        catch (e: Exception) { error = e.message ?: "Không tải được" }
+private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, onLogout: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val state = remember { AppState(api, scope, onLogout) }
+    val magnet = remember { MagnetState(context.applicationContext) }
+    val lab = remember { LabState() }
+    val snackbar = remember { SnackbarHostState() }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner) {   // tự làm mới khi app đang hiện
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { state.refresh(); delay(12_000) } }
     }
-    BackHandler(tab != 0) { tab = 0 }
+    LaunchedEffect(state.message) {
+        if (state.message.isNotEmpty()) { snackbar.showSnackbar(state.message); state.message = "" }
+    }
+    BackHandler(state.stack.isNotEmpty() || state.tab != 0) { state.back() }
+    val screen = state.stack.lastOrNull()
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            NavigationBar {
-                listOf("Tổng quan" to Icons.home, "Kho site" to Icons.hdd, "Thư viện" to Icons.film).forEachIndexed { i, (name, icon) ->
-                    NavigationBarItem(tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(name) })
-                }
+            if (screen == null) NavigationBar {
+                listOf("Tổng quan" to Icons.home, "Thư viện" to Icons.film, "Hàng đợi" to Icons.list, "Server" to Icons.tv, "Thêm" to Icons.more)
+                    .forEachIndexed { i, (name, icon) ->
+                        NavigationBarItem(state.tab == i, { state.tab = i }, { Icon(icon, null) }, label = { Text(name, fontSize = 11.sp) })
+                    }
             }
         },
     ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).padding(horizontal = 16.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(listOf("Tổng quan", "Kho site", "Thư viện")[tab], Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
-                TextButton({ reload++ }) { Text("Tải lại") }
-                if (tab == 0) TextButton(logout) { Text("Thoát") }
-            }
-            if (error.isNotEmpty()) Text(error, Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error)
-            val d = data
-            if (d == null) {
-                if (error.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
-            } else when (tab) {
-                0 -> Overview(d) { tab = 1 }
-                1 -> Sites(d.sites)
-                else -> Library(api, d.films)
+        Column(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding()) {
+            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (state.error.isNotEmpty()) Text(state.error, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            when (screen) {
+                null -> when (state.tab) {
+                    0 -> Overview(state)
+                    1 -> Library(state)
+                    2 -> QueueTab(state)
+                    3 -> ServerTab(state)
+                    else -> MoreTab(state)
+                }
+                Screen.Sites -> Sites(state)
+                is Screen.Play -> PlayerScreen(state, screen.id)
+                is Screen.Add -> AddScreen(state, screen.prefill)
+                is Screen.JobDetail -> JobScreen(state, screen.id)
+                is Screen.Subs -> SubsScreen(state, screen.id)
+                is Screen.ZipSubs -> ZipScreen(state, screen.groupId)
+                Screen.Magnet -> MagnetScreen(state, magnet)
+                Screen.Settings -> SettingsScreen(state, theme, setTheme)
+                Screen.Speed -> SpeedScreen(state)
+                Screen.Lab -> LabScreen(state, lab)
             }
         }
     }

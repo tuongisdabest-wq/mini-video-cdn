@@ -2,7 +2,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="CDN Mini" android:icon="@drawable/ic_app" android:allowBackup="false"
         android:theme="@style/App">
-        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|fontScale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
