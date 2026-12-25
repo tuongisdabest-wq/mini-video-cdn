@@ -32,8 +32,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk cdn-mini.apk
-          if gh release view android-v0.2 >/dev/null 2>&1; then
-            gh release upload android-v0.2 cdn-mini.apk --clobber
+          if gh release view android-v0.3 >/dev/null 2>&1; then
+            gh release upload android-v0.3 cdn-mini.apk --clobber
           else
-            gh release create android-v0.2 cdn-mini.apk --target "$GITHUB_SHA" --prerelease --title "CDN Mini Android 0.2" --notes "Ban thu nghiem (debug): du chuc nang chinh cua dashboard."
+            gh release create android-v0.3 cdn-mini.apk --target "$GITHUB_SHA" --prerelease --title "minicdn Android 0.3" --notes "Ban thu nghiem (debug): giao dien moi."
           fi

@@ -1,6 +1,10 @@
 package com.tuong.cdnmini
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -31,13 +35,45 @@ fun stateColor(state: String) = when (state) {
 fun Muted(text: String, modifier: Modifier = Modifier) =
     Text(text, modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
 
+@Composable
+fun H2(text: String, modifier: Modifier = Modifier) = Text(text, modifier, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+
+@Composable
+fun CircleButton(icon: ImageVector, label: String, size: Dp = 40.dp, back: Color = MaterialTheme.colorScheme.surfaceContainerHigh, tint: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
+    Box(Modifier.size(size).clip(CircleShape).background(back).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, label, Modifier.size(size * .52f), tint)
+    }
+}
+
+/** Chip bo tròn kiểu demo: chọn thì nền sáng chữ tối. */
+@Composable
+fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
+    Text(
+        text,
+        Modifier.clip(CircleShape).background(if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick).padding(horizontal = 15.dp, vertical = 8.dp),
+        color = if (on) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface,
+        fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+    )
+}
+
+/** Thẻ nền tối bo tròn, không đổ bóng. */
+@Composable
+fun Panel(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, padding: Dp = 14.dp, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(padding),
+        content = content,
+    )
+}
+
 /** Khung trang: tiêu đề, nút quay lại (nếu có) và các nút bên phải. */
 @Composable
 fun Page(title: String, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) TextButton(onBack, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(36.dp)) { Text("‹", fontSize = 32.sp) }
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, maxLines = 2)
+    Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 20.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) { CircleButton(Icons.back, "Quay lại", onClick = onBack); Spacer(Modifier.width(12.dp)) }
+            Text(title, Modifier.weight(1f), fontSize = if (onBack == null) 28.sp else 21.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, lineHeight = 32.sp)
             actions()
         }
         content()
@@ -46,19 +82,18 @@ fun Page(title: String, onBack: (() -> Unit)? = null, actions: @Composable RowSc
 
 @Composable
 fun Block(title: String = "", onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val inner: @Composable ColumnScope.() -> Unit = {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (title.isNotEmpty()) Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    Panel(Modifier.fillMaxWidth(), onClick) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (title.isNotEmpty()) H2(title)
             content()
         }
     }
-    if (onClick != null) Card(onClick, Modifier.fillMaxWidth(), content = inner) else Card(Modifier.fillMaxWidth(), content = inner)
 }
 
 @Composable
 fun Chips(options: Map<String, String>, selected: String, onSelect: (String) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (key, name) -> FilterChip(selected == key, { onSelect(key) }, { Text(name) }) }
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (key, name) -> Pill(name, selected == key) { onSelect(key) } }
     }
 }
 

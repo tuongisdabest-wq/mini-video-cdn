@@ -1,88 +1,99 @@
 package com.tuong.cdnmini
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
+val AppFont = FontFamily(
+    Font(R.font.bvp_regular, FontWeight.Normal), Font(R.font.bvp_medium, FontWeight.Medium),
+    Font(R.font.bvp_semibold, FontWeight.SemiBold), Font(R.font.bvp_bold, FontWeight.Bold),
+    Font(R.font.bvp_extrabold, FontWeight.ExtraBold),
+)
+
+val Orange = Color(0xFFFFB45C)
+val OnOrange = Color(0xFF201205)
+val Teal = Color(0xFF6FD3C4)
+
 @Composable
 fun AppTheme(dark: Boolean, content: @Composable () -> Unit) {
-    val base = Typography()
+    val t = Typography()
+    fun TextStyle.f() = copy(fontFamily = AppFont)
     MaterialTheme(
-        colorScheme = if (!dark) lightColorScheme(
-            primary = Color(0xFF08766A), secondaryContainer = Color(0xFFDCF0EC), onSecondaryContainer = Color(0xFF08766A),
-            background = Color(0xFFEEF4F2), surface = Color(0xFFEEF4F2),
-            surfaceContainer = Color.White, surfaceContainerHighest = Color.White,
-        ) else darkColorScheme(
-            primary = Color(0xFF2DD4BF), onPrimary = Color(0xFF042F2E),
-            secondaryContainer = Color(0xFF134E48), onSecondaryContainer = Color(0xFFCCFBF1),
-            background = Color(0xFF070C12), surface = Color(0xFF070C12),
-            surfaceContainer = Color(0xFF0B1219), surfaceContainerHighest = Color(0xFF131C26),
+        colorScheme = if (dark) darkColorScheme(
+            primary = Orange, onPrimary = OnOrange, tertiary = Teal,
+            secondaryContainer = Color(0xFF3A2C18), onSecondaryContainer = Color(0xFFFFD9A8),
+            background = Color(0xFF0C0D12), onBackground = Color(0xFFF4F2EE),
+            surface = Color(0xFF0C0D12), onSurface = Color(0xFFF4F2EE), onSurfaceVariant = Color(0xFF9B9AA6),
+            surfaceVariant = Color(0xFF22242E), surfaceContainerLowest = Color(0xFF0C0D12),
+            surfaceContainerLow = Color(0xFF16181F), surfaceContainer = Color(0xFF16181F),
+            surfaceContainerHigh = Color(0xFF1B1D26), surfaceContainerHighest = Color(0xFF1B1D26),
+            outline = Color(0xFF4A4D5C), outlineVariant = Color(0xFF2A2C36),
+        ) else lightColorScheme(
+            primary = Color(0xFFA85D00), onPrimary = Color.White, tertiary = Color(0xFF087F6F),
+            secondaryContainer = Color(0xFFFFE4C4), onSecondaryContainer = Color(0xFF4A2A00),
+            background = Color(0xFFF7F5F1), onBackground = Color(0xFF1A1A20),
+            surface = Color(0xFFF7F5F1), onSurface = Color(0xFF1A1A20), onSurfaceVariant = Color(0xFF65646E),
+            surfaceVariant = Color(0xFFEAE7E1), surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color.White, surfaceContainer = Color.White,
+            surfaceContainerHigh = Color.White, surfaceContainerHighest = Color.White,
+            outline = Color(0xFFB9B5AC), outlineVariant = Color(0xFFDFDBD3),
         ),
-        typography = base.copy(headlineLarge = base.headlineLarge.copy(fontWeight = FontWeight.ExtraBold)),
+        typography = Typography(
+            t.displayLarge.f(), t.displayMedium.f(), t.displaySmall.f(),
+            t.headlineLarge.f().copy(fontWeight = FontWeight.ExtraBold), t.headlineMedium.f(), t.headlineSmall.f(),
+            t.titleLarge.f(), t.titleMedium.f(), t.titleSmall.f(),
+            t.bodyLarge.f(), t.bodyMedium.f(), t.bodySmall.f(),
+            t.labelLarge.f(), t.labelMedium.f(), t.labelSmall.f(),
+        ),
         content = content,
     )
 }
 
-/** Đường vẽ lấy từ biểu tượng SVG của dashboard web. */
+/** Bộ biểu tượng nét mảnh, giống bản demo. */
 object Icons {
-    private fun icon(data: String) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
-        .addPath(
-            PathParser().parsePathString(data).toNodes(), stroke = SolidColor(Color.White),
-            strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
-        ).build()
+    private fun icon(data: String, width: Float = 1.8f, filled: Boolean = false) =
+        ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+            .addPath(
+                PathParser().parsePathString(data).toNodes(), fill = if (filled) SolidColor(Color.White) else null,
+                stroke = if (filled) null else SolidColor(Color.White),
+                strokeLineWidth = width, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+            ).build()
 
-    val home = icon("M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z")
-    val hdd = icon("M22 12H2M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6zM6 16h.01M10 16h.01")
-    val list = icon("M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01")
-    val tv = icon("M4 7h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM17 2l-5 5-5-5")
-    val more = icon("M5 12h.01M12 12h.01M19 12h.01")
-    val film = icon("M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 3v18M17 3v18M3 8h4M3 12h18M3 16h4M17 8h4M17 16h4")
-}
-
-/** Thùng chứa, vẽ theo khung 100 x 110 như bản demo SVG. */
-@Composable
-fun Silo(fill: Float, color: Color, modifier: Modifier = Modifier) {
-    val level by animateFloatAsState(fill.coerceIn(0f, 1f), tween(900), label = "level")
-    val dark = MaterialTheme.colorScheme.background.luminance() < .5f
-    Canvas(modifier) {
-        scale(size.width / 100f, size.height / 110f, Offset.Zero) {
-            val body = Path().apply {
-                moveTo(10f, 14f); lineTo(10f, 92f)
-                cubicTo(10f, 99f, 28f, 104f, 50f, 104f)
-                cubicTo(72f, 104f, 90f, 99f, 90f, 92f)
-                lineTo(90f, 14f); close()
-            }
-            val line = if (dark) Color(0xBFCFE9E6) else Color(0xBF35625D)
-            drawPath(body, Color(0x0AFFFFFF))
-            if (level > 0f) clipPath(body) {
-                val y = 92f - 78f * level
-                drawRect(color.copy(alpha = .8f), Offset(0f, y), Size(100f, 110f - y))
-                drawOval(color, Offset(10f, y - 10f), Size(80f, 20f))
-                drawOval(Color.White.copy(alpha = .25f), Offset(10f, y - 10f), Size(80f, 20f))
-            }
-            drawPath(body, line, style = Stroke(2f))
-            drawOval(line, Offset(10f, 3f), Size(80f, 22f), style = Stroke(2f))
-        }
-    }
+    val home = icon("M4 11l8-7 8 7v9h-5v-6H9v6H4z")
+    val film = icon("M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM8 4v16M16 4v16M3 9h5M16 9h5M3 15h5M16 15h5")
+    val down = icon("M12 4v11M7 11l5 5 5-5M5 20h14")
+    val box = icon("M3 10l9-6 9 6v10H3zM7 20v-7h10v7M7 16h10")
+    val plus = icon("M12 5v14M5 12h14", 2.4f)
+    val search = icon("M11 4.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0-13zM16 16l4 4")
+    val back = icon("M15 5l-7 7 7 7", 2.2f)
+    val right = icon("M9 6l6 6-6 6")
+    val play = icon("M8 5.5v13l11-6.5z", filled = true)
+    val pause = icon("M7 5h3.5v14H7zM13.5 5H17v14h-3.5z", filled = true)
+    val rewind = icon("M11 7H7V3M7 7a8 8 0 1 1-2 6")
+    val forward = icon("M13 7h4V3M17 7a8 8 0 1 0 2 6")
+    val sub = icon("M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zM7 14h4M13 14h4M7 11h2M11 11h6")
+    val tv = icon("M6 7h12a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3zM8 3l4 4 4-4")
+    val link = icon("M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1")
+    val magnet = icon("M5 4h4v8a3 3 0 0 0 6 0V4h4v8a7 7 0 0 1-14 0zM5 8h4M15 8h4")
+    val file = icon("M7 3h7l5 5v13H7zM14 3v5h5")
+    val more = icon("M5 12h.01M12 12h.01M19 12h.01", 3f)
+    val list = icon("M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01", 2f)
+    val pip = icon("M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM12 11h6v5h-6z")
+    val sun = icon("M12 8a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5")
+    val volume = icon("M4 9h4l5-4v14l-5-4H4zM16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11")
+    val trash = icon("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13")
+    val tag = icon("M3 12V4h8l10 10-8 8zM7.500 8.500h.01")
 }

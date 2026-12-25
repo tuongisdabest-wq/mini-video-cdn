@@ -7,6 +7,20 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -61,7 +75,9 @@ private fun Login(api: Api, done: () -> Unit) {
         Modifier.fillMaxSize().safeDrawingPadding().padding(28.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("CDN Mini", fontSize = 36.sp, style = MaterialTheme.typography.headlineLarge)
+        Image(painterResource(R.drawable.ic_fg), null, Modifier.size(128.dp).clip(RoundedCornerShape(34.dp)).background(Orange))
+        Spacer(Modifier.height(14.dp))
+        Text("minicdn", fontSize = 34.sp, style = MaterialTheme.typography.headlineLarge)
         Spacer(Modifier.height(28.dp))
         OutlinedTextField(
             address, { address = it }, Modifier.fillMaxWidth(), singleLine = true,
@@ -108,40 +124,79 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, onLogout:
         if (state.message.isNotEmpty()) { snackbar.showSnackbar(state.message); state.message = "" }
     }
     BackHandler(state.stack.isNotEmpty() || state.tab != 0) { state.back() }
+    var adding by remember { mutableStateOf(false) }
     val screen = state.stack.lastOrNull()
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            if (screen == null) NavigationBar {
-                listOf("Tổng quan" to Icons.home, "Thư viện" to Icons.film, "Hàng đợi" to Icons.list, "Server" to Icons.tv, "Thêm" to Icons.more)
-                    .forEachIndexed { i, (name, icon) ->
-                        NavigationBarItem(state.tab == i, { state.tab = i }, { Icon(icon, null) }, label = { Text(name, fontSize = 11.sp) })
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).then(if (screen != null) Modifier.navigationBarsPadding().imePadding() else Modifier)) {
+                AnimatedContent(
+                    screen ?: state.tab,
+                    transitionSpec = {
+                        (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 24 }) togetherWith fadeOut(tween(120))
+                    },
+                    label = "screen",
+                ) { target ->
+                    Box(Modifier.fillMaxSize()) {
+                        when (target) {
+                            0 -> Report(state)
+                            1 -> FilmsTab(state)
+                            2 -> QueueTab(state)
+                            3 -> StoreTab(state)
+                            Screen.Sites -> Sites(state)
+                            is Screen.Detail -> DetailScreen(state, target.id)
+                            is Screen.Manage -> Library(state, target.site)
+                            Screen.Server -> ServerTab(state)
+                            Screen.Tools -> ToolsScreen(state)
+                            is Screen.Play -> PlayerScreen(state, target.id)
+                            is Screen.Add -> AddScreen(state, target.prefill)
+                            is Screen.JobDetail -> JobScreen(state, target.id)
+                            is Screen.Subs -> SubsScreen(state, target.id)
+                            is Screen.ZipSubs -> ZipScreen(state, target.groupId)
+                            Screen.Magnet -> MagnetScreen(state, magnet)
+                            Screen.Settings -> SettingsScreen(state, theme, setTheme)
+                            Screen.Speed -> SpeedScreen(state)
+                            Screen.Lab -> LabScreen(state, lab)
+                        }
                     }
-            }
-        },
-    ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding()) {
-            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (state.error.isNotEmpty()) Text(state.error, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-            when (screen) {
-                null -> when (state.tab) {
-                    0 -> Overview(state)
-                    1 -> Library(state)
-                    2 -> QueueTab(state)
-                    3 -> ServerTab(state)
-                    else -> MoreTab(state)
                 }
-                Screen.Sites -> Sites(state)
-                is Screen.Play -> PlayerScreen(state, screen.id)
-                is Screen.Add -> AddScreen(state, screen.prefill)
-                is Screen.JobDetail -> JobScreen(state, screen.id)
-                is Screen.Subs -> SubsScreen(state, screen.id)
-                is Screen.ZipSubs -> ZipScreen(state, screen.groupId)
-                Screen.Magnet -> MagnetScreen(state, magnet)
-                Screen.Settings -> SettingsScreen(state, theme, setTheme)
-                Screen.Speed -> SpeedScreen(state)
-                Screen.Lab -> LabScreen(state, lab)
+            }
+            if (screen == null) BottomBar(state.tab, { state.tab = it }) { adding = true }
+        }
+        Column(Modifier.align(Alignment.TopCenter).statusBarsPadding()) {
+            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (state.error.isNotEmpty() && screen !is Screen.Play) Text(
+                state.error, Modifier.padding(horizontal = 16.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(8.dp),
+                color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
+            )
+        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (screen == null) 84.dp else 0.dp))
+    }
+    if (adding) AddSheet(state, magnet) { adding = false }
+}
+
+@Composable
+private fun BottomBar(tab: Int, select: (Int) -> Unit, add: () -> Unit) {
+    Row(
+        Modifier.navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp).fillMaxWidth().height(66.dp)
+            .clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        @Composable
+        fun item(index: Int, name: String, icon: ImageVector) {
+            val color = if (tab == index) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            Column(Modifier.weight(1f).fillMaxHeight().clickable { select(index) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(icon, null, Modifier.size(23.dp), color)
+                Text(name, color = color, fontSize = 10.5.sp, fontWeight = if (tab == index) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
             }
         }
+        item(0, "Trang chủ", Icons.home)
+        item(1, "Phim", Icons.film)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(17.dp)).background(MaterialTheme.colorScheme.primary).clickable(onClick = add), contentAlignment = Alignment.Center) {
+                Icon(Icons.plus, "Thêm phim", Modifier.size(26.dp), MaterialTheme.colorScheme.onPrimary)
+            }
+        }
+        item(2, "Đang tải", Icons.down)
+        item(3, "Kho", Icons.box)
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.sp
@@ -114,4 +115,41 @@ fun TmdbDialog(state: AppState, films: List<Film>, close: () -> Unit, done: () -
         confirmButton = { TextButton({ send(id.toLong()) }, enabled = (id.toLongOrNull() ?: 0) > 0) { Text("Lưu") } },
         dismissButton = { TextButton(close) { Text("Đóng") } },
     )
+}
+
+/** Thông tin TMDB để trang trí trang phim. Phim 0001 không bao giờ gọi TMDB. */
+data class Art(val poster: String, val backdrop: String, val overview: String, val genres: List<String>)
+
+private const val IMAGES = "https://tmdb-proxy.tuongisdabest.workers.dev/tmdbimg/"
+private val artCache = mutableStateMapOf<String, Art>()
+private val episodeCache = mutableStateMapOf<String, Map<Int, String>>()
+
+@Composable
+fun rememberArt(film: Film?): Art? {
+    if (film == null || film.tmdbId <= 0 || film.category == "sensitive") return null
+    val type = film.tmdbType.ifEmpty { "movie" }
+    val key = "$type/${film.tmdbId}"
+    LaunchedEffect(key) {
+        if (key !in artCache) runCatching { tmdbGet("/$key?language=vi-VN") }.onSuccess { d ->
+            fun image(size: String, path: String) = if (path.isEmpty()) "" else IMAGES + size + path
+            artCache[key] = Art(
+                image("w342", d.text("poster_path")), image("w780", d.text("backdrop_path")),
+                d.text("overview"), d.optJSONArray("genres").objects().map { it.text("name") },
+            )
+        }
+    }
+    return artCache[key]
+}
+
+/** Tên từng tập của một season, theo TMDB. */
+@Composable
+fun rememberEpisodes(film: Film?, season: Int): Map<Int, String> {
+    if (film == null || film.tmdbId <= 0 || film.tmdbType != "tv" || film.category == "sensitive") return emptyMap()
+    val key = "${film.tmdbId}/$season"
+    LaunchedEffect(key) {
+        if (key !in episodeCache) runCatching { tmdbGet("/tv/${film.tmdbId}/season/$season?language=vi-VN") }.onSuccess { d ->
+            episodeCache[key] = d.optJSONArray("episodes").objects().associate { it.optInt("episode_number") to it.text("name") }
+        }
+    }
+    return episodeCache[key] ?: emptyMap()
 }

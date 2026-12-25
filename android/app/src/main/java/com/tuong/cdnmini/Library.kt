@@ -30,9 +30,9 @@ fun episodeName(f: Film) = if (f.group?.type == "series") "S${f.season} · Tập
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Library(state: AppState) {
+fun Library(state: AppState, site: Int = 0) {
     var query by rememberSaveable { mutableStateOf("") }
-    var category by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf(state.filmFilter.takeIf { it in CATEGORIES } ?: "") }
     var section by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf("new") }
     var group by rememberSaveable { mutableStateOf("") }
@@ -40,7 +40,7 @@ fun Library(state: AppState) {
     selected.removeAll { id -> state.films.none { it.id == id } }
 
     // "Tất cả" không gồm 0001
-    val base = state.films.filter { if (category == "sensitive") it.category == "sensitive" else it.category != "sensitive" && (category.isEmpty() || it.category == category) }
+    val base = state.films.filter { site == 0 || it.site == site }.filter { if (category == "sensitive") it.category == "sensitive" else it.category != "sensitive" && (category.isEmpty() || it.category == category) }
     if (group.isNotEmpty() && base.none { it.group?.id == group }) group = ""
     val q = query.trim()
     val shown = base.filter { f ->
@@ -50,7 +50,7 @@ fun Library(state: AppState) {
             "video" -> !f.movie && f.group?.type != "series"
             else -> true
         }
-        inSection && (group.isEmpty() || f.group?.id == group) && (group.isNotEmpty() || q.isNotEmpty() || f.group == null) &&
+        inSection && (group.isEmpty() || f.group?.id == group) && (site > 0 || group.isNotEmpty() || q.isNotEmpty() || f.group == null) &&
             (q.isEmpty() || f.title.contains(q, true) || f.id.contains(q, true) || f.group?.name?.contains(q, true) == true)
     }.let { list ->
         if (group.isNotEmpty()) list.sortedWith(episodeOrder) else when (sort) {
@@ -60,12 +60,12 @@ fun Library(state: AppState) {
             else -> list.sortedByDescending { it.addedAt }
         }
     }
-    val groups = if (group.isEmpty() && q.isEmpty()) base.filter { it.group != null }.groupBy { it.group!!.id }.values
+    val groups = if (site == 0 && group.isEmpty() && q.isEmpty()) base.filter { it.group != null }.groupBy { it.group!!.id }.values
         .filter { section.isEmpty() || (section == "tv") == (it[0].group!!.type == "series") && section != "movie" }
         .sortedBy { it[0].group!!.name.lowercase() } else emptyList()
     val current = state.films.firstOrNull { it.group?.id == group }?.group
 
-    Page(current?.name ?: "Thư viện", onBack = if (group.isNotEmpty()) ({ group = "" }) else null) {
+    Page(current?.name ?: if (site > 0) state.sites.firstOrNull { it.site == site }?.project ?: "Kho" else "Tất cả phim", onBack = { if (group.isNotEmpty()) group = "" else state.back() }) {
         Field(query, { query = it }, "Tìm theo tên hoặc mã")
         Chips(linkedMapOf("" to "Tất cả") + CATEGORIES, category) { category = it; selected.clear() }
         Chips(linkedMapOf("" to "Mọi loại", "movie" to "Điện ảnh", "tv" to "TV series", "video" to "Video thường"), section) { section = it }
@@ -93,7 +93,7 @@ fun Library(state: AppState) {
                 Card(colors = if (checked) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else CardDefaults.cardColors()) {
                     Row(
                         Modifier.fillMaxWidth().combinedClickable(
-                            onClick = { if (selected.isEmpty()) state.open(Screen.Play(film.id)) else if (checked) selected.remove(film.id) else selected.add(film.id) },
+                            onClick = { if (selected.isEmpty()) state.open(Screen.Detail(film.id)) else if (checked) selected.remove(film.id) else selected.add(film.id) },
                             onLongClick = { if (!checked) selected.add(film.id) },
                         ).padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
