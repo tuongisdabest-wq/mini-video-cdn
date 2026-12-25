@@ -30,6 +30,7 @@ jobs:
           api-level: 30
           arch: x86_64
           profile: pixel_5
+          disable-animations: false
           script: bash smoke/run.sh
       - name: Luu anh vao nhanh tam
         if: always()

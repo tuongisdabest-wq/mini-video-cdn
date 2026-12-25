@@ -67,7 +67,7 @@ def films():
     nav("Trang chủ"); nav("Phim"); tap("Phim bộ", scroll=False)
     shot("04-phim-bo")
     tap("Pho Khong Ngu"); time.sleep(3); shot("05-trang-phim")
-    tap("Xem"); time.sleep(3); shot("06-player"); time.sleep(5); shot("06b-player-an"); adb("shell", "input", "tap", "600", "400"); time.sleep(.6); (out / "06c-player-nut.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
+    tap("Xem"); time.sleep(3); shot("06-player"); time.sleep(5); shot("06b-player-an"); adb("shell", "input", "tap", "600", "400"); time.sleep(1.5); (out / "06c-player-nut.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout); time.sleep(5); adb("shell", "input", "tap", "600", "400"); report.append("NUT PLAYER: " + repr(nodes())); (out / "06d-player-nut2.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
     back(); time.sleep(2); shot("07-sau-player")
     back(); shot("08-ve-phim")
 def manage():
