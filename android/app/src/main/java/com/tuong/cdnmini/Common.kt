@@ -37,7 +37,7 @@ fun Muted(text: String, modifier: Modifier = Modifier) =
 
 /** Dải mờ sau thanh trạng thái để chữ cuộn lên không đè vào đồng hồ. */
 @Composable
-fun StatusScrim() = Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = .92f)).statusBarsPadding())
+fun StatusScrim() = Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding())
 
 @Composable
 fun H2(text: String, modifier: Modifier = Modifier) = Text(text, modifier, fontSize = 17.sp, fontWeight = FontWeight.Bold)
