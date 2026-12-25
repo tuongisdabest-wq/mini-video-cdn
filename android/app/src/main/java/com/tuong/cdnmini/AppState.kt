@@ -10,6 +10,10 @@ import org.json.JSONObject
 
 sealed interface Screen {
     data object Sites : Screen
+    data class Detail(val id: String) : Screen
+    data class Manage(val site: Int = 0) : Screen
+    data object Server : Screen
+    data object Tools : Screen
     data class Play(val id: String) : Screen
     data class Add(val prefill: String = "") : Screen
     data class JobDetail(val id: Long) : Screen
@@ -34,6 +38,9 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
     var busy by mutableStateOf(false)
     var tab by mutableIntStateOf(0)
     val stack = mutableStateListOf<Screen>()
+    var filmFilter by mutableStateOf("")
+    var serverFocus by mutableStateOf("")       // phim được mở thẳng hộp thoại ở màn Server app
+    var pickTorrent by mutableStateOf(false)    // mở màn Magnet rồi chọn file luôn
 
     fun open(screen: Screen) { stack.add(screen) }
     fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else tab = 0 }

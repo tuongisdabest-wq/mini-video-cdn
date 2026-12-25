@@ -129,6 +129,9 @@ fun MagnetScreen(state: AppState, m: MagnetState) {
         }
     }
     LaunchedEffect(Unit) { while (true) { m.poll(state); delay(4000) } }
+    LaunchedEffect(state.pickTorrent) {
+        if (state.pickTorrent) { state.pickTorrent = false; pick.launch(arrayOf("application/x-bittorrent", "application/octet-stream")) }
+    }
 
     fun scan(urls: List<String>) = state.act("Đã gửi, thường mất 1 đến 6 phút") {
         val d = state.api.post("/api/magnet/scan", obj("urls" to arr(urls)))

@@ -36,7 +36,11 @@ fun ServerTab(state: AppState) {
     val off = titles.filter { server?.containsKey(it.key) != true && it.name.contains(query.trim(), true) }
         .sortedByDescending { t -> t.items.maxOf { it.addedAt } }
 
-    Page("Server app") {
+    LaunchedEffect(server != null) {
+        if (server != null && state.serverFocus.isNotEmpty()) { editing = byKey[state.serverFocus]; state.serverFocus = "" }
+    }
+
+    Page("Server app", state::back) {
         if (error.isNotEmpty()) Text(error, color = Bad)
         if (server == null || !state.loaded) {
             if (error.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
