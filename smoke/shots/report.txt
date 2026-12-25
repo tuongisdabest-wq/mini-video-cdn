@@ -12,7 +12,7 @@ tap 'Pho Khong Ngu' @ 381,739 -> 'Pho Khong Ngu'
 tap 'Xem' @ 330,1498 -> 'Xem tiếp'
 06-player: ok
 06b-player-an: ok
-NUT PLAYER: [('Quay lại', 251, 94), ('Pho Khong Ngu', 517, 61), ('Tập 3 · Mat song', 484, 127), ('Phụ đề', 1926, 94), ('Chọn tập', 2058, 94), ('Lùi 10 giây', 938, 540), ('Phát hoặc dừng', 1238, 540), ('Tới 10 giây', 1538, 540), ('0:18 / 0:20', 1033, 986), ('Tự động', 2000, 986)]
+NUT PLAYER: []
 07-sau-player: ok
 08-ve-phim: ok
 nav Phim
@@ -52,6 +52,6 @@ nav Phim
 25-phim-sang: ok
 
 --- crash ---
---------- beginning of system
 --------- beginning of main
+--------- beginning of system
 --------- beginning of kernel
