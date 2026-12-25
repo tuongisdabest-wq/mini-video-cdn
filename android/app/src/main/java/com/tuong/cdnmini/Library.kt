@@ -129,7 +129,7 @@ private fun SelectionBar(state: AppState, selected: MutableList<String>, shown: 
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Đã chọn ${selected.size}", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+        Text("${selected.size} phim", Modifier.weight(1f), fontWeight = FontWeight.Bold, maxLines = 1)
         TextButton({ shown.forEach { if (it.id !in selected) selected.add(it.id) } }) { Text("Chọn hết") }
         TextButton({ done() }) { Text("Bỏ chọn") }
         Box {

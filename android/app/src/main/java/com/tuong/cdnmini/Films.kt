@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -126,7 +127,9 @@ fun FilmsTab(state: AppState) {
     val all = entries(films)
     val continuing = films.mapNotNull { f -> watch.get(f.id)?.takeIf { it.started }?.let { f to it } }.sortedByDescending { it.second.at }.take(10)
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+    val list = rememberLazyListState()
+    val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 200 } }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Box {
                 if (all.isNotEmpty()) Hero(state, all.first()) else Spacer(Modifier.height(110.dp))
@@ -187,6 +190,7 @@ private fun Action(icon: ImageVector, text: String, color: Color = Color.Unspeci
         Icon(icon, null, Modifier.size(23.dp), tint)
         Text(text, Modifier.padding(top = 4.dp), color = tint, fontSize = 11.sp)
     }
+    if (scrolled) StatusScrim()
 }
 
 /** Trang riêng của một phim hoặc một bộ. */
@@ -207,7 +211,9 @@ fun DetailScreen(state: AppState, id: String) {
     if (season !in seasons && seasons.isNotEmpty()) season = seasons.first()
     val titles = rememberEpisodes(film, season)
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    val list = rememberLazyListState()
+    val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 200 } }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Box(Modifier.fillMaxWidth().height(340.dp)) {
                 Cover(state, film, name, art?.backdrop ?: "", Modifier.fillMaxWidth().height(280.dp))
@@ -280,6 +286,7 @@ fun DetailScreen(state: AppState, id: String) {
             }
         }
     }
+    if (scrolled) StatusScrim()
     if (tmdb) TmdbDialog(state, listOf(film), { tmdb = false }) {}
     if (confirm) {
         val what = if (episodes.isEmpty()) "Xóa phim \"${film.title}\"?" else "Xóa \"${target.title}\" (một video trong bộ)?"
