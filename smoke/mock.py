@@ -5,16 +5,19 @@ B = "http://10.0.2.2:8787"
 def film(title, h, **kw):
     return {"title": title, "category": "normal", "duration": 3000, "renditions": ["720p"], "bytes": 900000000,
             "master": B + "/hls/master.m3u8", "site": 2, "added_at": iso(h), "muxed": True, **kw}
-g = {"id": "series-mau", "name": "Series mau", "type": "series"}
-videos = {"a": film("Phim mau A", 2, movie=True, year="2026", tmdb={"id": 5, "type": "movie"}), "b": film("Phim mau B", 30, category="long"),
-          "s1": film("Tap 1", 50, group=g, season=1, episode=1), "s2": film("Tap 2", 51, group=g, season=1, episode=2)}
-sites = [{"site": i, "project": f"vcdn-s{i}", "status": s, "bytes": b, "cap": 5000000000, "movies": 2, "url": B} for i, s, b in
-         [(3, "active", 600000000), (2, "near_limit", 4400000000), (1, "full", 5000000000)]]
+g = {"id": "series-mau", "name": "Pho Khong Ngu", "type": "series"}
+def pic(n): return {"thumb": B + f"/hls/t{n}.jpg"}
+videos = {"a": film("Ben Cang Chieu", 2, movie=True, year="2026", **pic(1)), "b": film("Dinh May", 30, category="long", movie=True, year="2025", **pic(2)),
+          "c": film("Rung Lang", 80, movie=True, year="2025", **pic(3)), "d": film("Cat Do", 120, movie=True, year="2026", **pic(4)),
+          "s1": film("Ca truc dau", 50, group=g, season=1, episode=1, **pic(5)), "s2": film("Ben so 9", 51, group=g, season=1, episode=2, **pic(6)),
+          "s3": film("Mat song", 52, group=g, season=1, episode=3, **pic(2))}
+st = lambda i: "active" if i > 27 else "near_limit" if i > 22 else "full"
+sites = [{"site": i, "project": f"vcdn-s{i}", "status": st(i), "bytes": {"active": 9000000000, "near_limit": 20000000000, "full": 22000000000}[st(i)], "cap": 25000000000, "movies": 2, "url": B} for i in range(30, 0, -1)]
 def job(i, name, status, concl="", **kw):
     return {"id": i, "name": name, "status": status, "conclusion": concl, "step": "Tai video", "done": 2, "total": 8, "at": iso(1), "started": iso(1), "ended": iso(0), "url": "https://github.com/x/y/actions/runs/1", **kw}
 jobs = [job(11, "add: Magnet demo [m1]", "in_progress"), job(12, "add: HLS demo [h1]", "in_progress"), job(13, "add: Dang cho [w1]", "queued"),
         job(14, "add: Can hoi [q1]", "completed", "success", decision={"keep": True, "est_min": 30, "reasons": [{"code": "codec", "detail": "Codec khong copy duoc"}]}),
-        job(15, "add: Bi loi [e1]", "completed", "failure")]
+        job(15, "add: Bi loi [e1]", "completed", "failure"), job(16, "add: Ben Cang Chieu [a]", "completed", "success")]
 prog = {"m1": {"stage": "download", "done": 620000000, "total": 1000000000, "speed": 18000000}, "h1": {"src": "fetch", "provider": "m3u8", "stage": "download", "done": 540000000, "total": 1000000000, "speed": 9000000}}
 def detail(i):
     j = next(x for x in jobs if x["id"] == i)
