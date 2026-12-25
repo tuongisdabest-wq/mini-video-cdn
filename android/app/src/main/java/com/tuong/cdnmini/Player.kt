@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -53,7 +54,7 @@ private fun Round(icon: ImageVector, label: String, size: Int = 44, back: Color 
 
 @Composable
 private fun TextPill(text: String, solid: Boolean = false, onClick: () -> Unit) {
-    TextButton(onClick, colors = ButtonDefaults.textButtonColors(containerColor = if (solid) Color.White else Color(0x33FFFFFF), contentColor = if (solid) Color.Black else Color.White)) {
+    TextButton(onClick, colors = ButtonDefaults.textButtonColors(containerColor = if (solid) Color.White else Color(0x99000000), contentColor = if (solid) Color.Black else Color.White)) {
         Text(text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
@@ -70,6 +71,7 @@ private fun Level(value: Float, icon: ImageVector, modifier: Modifier) {
 }
 
 /** Trình phát toàn màn hình, xoay ngang, điều khiển tự ẩn. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(state: AppState, startId: String) {
     var id by remember { mutableStateOf(startId) }
@@ -145,6 +147,10 @@ fun PlayerScreen(state: AppState, startId: String) {
     LaunchedEffect(orientation, controls, menu, small) {
         delay(350)
         if (!small) activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView).hide(WindowInsetsCompat.Type.systemBars()) }
+    }
+    val navShown = WindowInsets.areNavigationBarsVisible
+    LaunchedEffect(navShown) {
+        if (navShown && !small) { delay(2500); activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView).hide(WindowInsetsCompat.Type.systemBars()) } }
     }
     LaunchedEffect(id, film?.master) {
         val url = film?.master.orEmpty()
@@ -229,7 +235,13 @@ fun PlayerScreen(state: AppState, startId: String) {
                     seeking ?: if (length > 0) (position.toFloat() / length).coerceIn(0f, 1f) else 0f,
                     { seeking = it; touched++ },
                     onValueChangeFinished = { seeking?.let { player.seekTo((it * length).toLong()) }; seeking = null },
-                    colors = SliderDefaults.colors(thumbColor = Orange, activeTrackColor = Orange, inactiveTrackColor = Color(0x44FFFFFF)),
+                    thumb = { Box(Modifier.size(16.dp).background(Orange, CircleShape)) },
+                    track = { slider ->
+                        SliderDefaults.Track(
+                            slider, Modifier.height(5.dp), thumbTrackGapSize = 0.dp, drawStopIndicator = null,
+                            colors = SliderDefaults.colors(activeTrackColor = Orange, inactiveTrackColor = Color(0x66FFFFFF)),
+                        )
+                    },
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${clock(seeking?.let { (it * length).toLong() } ?: position)} / ${clock(length)}", Modifier.weight(1f), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
