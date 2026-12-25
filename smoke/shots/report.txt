@@ -1,12 +1,15 @@
 00-login: ok
 nav Phim
-02-phim: ok
-ART:--------- beginning of main
+ART:--------- beginning of kernel
 --------- beginning of system
---------- beginning of kernel
+--------- beginning of main
+12-25 22:35:01.918  2363  2363 W ARTDBG  : ok movie/550 poster=/wBxkCbNI8eDRRfUEl8w0G2rfLyu.jpg backdrop=/c6OLXfKAk5BKeR6broC8pYiCquX.jpg
+12-25 22:35:01.989  2363  2363 W ARTDBG  : ok movie/550 poster=/wBxkCbNI8eDRRfUEl8w0G2rfLyu.jpg backdrop=/c6OLXfKAk5BKeR6broC8pYiCquX.jpg
+12-25 22:35:02.482  2363  2363 W ARTDBG  : anh ok https://tmdb-proxy.tuongisdabest.workers.dev/tmdbimg/w780/c6OLXfKAk5BKeR6broC8pYiCquX.jpg
+12-25 22:35:02.513  2363  2363 W ARTDBG  : anh ok https://tmdb-proxy.tuongisdabest.workers.dev/tmdbimg/w342/wBxkCbNI8eDRRfUEl8w0G2rfLyu.jpg
 
 
 --- crash ---
---------- beginning of main
---------- beginning of system
 --------- beginning of kernel
+--------- beginning of system
+--------- beginning of main
