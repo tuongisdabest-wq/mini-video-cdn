@@ -1,0 +1,53 @@
+00-login: ok
+01-trangchu: APP DA TAT
+tap 'Phim' @ 479,1318 -> 'Phim mới 14 ngày'
+02-phim: ok
+03-phim-duoi: ok
+KHONG THAY: Phim bộ
+KHONG THAY: Phim bộ
+04-phim-bo: ok
+KHONG THAY: Pho Khong Ngu
+05-trang-phim: ok
+KHONG THAY: Xem
+06-player: ok
+07-sau-player: ok
+08-ve-phim: ok
+tap 'Phim' @ 479,1318 -> 'Phim mới 14 ngày'
+KHONG THAY: Quản lý phim
+09-quanly: ok
+KHONG THAY: Dinh May
+10-chon: ok
+tap 'Thêm phim' @ 541,2062 -> 'Thêm phim'
+11-bang-them: ok
+tap 'Nhập chi tiết' @ 379,1996 -> 'Nhập chi tiết'
+12-them-chitiet: ok
+tap 'Thêm phim' @ 541,2062 -> 'Thêm phim'
+tap 'Magnet' @ 324,1538 -> 'Magnet'
+13-magnet: ok
+KHONG THAY: Đang tải
+14-dangtai: ok
+KHONG THAY: Magnet demo
+15-magnet-job: ok
+KHONG THAY: HLS demo
+16-hls-job: ok
+KHONG THAY: Kho
+17-kho-dang-bay: ok
+18-kho: ok
+KHONG THAY: Xem tất cả kho
+19-tatca-kho: ok
+KHONG THAY: vcdn-s29
+20-mot-kho: ok
+KHONG THAY: Server app
+21-server: ok
+KHONG THAY: Công cụ và cài đặt
+22-congcu: ok
+KHONG THAY: Cài đặt
+KHONG THAY: Sáng
+23-sang: ok
+KHONG THAY: Trang chủ
+24-trangchu-sang: ok
+
+--- crash ---
+--------- beginning of main
+--------- beginning of system
+--------- beginning of kernel
