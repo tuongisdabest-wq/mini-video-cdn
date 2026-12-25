@@ -64,10 +64,10 @@ def report_screen(): home(); shot("01-trangchu")
 def films():
     nav("Phim"); time.sleep(3); shot("02-phim")
     adb("shell", "input", "swipe", "500", "1800", "500", "500", "300"); time.sleep(2); shot("03-phim-duoi")
-    tap("Phim bộ", scroll=False) or (adb("shell", "input", "swipe", "500", "500", "500", "1800", "300"), time.sleep(2), tap("Phim bộ"))
+    nav("Trang chủ"); nav("Phim"); tap("Phim bộ", scroll=False)
     shot("04-phim-bo")
     tap("Pho Khong Ngu"); time.sleep(3); shot("05-trang-phim")
-    tap("Xem"); time.sleep(3); at(1170, 300, 1); shot("06-player")
+    tap("Xem"); time.sleep(3); shot("06-player"); time.sleep(5); shot("06b-player-an")
     back(); time.sleep(2); shot("07-sau-player")
     back(); shot("08-ve-phim")
 def manage():
@@ -79,14 +79,18 @@ def queue():
     home(); nav("Đang tải"); shot("14-dangtai")
     tap("Magnet demo"); shot("15-magnet-job"); back()
     tap("HLS demo"); shot("16-hls-job"); back()
+def raw(name): (out / f"{name}.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
 def store():
-    home(); nav("Kho"); shot("17-kho-dang-bay"); time.sleep(5); shot("18-kho")
-    tap("Xem tất cả kho"); shot("19-tatca-kho")
-    n = nodes(); tap("vcdn-s29", scroll=False); shot("20-mot-kho"); back(); back()
-    tap("Server app"); shot("21-server"); back()
-    tap("Công cụ và cài đặt"); shot("22-congcu")
-    tap("Cài đặt"); tap("Sáng"); shot("23-sang"); back(); back(); nav("Trang chủ"); shot("24-trangchu-sang")
-for f in (report_screen, films, manage, add, queue, store):
+    home(); nav("Kho"); shot("17-kho")
+    adb("shell", "input", "tap", "540", "900"); raw("18-kho-dang-bay")
+    tap("Xem tất cả kho"); shot("19-tatca-kho"); at(177, 678, 3); shot("20-mot-kho")
+def server():
+    home(); nav("Kho"); tap("Server app"); shot("21-server")
+def tools():
+    home(); nav("Kho"); tap("Công cụ và cài đặt"); shot("22-congcu")
+    tap("Cài đặt", scroll=False); tap("Sáng", scroll=False); shot("23-sang")
+    home(); shot("24-trangchu-sang"); nav("Phim"); shot("25-phim-sang")
+for f in (report_screen, films, manage, add, queue, store, server, tools):
     if f is not report_screen: home()
     step(f)
 crash = adb("logcat", "-d", "-s", "AndroidRuntime:E")

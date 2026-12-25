@@ -11,4 +11,7 @@ python3 smoke/mock.py > /tmp/mock.log 2>&1 &
 mock=$!
 sleep 2
 python3 smoke/drive.py
+for u in tmdb/movie/550?language=vi-VN tmdbimg/w185/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg tmdbimg/w342/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg tmdbimg/w780/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg; do
+  echo "$u $(curl -s -o /dev/null -w '%{http_code} %{content_type}' "https://tmdb-proxy.tuongisdabest.workers.dev/$u")"
+done > smoke/shots/proxy.txt
 kill $mock
