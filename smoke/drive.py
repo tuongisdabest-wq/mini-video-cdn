@@ -67,7 +67,7 @@ def films():
     nav("Trang chủ"); nav("Phim"); tap("Phim bộ", scroll=False)
     shot("04-phim-bo")
     tap("Pho Khong Ngu"); time.sleep(3); shot("05-trang-phim")
-    tap("Xem"); time.sleep(3); shot("06-player"); time.sleep(5); shot("06b-player-an")
+    tap("Xem"); time.sleep(3); shot("06-player"); time.sleep(5); shot("06b-player-an"); adb("shell", "input", "tap", "600", "400"); time.sleep(.6); (out / "06c-player-nut.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
     back(); time.sleep(2); shot("07-sau-player")
     back(); shot("08-ve-phim")
 def manage():
@@ -82,7 +82,9 @@ def queue():
 def raw(name): (out / f"{name}.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
 def store():
     home(); nav("Kho"); shot("17-kho")
-    adb("shell", "input", "tap", "540", "900"); raw("18-kho-dang-bay")
+    rec = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "5", "--size", "720x1560", "/sdcard/kho.mp4"])
+    time.sleep(1.2); adb("shell", "input", "tap", "540", "900"); rec.wait(timeout=60); time.sleep(1)
+    adb("pull", "/sdcard/kho.mp4", str(out / "kho.mp4"))
     tap("Xem tất cả kho"); shot("19-tatca-kho"); at(177, 678, 3); shot("20-mot-kho")
 def server():
     home(); nav("Kho"); tap("Server app"); shot("21-server")
