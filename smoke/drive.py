@@ -17,7 +17,10 @@ def find(text):
     n = nodes()
     hit = [x for x in n if x[0] == text] or [x for x in n if x[0].startswith(text)]
     return hit[-1] if hit else None
+NAV = {"Tổng quan": 99, "Thư viện": 320, "Hàng đợi": 541, "Server": 761, "Thêm": 981}
 def tap(text, long=False, scroll=True):
+    if not scroll and text in NAV:
+        adb("shell", "input", "tap", str(NAV[text]), "2030"); time.sleep(3); return True
     for i in range(6):
         h = find(text)
         if h:
