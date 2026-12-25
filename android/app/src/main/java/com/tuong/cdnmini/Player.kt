@@ -4,6 +4,9 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
+import android.os.Build
+import android.view.View
+import android.view.Window
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -46,6 +49,19 @@ import kotlinx.coroutines.delay
 private fun clock(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+/** Toàn màn hình: vuốt mép mới hiện thanh hệ thống, chạm thường vẫn tới app. */
+@Suppress("DEPRECATION")
+private fun immerse(window: Window) {
+    // Android 11 trở xuống cần thêm cờ kiểu cũ, nếu không lần chạm đầu bị hệ thống lấy để hiện thanh nút
+    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or
+        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or
+        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        hide(WindowInsetsCompat.Type.systemBars())
+    }
 }
 
 @Composable
@@ -108,8 +124,8 @@ fun PlayerScreen(state: AppState, startId: String) {
         val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         val oldLight = bars?.isAppearanceLightStatusBars ?: false
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        bars?.hide(WindowInsetsCompat.Type.systemBars())
+        @Suppress("DEPRECATION") val oldFlags = window?.decorView?.systemUiVisibility ?: 0
+        window?.let(::immerse)
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val listener = object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) { error = "Không phát được: ${e.errorCodeName}" }
@@ -137,6 +153,7 @@ fun PlayerScreen(state: AppState, startId: String) {
             player.release()
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             window?.attributes = window?.attributes?.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+            @Suppress("DEPRECATION") run { window?.decorView?.systemUiVisibility = oldFlags }
             bars?.show(WindowInsetsCompat.Type.systemBars())
             bars?.isAppearanceLightStatusBars = oldLight
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -146,11 +163,11 @@ fun PlayerScreen(state: AppState, startId: String) {
     val orientation = LocalConfiguration.current.orientation
     LaunchedEffect(orientation, controls, menu, small) {
         delay(350)
-        if (!small) activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView).hide(WindowInsetsCompat.Type.systemBars()) }
+        if (!small) activity?.window?.let(::immerse)
     }
     val navShown = WindowInsets.areNavigationBarsVisible
     LaunchedEffect(navShown) {
-        if (navShown && !small) { delay(2500); activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView).hide(WindowInsetsCompat.Type.systemBars()) } }
+        if (navShown && !small) { delay(2500); activity?.window?.let(::immerse) }
     }
     LaunchedEffect(id, film?.master) {
         val url = film?.master.orEmpty()
