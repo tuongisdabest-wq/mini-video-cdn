@@ -181,6 +181,7 @@ fun FilmsTab(state: AppState) {
             }
         }
     }
+    if (scrolled) StatusScrim()
 }
 
 @Composable
@@ -190,7 +191,6 @@ private fun Action(icon: ImageVector, text: String, color: Color = Color.Unspeci
         Icon(icon, null, Modifier.size(23.dp), tint)
         Text(text, Modifier.padding(top = 4.dp), color = tint, fontSize = 11.sp)
     }
-    if (scrolled) StatusScrim()
 }
 
 /** Trang riêng của một phim hoặc một bộ. */
