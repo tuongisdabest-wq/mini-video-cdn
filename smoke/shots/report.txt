@@ -1,39 +1,38 @@
 00-login: ok
-01-trangchu: APP DA TAT
-tap 'Phim' @ 479,1318 -> 'Phim mới 14 ngày'
+01-trangchu: ok
+nav Phim
 02-phim: ok
 03-phim-duoi: ok
-KHONG THAY: Phim bộ
-KHONG THAY: Phim bộ
+tap 'Phim bộ' @ 153,1481 -> 'Phim bộ'
 04-phim-bo: ok
-KHONG THAY: Pho Khong Ngu
+tap 'Pho Khong Ngu' @ 846,1299 -> 'Pho Khong Ngu'
 05-trang-phim: ok
-KHONG THAY: Xem
+tap 'Xem' @ 578,1045 -> 'Xem tiếp tập 2 · còn 29 giây'
 06-player: ok
 07-sau-player: ok
 08-ve-phim: ok
-tap 'Phim' @ 479,1318 -> 'Phim mới 14 ngày'
-KHONG THAY: Quản lý phim
+nav Phim
+tap 'Quản lý phim' @ 970,228 -> 'Quản lý phim'
 09-quanly: ok
-KHONG THAY: Dinh May
+tap 'Dinh May' @ 487,1674 -> 'Dinh May'
 10-chon: ok
-tap 'Thêm phim' @ 541,2062 -> 'Thêm phim'
+nav +
 11-bang-them: ok
 tap 'Nhập chi tiết' @ 379,1996 -> 'Nhập chi tiết'
 12-them-chitiet: ok
-tap 'Thêm phim' @ 541,2062 -> 'Thêm phim'
+nav +
 tap 'Magnet' @ 324,1538 -> 'Magnet'
 13-magnet: ok
-KHONG THAY: Đang tải
+nav Đang tải
 14-dangtai: ok
-KHONG THAY: Magnet demo
+tap 'Magnet demo' @ 405,628 -> 'Magnet demo'
 15-magnet-job: ok
-KHONG THAY: HLS demo
+tap 'HLS demo' @ 370,932 -> 'HLS demo'
 16-hls-job: ok
-KHONG THAY: Kho
+nav Kho
 17-kho-dang-bay: ok
 18-kho: ok
-KHONG THAY: Xem tất cả kho
+tap 'Xem tất cả kho' @ 382,1562 -> 'Xem tất cả kho'
 19-tatca-kho: ok
 KHONG THAY: vcdn-s29
 20-mot-kho: ok
@@ -44,10 +43,10 @@ KHONG THAY: Công cụ và cài đặt
 KHONG THAY: Cài đặt
 KHONG THAY: Sáng
 23-sang: ok
-KHONG THAY: Trang chủ
+nav Trang chủ
 24-trangchu-sang: ok
 
 --- crash ---
 --------- beginning of main
---------- beginning of system
 --------- beginning of kernel
+--------- beginning of system
