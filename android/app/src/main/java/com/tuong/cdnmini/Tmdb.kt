@@ -130,7 +130,8 @@ fun rememberArt(film: Film?): Art? {
     val type = film.tmdbType.ifEmpty { "movie" }
     val key = "$type/${film.tmdbId}"
     LaunchedEffect(key) {
-        if (key !in artCache) runCatching { tmdbGet("/$key?language=vi-VN") }.onSuccess { d ->
+        if (key !in artCache) runCatching { tmdbGet("/$key?language=vi-VN") }.onFailure { android.util.Log.w("ARTDBG", "loi $key $it") }.onSuccess { d ->
+            android.util.Log.w("ARTDBG", "ok $key poster=" + d.text("poster_path") + " backdrop=" + d.text("backdrop_path"))
             fun image(size: String, path: String) = if (path.isEmpty()) "" else IMAGES + size + path
             artCache[key] = Art(
                 image("w342", d.text("poster_path")), image("w780", d.text("backdrop_path")),

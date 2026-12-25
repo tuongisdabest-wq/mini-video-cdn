@@ -92,8 +92,10 @@ def tools():
     home(); nav("Kho"); tap("Công cụ và cài đặt"); shot("22-congcu")
     tap("Cài đặt", scroll=False); tap("Sáng", scroll=False); shot("23-sang")
     home(); shot("24-trangchu-sang"); nav("Phim"); shot("25-phim-sang")
-for f in (report_screen, films, manage, add, queue, store, server, tools):
-    if f is not report_screen: home()
+def art():
+    home(); nav("Phim"); time.sleep(12); shot("02-phim")
+    report.append("ART:" + adb("logcat", "-d", "-s", "ARTDBG:W"))
+for f in (art,):
     step(f)
 crash = adb("logcat", "-d", "-s", "AndroidRuntime:E")
 (out / "report.txt").write_text("\n".join(report) + "\n\n--- crash ---\n" + crash[-12000:])
