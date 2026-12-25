@@ -2,6 +2,7 @@ package com.tuong.cdnmini
 
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -91,7 +92,7 @@ fun PlayerScreen(state: AppState, startId: String) {
                     player.trackSelectionParameters = builder.build()
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ copyText(context, film.master); state.message = "Đã chép link" }) { Text("Chép link") }
                 OutlinedButton({ player.pause(); state.open(Screen.Subs(film.id)) }) { Text("Sửa sub") }
                 if (film.category != "sensitive") OutlinedButton({ tmdb = true }) { Text("TMDB") }
