@@ -91,7 +91,7 @@ fun Report(state: AppState) {
             Muted("Còn ${size((TOTAL - used).coerceAtLeast(0))} trống · thêm ${size(week)} trong 7 ngày")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Stat(Icons.film, MaterialTheme.colorScheme.onSurface, films.size, "phim sẵn sàng", Modifier.weight(1f)) { state.tab = 1 }
+            Stat(Icons.film, MaterialTheme.colorScheme.onSurface, films.size, "phim", Modifier.weight(1f)) { state.tab = 1 }
             Stat(Icons.down, MaterialTheme.colorScheme.tertiary, running, "đang tải", Modifier.weight(1f)) { state.tab = 2 }
             Stat(Icons.list, Bad, failed, "lỗi 24 giờ", Modifier.weight(1f)) { state.tab = 2 }
         }
