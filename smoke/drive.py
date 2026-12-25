@@ -19,6 +19,8 @@ def find(text):
     n = nodes()
     hit = [x for x in n if x[0] == text] or [x for x in n if x[0].startswith(text)]
     return hit[-1] if hit else None
+NAV = {"Trang chủ": 138, "Phim": 339, "+": 540, "Đang tải": 741, "Kho": 939}
+def nav(name): at(NAV[name], 2075, 3); report.append("nav " + name)
 def tap(text, long=False, scroll=True):
     for i in range(5):
         h = find(text)
@@ -58,9 +60,9 @@ put("watch", f'<string name="s2">8000,20000,{now}</string><string name="b">17000
 put("kho", '<long name="seen" value="300000000000" />')
 def home():
     adb("shell", "am", "force-stop", PKG); start()
-def report_screen(): shot("01-trangchu")
+def report_screen(): home(); shot("01-trangchu")
 def films():
-    tap("Phim", scroll=False); time.sleep(3); shot("02-phim")
+    nav("Phim"); time.sleep(3); shot("02-phim")
     adb("shell", "input", "swipe", "500", "1800", "500", "500", "300"); time.sleep(2); shot("03-phim-duoi")
     tap("Phim bộ", scroll=False) or (adb("shell", "input", "swipe", "500", "500", "500", "1800", "300"), time.sleep(2), tap("Phim bộ"))
     shot("04-phim-bo")
@@ -69,21 +71,21 @@ def films():
     back(); time.sleep(2); shot("07-sau-player")
     back(); shot("08-ve-phim")
 def manage():
-    home(); tap("Phim", scroll=False); tap("Quản lý phim", scroll=False); shot("09-quanly"); tap("Dinh May", long=True); shot("10-chon")
+    home(); nav("Phim"); tap("Quản lý phim", scroll=False); shot("09-quanly"); tap("Dinh May", long=True); shot("10-chon")
 def add():
-    home(); tap("Thêm phim", scroll=False); shot("11-bang-them"); tap("Nhập chi tiết", scroll=False); shot("12-them-chitiet")
-    home(); tap("Thêm phim", scroll=False); tap("Magnet", scroll=False); shot("13-magnet")
+    home(); nav("+"); shot("11-bang-them"); tap("Nhập chi tiết", scroll=False); shot("12-them-chitiet")
+    home(); nav("+"); tap("Magnet", scroll=False); shot("13-magnet")
 def queue():
-    home(); tap("Đang tải", scroll=False); shot("14-dangtai")
+    home(); nav("Đang tải"); shot("14-dangtai")
     tap("Magnet demo"); shot("15-magnet-job"); back()
     tap("HLS demo"); shot("16-hls-job"); back()
 def store():
-    home(); tap("Kho", scroll=False); shot("17-kho-dang-bay"); time.sleep(5); shot("18-kho")
+    home(); nav("Kho"); shot("17-kho-dang-bay"); time.sleep(5); shot("18-kho")
     tap("Xem tất cả kho"); shot("19-tatca-kho")
     n = nodes(); tap("vcdn-s29", scroll=False); shot("20-mot-kho"); back(); back()
     tap("Server app"); shot("21-server"); back()
     tap("Công cụ và cài đặt"); shot("22-congcu")
-    tap("Cài đặt"); tap("Sáng"); shot("23-sang"); back(); back(); tap("Trang chủ", scroll=False); shot("24-trangchu-sang")
+    tap("Cài đặt"); tap("Sáng"); shot("23-sang"); back(); back(); nav("Trang chủ"); shot("24-trangchu-sang")
 for f in (report_screen, films, manage, add, queue, store):
     if f is not report_screen: home()
     step(f)
