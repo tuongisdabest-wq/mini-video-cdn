@@ -15,7 +15,14 @@ jobs:
         with: {distribution: temurin, java-version: "17"}
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: "8.11.1"}
-      - run: gradle -p android :app:assembleDebug --no-daemon
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle -p android :app:assembleDebug --no-daemon 2>&1 | tee build.log || {
+            grep -E "^e: |^ERROR|error:|What went wrong" -A2 build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: cdn-mini-debug
