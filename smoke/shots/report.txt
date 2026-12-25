@@ -1,0 +1,48 @@
+00-login: ok
+01-tongquan: ok
+02-khosite: ok
+03-thuvien: ok
+KHONG THAY: Phim mau A
+04-phat: ok
+KHONG THAY: Sửa sub
+05-sub: ok
+KHONG THAY: Phim mau B
+06-chon: ok
+KHONG THAY: Thao tác
+07-thaotac: ok
+KHONG THAY: Đổi loại
+08-doiloai: ok
+KHONG THAY: Bỏ chọn
+KHONG THAY: Series mau
+09-phimbo: ok
+KHONG THAY: Sub từ zip
+10-zip: ok
+11-hangdoi: ok
+12-magnet-job: ok
+13-hls-job: ok
+14-quyetdinh: ok
+15-server: ok
+KHONG THAY: Sửa
+16-server-sua: ok
+KHONG THAY: Đóng
+17-them: ok
+KHONG THAY: Thêm phim
+18-themphim: ok
+KHONG THAY: Magnet
+KHONG THAY: Dán một hoặc nhiều magnet
+KHONG THAY: Lấy danh sách file
+19-magnet: ok
+KHONG THAY: Tốc độ CDN
+KHONG THAY: Bắt đầu đo
+20-tocdo: ok
+KHONG THAY: HLS Lab
+21-lab: ok
+KHONG THAY: Cài đặt
+22-caidat: ok
+KHONG THAY: Sáng
+23-sang: ok
+
+--- crash ---
+--------- beginning of kernel
+--------- beginning of system
+--------- beginning of main
