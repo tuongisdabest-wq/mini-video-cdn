@@ -22,7 +22,10 @@ def tap(text, long=False, scroll=True):
         h = find(text)
         if h:
             x, y = str(h[1]), str(h[2])
-            adb("shell", "input", "swipe", x, y, x, y, "900" if long else "60"); time.sleep(2); return True
+            report.append(f"tap {text!r} @ {x},{y} -> {h[0]!r}")
+            if long: adb("shell", "input", "swipe", x, y, x, y, "900")
+            else: adb("shell", "input", "tap", x, y)
+            time.sleep(3); return True
         if not scroll: break
         adb("shell", "input", "swipe", "500", "1500", "500", "700", "300"); time.sleep(1)
     report.append("KHONG THAY: " + text); return False
@@ -45,6 +48,9 @@ pathlib.Path("/tmp/session.xml").write_text(prefs)
 adb("shell", "am", "force-stop", PKG); adb("push", "/tmp/session.xml", "/data/local/tmp/session.xml")
 adb("shell", "run-as", PKG, "mkdir", "-p", "shared_prefs"); adb("shell", "run-as", PKG, "cp", "/data/local/tmp/session.xml", "shared_prefs/session.xml")
 start(); shot("01-tongquan")
+report.append("NUT: " + repr(nodes()))
+adb("shell", "uiautomator", "dump", "/sdcard/u.xml"); (out / "ui.xml").write_text(adb("shell", "cat", "/sdcard/u.xml"))
+report.append("SIZE: " + adb("shell", "wm", "size") + adb("shell", "wm", "density"))
 def sites(): tap("3 site"); shot("02-khosite"); back()
 def library():
     tap("Thư viện", scroll=False); shot("03-thuvien")
