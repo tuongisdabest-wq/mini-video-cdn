@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -77,7 +78,7 @@ fun WatchBar(part: Float, modifier: Modifier = Modifier) {
 @Composable
 private fun Shade(top: Boolean = true) {
     val back = MaterialTheme.colorScheme.background
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(if (top) 0x99000000 else 0), .25f to Color.Transparent, .5f to Color.Transparent, 1f to back)))
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to if (!top) Color.Transparent else if (back.luminance() > .5f) back.copy(alpha = .85f) else Color(0x99000000), .25f to Color.Transparent, .5f to Color.Transparent, 1f to back)))
 }
 
 @Composable
