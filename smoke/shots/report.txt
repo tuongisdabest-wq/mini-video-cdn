@@ -1,0 +1,60 @@
+00-login: ok
+01-tongquan: ok
+NUT: [('', 540, 1036), ('', 540, 1036), ('', 540, 1036), ('', 540, 1036), ('', 540, 1036), ('', 540, 1036), ('', 540, 1036), ('Tổng quan', 442, 239), ('', 938, 239), ('+ Thêm', 938, 239), ('', 938, 239), ('', 540, 1160), ('', 540, 523), ('1990,0 GB', 600, 458), ('còn trống, đã dùng 10,0 GB', 620, 546), ('3 site ›', 462, 612), ('', 285, 902), ('Phim sẵn sàng', 208, 814), ('4', 108, 902), ('+4 tuần này', 181, 990), ('', 795, 902), ('Đang chạy', 681, 814), ('2', 618, 902), ('đang xử lý', 681, 990), ('', 285, 1250), ('Đang chờ', 162, 1162), ('1', 108, 1250), ('đang xếp hàng', 207, 1338), ('', 795, 1250), ('Lỗi 24 giờ', 678, 1162), ('1', 618, 1250), ('cần thử lại', 682, 1338), ('', 540, 1684), ('Phim thêm trong 14 ngày', 359, 1510), ('12/12 → hôm nay, 4 phim', 300, 1858), ('', 540, 1973), ('', 540, 2030), ('', 540, 2030), ('', 99, 2030), ('Tổng quan', 0, 0), ('', 99, 2052), ('', 99, 2030), ('', 320, 2030), ('Thư viện', 0, 0), ('', 320, 2052), ('', 320, 2030), ('', 541, 2030), ('Hàng đợi', 0, 0), ('', 541, 2052), ('', 541, 2030), ('', 761, 2030), ('Server', 0, 0), ('', 761, 2052), ('', 761, 2030), ('', 981, 2030), ('Thêm', 0, 0), ('', 981, 2052), ('', 981, 2030), ('', 0, 0)]
+SIZE: Physical size: 1080x2340
+Physical density: 440
+
+tap '3 site' @ 462,612 -> '3 site ›'
+02-khosite: ok
+tap 'Thư viện' @ 0,0 -> 'Thư viện'
+03-thuvien: ok
+KHONG THAY: Phim mau A
+04-phat: ok
+KHONG THAY: Sửa sub
+05-sub: ok
+KHONG THAY: Phim mau B
+06-chon: ok
+KHONG THAY: Thao tác
+07-thaotac: ok
+KHONG THAY: Đổi loại
+08-doiloai: ok
+KHONG THAY: Bỏ chọn
+KHONG THAY: Series mau
+09-phimbo: ok
+KHONG THAY: Sub từ zip
+10-zip: ok
+tap 'Hàng đợi' @ 0,0 -> 'Hàng đợi'
+11-hangdoi: ok
+tap 'Magnet demo' @ 229,1329 -> 'Magnet demo'
+12-magnet-job: ok
+tap 'HLS demo' @ 191,1622 -> 'HLS demo'
+13-hls-job: ok
+tap 'Can hoi' @ 164,1800 -> 'Can hoi'
+14-quyetdinh: ok
+tap 'Server' @ 0,0 -> 'Server'
+15-server: ok
+KHONG THAY: Sửa
+16-server-sua: ok
+KHONG THAY: Đóng
+tap 'Thêm' @ 0,0 -> 'Thêm'
+17-them: ok
+KHONG THAY: Thêm phim
+18-themphim: ok
+KHONG THAY: Magnet
+KHONG THAY: Dán một hoặc nhiều magnet
+KHONG THAY: Lấy danh sách file
+19-magnet: ok
+KHONG THAY: Tốc độ CDN
+KHONG THAY: Bắt đầu đo
+20-tocdo: ok
+KHONG THAY: HLS Lab
+21-lab: ok
+KHONG THAY: Cài đặt
+22-caidat: ok
+KHONG THAY: Sáng
+23-sang: ok
+
+--- crash ---
+--------- beginning of main
+--------- beginning of system
+--------- beginning of kernel
