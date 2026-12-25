@@ -53,7 +53,8 @@ private fun addedToday(f: Film) = runCatching { Instant.parse(f.addedAt).atZone(
 fun Cover(state: AppState, film: Film, name: String, image: String, modifier: Modifier) {
     Box(modifier) {
         Thumb(state, film, name, Modifier.fillMaxSize())
-        if (image.isNotEmpty()) AsyncImage(image, null, Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+        if (image.isNotEmpty()) AsyncImage(image, null, Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop,
+            onSuccess = { android.util.Log.w("ARTDBG", "anh ok $image") }, onError = { android.util.Log.w("ARTDBG", "anh loi $image ${it.result.throwable}") })
     }
 }
 

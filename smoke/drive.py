@@ -93,7 +93,7 @@ def tools():
     tap("Cài đặt", scroll=False); tap("Sáng", scroll=False); shot("23-sang")
     home(); shot("24-trangchu-sang"); nav("Phim"); shot("25-phim-sang")
 def art():
-    home(); nav("Phim"); time.sleep(12); shot("02-phim")
+    home(); nav("Phim"); time.sleep(25)
     report.append("ART:" + adb("logcat", "-d", "-s", "ARTDBG:W"))
 for f in (art,):
     step(f)
