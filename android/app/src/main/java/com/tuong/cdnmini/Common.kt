@@ -35,6 +35,10 @@ fun stateColor(state: String) = when (state) {
 fun Muted(text: String, modifier: Modifier = Modifier) =
     Text(text, modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
 
+/** Dải mờ sau thanh trạng thái để chữ cuộn lên không đè vào đồng hồ. */
+@Composable
+fun StatusScrim() = Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = .92f)).statusBarsPadding())
+
 @Composable
 fun H2(text: String, modifier: Modifier = Modifier) = Text(text, modifier, fontSize = 17.sp, fontWeight = FontWeight.Bold)
 

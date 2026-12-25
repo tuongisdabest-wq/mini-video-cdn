@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -138,6 +139,12 @@ fun PlayerScreen(state: AppState, startId: String) {
             bars?.isAppearanceLightStatusBars = oldLight
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+    }
+    // xoay máy hoặc chạm có thể làm thanh hệ thống hiện lại, nên ẩn lại
+    val orientation = LocalConfiguration.current.orientation
+    LaunchedEffect(orientation, controls, menu, small) {
+        delay(350)
+        if (!small) activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView).hide(WindowInsetsCompat.Type.systemBars()) }
     }
     LaunchedEffect(id, film?.master) {
         val url = film?.master.orEmpty()
