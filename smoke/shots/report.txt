@@ -1,0 +1,29 @@
+00-login: ok
+01-trangchu: ok
+tap 'Phim' @ 153,1482 -> 'Phim bộ'
+02-phim: ok
+KHONG THAY: Đang tải
+03-dangtai: ok
+KHONG THAY: Kho
+04-kho: ok
+KHONG THAY: Thêm phim
+05-bang-them: ok
+KHONG THAY: Nhập chi tiết
+KHONG THAY: Dán link, mỗi link một dòng
+06-them-phim: ok
+KHONG THAY: Tùy chọn thêm
+07-tuy-chon: ok
+tap 'Phim' @ 153,1482 -> 'Phim bộ'
+tap 'The Great Flood' @ 422,680 -> 'The Great Flood'
+08-trang-phim: ok
+tap 'TMDB' @ 572,1274 -> 'TMDB'
+09-gan-tmdb: ok
+tap 'Xem ngay' @ 334,888 -> 'Xem ngay'
+KHONG THAY: Kho
+KHONG THAY: Server app
+11-server: ok
+
+--- crash ---
+--------- beginning of system
+--------- beginning of main
+--------- beginning of kernel

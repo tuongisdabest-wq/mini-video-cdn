@@ -1,0 +1,4 @@
+tmdb/movie/550?language=vi-VN 200 application/json
+tmdbimg/w185/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg 200 image/jpeg
+tmdbimg/w342/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg 200 image/jpeg
+tmdbimg/w780/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg 200 image/jpeg
