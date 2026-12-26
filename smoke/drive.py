@@ -45,7 +45,7 @@ def start(): adb("shell", "am", "start", "-n", PKG + "/.MainActivity"); time.sle
 def step(f):
     try: f()
     except Exception as e: report.append(f"LOI SCRIPT: {e}")
-adb("install", "-r", "android/app/build/outputs/apk/debug/app-debug.apk")
+adb("install", "-r", "android/app/build/outputs/apk/release/app-release.apk")
 adb("logcat", "-c")
 start(); shot("00-login")
 HEAD = '<?xml version="1.0" encoding="utf-8"?><map>'
@@ -60,42 +60,28 @@ put("watch", f'<string name="s2">8000,20000,{now}</string><string name="b">17000
 put("kho", '<long name="seen" value="300000000000" />')
 def home():
     adb("shell", "am", "force-stop", PKG); start()
-def report_screen(): home(); shot("01-trangchu")
-def films():
-    nav("Phim"); time.sleep(3); shot("02-phim")
-    adb("shell", "input", "swipe", "500", "1800", "500", "500", "300"); time.sleep(2); shot("03-phim-duoi")
-    nav("Trang chủ"); nav("Phim"); tap("Phim bộ", scroll=False)
-    shot("04-phim-bo")
-    tap("Pho Khong Ngu"); time.sleep(3); shot("05-trang-phim")
-    tap("Xem"); time.sleep(3); shot("06-player"); time.sleep(5); shot("06b-player-an"); adb("shell", "input", "tap", "600", "400"); time.sleep(1.5); (out / "06c-player-nut.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout); time.sleep(5); adb("shell", "input", "tap", "600", "400"); report.append("NUT PLAYER: " + repr(nodes())); (out / "06d-player-nut2.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
-    back(); time.sleep(2); shot("07-sau-player")
-    back(); shot("08-ve-phim")
-def manage():
-    home(); nav("Phim"); tap("Quản lý phim", scroll=False); shot("09-quanly"); tap("Dinh May", long=True); shot("10-chon")
-def add():
-    home(); nav("+"); shot("11-bang-them"); tap("Nhập chi tiết", scroll=False); shot("12-them-chitiet")
-    home(); nav("+"); tap("Magnet", scroll=False); shot("13-magnet")
-def queue():
-    home(); nav("Đang tải"); shot("14-dangtai")
-    tap("Magnet demo"); shot("15-magnet-job"); back()
-    tap("HLS demo"); shot("16-hls-job"); back()
 def raw(name): (out / f"{name}.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
-def store():
-    home(); nav("Kho"); shot("17-kho")
-    rec = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "5", "--size", "720x1560", "/sdcard/kho.mp4"])
-    time.sleep(1.2); adb("shell", "input", "tap", "540", "900"); rec.wait(timeout=60); time.sleep(1)
-    adb("pull", "/sdcard/kho.mp4", str(out / "kho.mp4"))
-    tap("Xem tất cả kho"); shot("19-tatca-kho"); at(177, 678, 3); shot("20-mot-kho")
+def main_screens():
+    home(); time.sleep(8); shot("01-trangchu")
+    tap("Phim", scroll=False); time.sleep(8); shot("02-phim")
+    tap("Đang tải", scroll=False); shot("03-dangtai")
+    tap("Kho", scroll=False); shot("04-kho")
+def add():
+    home(); tap("Thêm phim", scroll=False); shot("05-bang-them"); tap("Nhập chi tiết", scroll=False)
+    tap("Dán link, mỗi link một dòng", scroll=False)
+    adb("shell", "input", "text", "https://a.com/The.Great.Flood.2025.1080p.mkv"); adb("shell", "input", "keyevent", "66"); time.sleep(2)
+    adb("shell", "input", "text", "https://drive.google.com/file/d/1aB9xQabcdefgh/view"); adb("shell", "input", "keyevent", "66"); time.sleep(2)
+    back(); shot("06-them-phim")
+    tap("Tùy chọn thêm"); adb("shell", "input", "swipe", "500", "1500", "500", "700", "300"); time.sleep(2); shot("07-tuy-chon")
+def tmdb():
+    home(); tap("Phim", scroll=False); time.sleep(3); tap("The Great Flood"); shot("08-trang-phim")
+    tap("TMDB", scroll=False); time.sleep(20); shot("09-gan-tmdb")
+    back(); back()
+def player():
+    home(); time.sleep(3); tap("Xem ngay", scroll=False); time.sleep(5); raw("10-player"); back()
 def server():
-    home(); nav("Kho"); tap("Server app"); shot("21-server")
-def tools():
-    home(); nav("Kho"); tap("Công cụ và cài đặt"); shot("22-congcu")
-    tap("Cài đặt", scroll=False); tap("Sáng", scroll=False); shot("23-sang")
-    home(); shot("24-trangchu-sang"); nav("Phim"); shot("25-phim-sang")
-def art():
-    home(); nav("Phim"); time.sleep(25)
-    report.append("ART:" + adb("logcat", "-d", "-s", "ARTDBG:W"))
-for f in (art,):
+    home(); tap("Kho", scroll=False); tap("Server app"); shot("11-server")
+for f in (main_screens, add, tmdb, player, server):
     step(f)
 crash = adb("logcat", "-d", "-s", "AndroidRuntime:E")
 (out / "report.txt").write_text("\n".join(report) + "\n\n--- crash ---\n" + crash[-12000:])

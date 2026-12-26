@@ -1,6 +1,10 @@
 package com.tuong.cdnmini
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -138,9 +142,10 @@ fun Picture(url: String, cookie: String, base: String, fallback: String, modifie
     ) {
         Text(fallback.take(1).uppercase(), fontWeight = FontWeight.Bold)
         if (url.isNotEmpty()) {
-            val request = ImageRequest.Builder(context).data(url)
-            if (url.startsWith("$base/")) request.addHeader("Cookie", cookie)
-            AsyncImage(request.build(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            val request = remember(url, cookie) {
+                ImageRequest.Builder(context).data(url).apply { if (url.startsWith("$base/")) addHeader("Cookie", cookie) }.build()
+            }
+            AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
     }
 }
@@ -148,3 +153,20 @@ fun Picture(url: String, cookie: String, base: String, fallback: String, modifie
 @Composable
 fun Thumb(state: AppState, film: Film?, name: String, modifier: Modifier = Modifier.size(96.dp, 58.dp)) =
     Picture(film?.thumb?.takeIf { it.isNotEmpty() }?.let(state.api::absolute) ?: "", state.api.cookie, state.api.base, name, modifier)
+
+/** Tiến độ vẽ thành dải phim: khung xong màu ngọc, khung đang chạy màu cam. */
+@Composable
+fun FilmStrip(part: Float, modifier: Modifier = Modifier, frames: Int = 18, running: Boolean = true) {
+    val idle = MaterialTheme.colorScheme.surfaceVariant
+    val done = MaterialTheme.colorScheme.tertiary
+    val now = MaterialTheme.colorScheme.primary
+    Canvas(modifier.fillMaxWidth().height(22.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFF07090C))) {
+        val gap = 3.dp.toPx()
+        val w = (size.width - gap * (frames + 1)) / frames
+        val full = (part.coerceIn(0f, 1f) * frames).toInt()
+        for (i in 0 until frames) drawRoundRect(
+            if (i < full) done else if (running && i == full) now else idle,
+            Offset(gap + i * (w + gap), 4.dp.toPx()), Size(w, size.height - 8.dp.toPx()), CornerRadius(2.dp.toPx()),
+        )
+    }
+}

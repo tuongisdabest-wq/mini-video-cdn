@@ -48,8 +48,9 @@ class Api(context: Context) {
     /** Địa chỉ ảnh đầy đủ; cookie chỉ gửi cho chính dashboard. */
     fun absolute(path: String) = if (path.startsWith("/")) base + path else path
 
-    suspend fun get(path: String) = JSONObject(request("GET", path, null))
-    suspend fun getArray(path: String) = JSONArray(request("GET", path, null))
+    // Phân tích JSON ngoài luồng giao diện: thư viện lớn mà parse trên Main thì vuốt bị khựng.
+    suspend fun get(path: String): JSONObject = request("GET", path, null).let { withContext(Dispatchers.Default) { JSONObject(it) } }
+    suspend fun getArray(path: String): JSONArray = request("GET", path, null).let { withContext(Dispatchers.Default) { JSONArray(it) } }
     suspend fun post(path: String, body: JSONObject = JSONObject()) = JSONObject(request("POST", path, body))
     suspend fun delete(path: String) = JSONObject(request("DELETE", path, null))
 

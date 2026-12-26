@@ -31,11 +31,11 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /** Một đầu phim trên kệ: phim lẻ, hoặc cả bộ/album. */
-private class Entry(val items: List<Film>) {
+class Entry(val items: List<Film>) {
     val newest = items.maxBy { it.addedAt }
     val cover = items.firstOrNull { it.cover } ?: items.minWith(episodeOrder)
     val group get() = items[0].group
-    val name get() = group?.name ?: items[0].title
+    val name = items[0].group?.name ?: displayName(items[0].title)
     val key get() = group?.id ?: items[0].id
     val note get() = when {
         group == null -> items[0].year.ifEmpty { duration(items[0].duration) }
@@ -44,7 +44,7 @@ private class Entry(val items: List<Film>) {
     }
 }
 
-private fun entries(films: List<Film>) = films.groupBy { it.group?.id ?: it.id }.values.map(::Entry).sortedByDescending { it.newest.addedAt }
+fun entries(films: List<Film>) = films.groupBy { it.group?.id ?: it.id }.values.map(::Entry).sortedByDescending { it.newest.addedAt }
 
 private fun addedToday(f: Film) = runCatching { Instant.parse(f.addedAt).atZone(ZoneId.systemDefault()).toLocalDate() == LocalDate.now() }.getOrDefault(false)
 
@@ -53,15 +53,14 @@ private fun addedToday(f: Film) = runCatching { Instant.parse(f.addedAt).atZone(
 fun Cover(state: AppState, film: Film, name: String, image: String, modifier: Modifier) {
     Box(modifier) {
         Thumb(state, film, name, Modifier.fillMaxSize())
-        if (image.isNotEmpty()) AsyncImage(image, null, Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop,
-            onSuccess = { android.util.Log.w("ARTDBG", "anh ok $image") }, onError = { android.util.Log.w("ARTDBG", "anh loi $image ${it.result.throwable}") })
+        if (image.isNotEmpty()) AsyncImage(image, null, Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
     }
 }
 
 @Composable
 private fun PosterCard(state: AppState, entry: Entry, width: Dp = 108.dp) {
     val art = rememberArt(entry.cover)
-    Column(Modifier.width(width).clickable { state.open(Screen.Detail(entry.cover.id)) }) {
+    Column((if (width == Dp.Unspecified) Modifier.fillMaxWidth() else Modifier.width(width)).clickable { state.open(Screen.Detail(entry.cover.id)) }) {
         Cover(state, entry.cover, entry.name, art?.poster ?: "", Modifier.fillMaxWidth().aspectRatio(.69f))
         Text(entry.name, Modifier.padding(top = 6.dp), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Muted(entry.note)
@@ -82,31 +81,35 @@ private fun Shade(top: Boolean = true) {
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to if (!top) Color.Transparent else if (back.luminance() > .5f) back.copy(alpha = .85f) else Color(0x99000000), .25f to Color.Transparent, .5f to Color.Transparent, 1f to back)))
 }
 
+/** Thẻ phim mới nhất ở Trang chủ. */
 @Composable
-private fun Hero(state: AppState, entry: Entry) {
+fun Hero(state: AppState, entry: Entry) {
     val film = entry.cover
     val art = rememberArt(film)
-    val watch = Watch(LocalContext.current)
-    Box(Modifier.fillMaxWidth().height(390.dp)) {
+    val context = LocalContext.current
+    Box(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(22.dp)).clickable { state.open(Screen.Detail(film.id)) }) {
         Cover(state, film, entry.name, art?.backdrop ?: "", Modifier.fillMaxSize())
-        Shade()
-        Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
-            Text(if (addedToday(entry.newest)) "MỚI THÊM HÔM NAY" else "MỚI THÊM", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Text(entry.name, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Muted(listOf(film.year, if (entry.group == null) duration(film.duration) else entry.note, film.renditions.firstOrNull() ?: "").filter { it.isNotEmpty() }.joinToString(" · "))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.3f to Color.Transparent, 1f to Color(0xE60E1116))))
+        Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+            Text(entry.name, color = Color.White, fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOf(if (addedToday(entry.newest)) "Mới thêm hôm nay" else "Mới thêm", film.year, if (entry.group == null) duration(film.duration) else entry.note)
+                    .filter { it.isNotEmpty() }.joinToString(", "),
+                color = Color(0xFFD5DEE6), fontSize = 12.5.sp,
+            )
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button({ state.open(Screen.Play(if (entry.group == null) film.id else watch.next(entry.items.sortedWith(episodeOrder)).id)) }, shape = RoundedCornerShape(14.dp)) {
+                Button({ state.open(Screen.Play(if (entry.group == null) film.id else Watch(context).next(entry.items.sortedWith(episodeOrder)).id)) }, shape = RoundedCornerShape(14.dp)) {
                     Icon(Icons.play, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Xem ngay", fontWeight = FontWeight.Bold)
                 }
                 FilledTonalButton({ state.open(Screen.Detail(film.id)) }, shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface)) { Text("Chi tiết") }
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0x33FFFFFF), contentColor = Color.White)) { Text("Chi tiết") }
             }
         }
     }
 }
 
 @Composable
-private fun Shelf(state: AppState, title: String, list: List<Entry>) {
+fun Shelf(state: AppState, title: String, list: List<Entry>) {
     if (list.isEmpty()) return
     H2(title, Modifier.padding(start = 20.dp, top = 18.dp, bottom = 10.dp))
     LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
@@ -116,45 +119,34 @@ private fun Shelf(state: AppState, title: String, list: List<Entry>) {
 
 @Composable
 fun FilmsTab(state: AppState) {
-    val watch = Watch(LocalContext.current)
+    val context = LocalContext.current
+    val watch = remember { Watch(context) }
     val filter = state.filmFilter
-    val films = state.films.filter {
-        when (filter) {
-            "sensitive" -> it.category == "sensitive"
-            "series" -> it.category != "sensitive" && it.group?.type == "series"
-            "" -> it.category != "sensitive"
-            else -> it.category == filter
+    // chỉ lọc và gom lại khi thư viện hoặc bộ lọc đổi
+    val films = remember(state.films, filter) {
+        state.films.filter {
+            when (filter) {
+                "sensitive" -> it.category == "sensitive"
+                "series" -> it.category != "sensitive" && it.group?.type == "series"
+                "" -> it.category != "sensitive"
+                else -> it.category == filter
+            }
         }
     }
-    val all = entries(films)
+    val all = remember(films) { entries(films) }
     val continuing = films.mapNotNull { f -> watch.get(f.id)?.takeIf { it.started }?.let { f to it } }.sortedByDescending { it.second.at }.take(10)
 
-    val list = rememberLazyListState()
-    val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 200 } }
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 16.dp)) {
-        item {
-            Box {
-                if (all.isNotEmpty()) Hero(state, all.first()) else Spacer(Modifier.height(110.dp))
-                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f)) {
-                        Text("mini", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
-                        Text("cdn", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-                    }
-                    CircleButton(Icons.search, "Tìm phim") { state.open(Screen.Manage()) }
-                    Spacer(Modifier.width(8.dp))
-                    CircleButton(Icons.list, "Quản lý phim") { state.open(Screen.Manage()) }
-                }
-            }
-        }
-        item {
-            Box(Modifier.padding(horizontal = 20.dp)) {
-                Chips(linkedMapOf("" to "Tất cả", "long" to "Phim dài", "series" to "Phim bộ", "normal" to "Thường", "sensitive" to "0001"), filter) { state.filmFilter = it }
-            }
-        }
-        if (all.isEmpty()) item { Muted(if (state.loaded) "Chưa có phim nào ở mục này." else "Đang tải thư viện…", Modifier.padding(20.dp)) }
+    Page("Phim", actions = {
+        CircleButton(Icons.search, "Tìm phim") { state.open(Screen.Manage()) }
+        Spacer(Modifier.width(8.dp))
+        CircleButton(Icons.list, "Quản lý phim") { state.open(Screen.Manage()) }
+    }) {
+        Chips(linkedMapOf("" to "Tất cả", "long" to "Phim dài", "series" to "Phim bộ", "normal" to "Thường", "sensitive" to "0001"), filter) { state.filmFilter = it }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
+            if (all.isEmpty()) item { Muted(if (state.loaded) "Chưa có phim nào ở mục này." else "Đang tải thư viện…", Modifier.padding(vertical = 20.dp)) }
         if (continuing.isNotEmpty()) item {
-            H2("Xem tiếp", Modifier.padding(start = 20.dp, top = 18.dp, bottom = 10.dp))
-            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            H2("Xem tiếp", Modifier.padding(top = 6.dp, bottom = 10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(continuing, key = { it.first.id }) { (f, seen) ->
                     Column(Modifier.width(200.dp).clickable { state.open(Screen.Play(f.id)) }) {
                         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
@@ -170,20 +162,14 @@ fun FilmsTab(state: AppState) {
                 }
             }
         }
-        if (filter.isEmpty()) {
-            item { Shelf(state, "Mới thêm", all) }
-            item { Shelf(state, "Phim bộ", all.filter { it.group?.type == "series" }) }
-            item { Shelf(state, "Điện ảnh", all.filter { it.items[0].movie }) }
-        } else {
-            items(all.chunked(3), key = { it.first().key }) { row ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                    row.forEach { Box(Modifier.weight(1f)) { PosterCard(state, it, 130.dp) } }
+            items(all.chunked(3), key = { it.first().key }, contentType = { "row" }) { row ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { Box(Modifier.weight(1f)) { PosterCard(state, it, Dp.Unspecified) } }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
     }
-    if (scrolled) StatusScrim()
 }
 
 @Composable

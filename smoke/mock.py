@@ -7,7 +7,7 @@ def film(title, h, **kw):
             "master": B + "/hls/master.m3u8", "site": 2, "added_at": iso(h), "muxed": True, **kw}
 g = {"id": "series-mau", "name": "Pho Khong Ngu", "type": "series"}
 def pic(n): return {"thumb": B + f"/hls/t{n}.jpg"}
-videos = {"a": film("Ben Cang Chieu", 2, movie=True, year="2026", tmdb={"id": 550, "type": "movie"}, **pic(1)), "b": film("Dinh May", 30, category="long", movie=True, year="2025", **pic(2)),
+videos = {"f": film("The.Great.Flood.2025.1080p.NF.WEB-DL", 1, movie=True, **pic(4)), "a": film("Ben Cang Chieu", 2, movie=True, year="2026", tmdb={"id": 550, "type": "movie"}, **pic(1)), "b": film("Dinh May", 30, category="long", movie=True, year="2025", **pic(2)),
           "c": film("Rung Lang", 80, movie=True, year="2025", **pic(3)), "d": film("Cat Do", 120, movie=True, year="2026", **pic(4)),
           "s1": film("Ca truc dau", 50, group=g, season=1, episode=1, **pic(5)), "s2": film("Ben so 9", 51, group=g, season=1, episode=2, **pic(6)),
           "s3": film("Mat song", 52, group=g, season=1, episode=3, **pic(2))}

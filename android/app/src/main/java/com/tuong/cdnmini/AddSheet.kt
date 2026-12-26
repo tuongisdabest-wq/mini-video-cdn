@@ -53,7 +53,7 @@ fun AddSheet(state: AppState, magnet: MagnetState, close: () -> Unit) {
                 trailingIcon = {
                     TextButton({
                         val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
-                        clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.let { text = it.toString() }
+                        clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.let { text = appendLinks(text, it.toString()).first }
                     }) { Text("Dán") }
                 },
             )

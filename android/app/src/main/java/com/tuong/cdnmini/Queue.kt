@@ -73,49 +73,38 @@ fun QueueTab(state: AppState) {
     val list = state.jobs.filter { filter == "all" || it.state == filter || (filter == "bad" && it.state == "cancel") }
     val active = list.filter { it.state == "run" || it.state == "ask" || it.state == "wait" }.sortedBy { listOf("run", "ask", "wait").indexOf(it.state) }
     val past = list - active.toSet()
+    // tra phim của job bằng bảng dựng sẵn, không dò cả kho cho từng dòng
+    val index = remember(state.films) { HashMap<String, Film>().apply { state.films.forEach { put(it.title, it); put(it.id, it) } } }
+    fun filmOf(job: Job) = index[job.videoId] ?: index[job.title]
     Page("Đang tải") {
         Muted("${state.jobs.count { it.state == "run" }} đang chạy · ${state.jobs.count { it.state == "wait" }} đang chờ")
         Spacer(Modifier.height(8.dp))
         Chips(linkedMapOf("all" to "Tất cả", "run" to "Đang chạy", "wait" to "Đang chờ", "ask" to "Cần chọn", "bad" to "Lỗi", "ok" to "Xong"), filter) { filter = it }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
             if (list.isEmpty()) item { Muted("Chưa có job nào.") }
-            items(active, key = { it.id }) { job -> JobCard(state, job) }
+            items(active, key = { it.id }, contentType = { "job" }) { job -> JobCard(state, job, filmOf(job)) }
             if (past.isNotEmpty()) item { H2("Đã xong", Modifier.padding(top = 10.dp)) }
-            items(past, key = { it.id }) { job -> PastRow(state, job) }
+            items(past, key = { it.id }, contentType = { "past" }) { job -> PastRow(state, job, filmOf(job)) }
         }
     }
 }
 
 @Composable
-private fun Ring(part: Float, icon: ImageVector, color: Color) {
-    val shown by animateFloatAsState(part, tween(800), label = "ring")
-    Box(Modifier.size(50.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator({ shown }, Modifier.fillMaxSize(), color = color, strokeWidth = 4.dp, trackColor = MaterialTheme.colorScheme.surfaceVariant, gapSize = 0.dp)
-        Icon(icon, null, Modifier.size(20.dp), color)
-    }
-}
-
-@Composable
-private fun JobCard(state: AppState, job: Job) {
+private fun JobCard(state: AppState, job: Job, film: Film?) {
     val p = state.progress[job.videoId]
-    val magnet = sourceKind(p) == "magnet"
     Panel(Modifier.fillMaxWidth(), { state.open(Screen.JobDetail(job.id)) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Ring(
-                if (job.state == "run") percent(job, p) / 100f else 0f, if (magnet) Icons.magnet else Icons.down,
-                if (job.state == "ask") Warn else if (magnet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
-            )
-            Spacer(Modifier.width(13.dp))
+            Thumb(state, film, job.title, Modifier.size(46.dp, 62.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(job.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                Muted(when (job.state) {
-                    "run" -> "${percent(job, p)}% · ${detailLine(job, p)}"
-                    "ask" -> "Cần bạn chọn"
-                    else -> "Đang chờ · ${ago(job.at)}"
-                })
+                Text(job.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                if (job.state == "ask") Text("Cần bạn chọn cách xử lý", color = MaterialTheme.colorScheme.primary, fontSize = 12.5.sp)
+                else Muted(if (job.state == "run") detailLine(job, p) else "Đang chờ, ${ago(job.at)}")
             }
-            Icon(Icons.right, null, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+            if (job.state == "run") Text("${percent(job, p)}%", Modifier.padding(start = 8.dp), color = MaterialTheme.colorScheme.tertiary, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+            else Icon(Icons.right, null, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if (job.state == "run") FilmStrip(percent(job, p) / 100f, Modifier.padding(top = 12.dp))
         val decision = job.decision
         if (decision != null && decision.text("error").isEmpty() && decision.optBoolean("keep")) {
             Button({ state.act("Đã gửi chạy tiếp từ file đã lưu") { state.api.post("/api/jobs/${job.id}/keep") } }, Modifier.fillMaxWidth().padding(top = 10.dp)) { Text("Giữ nguyên") }
@@ -124,8 +113,7 @@ private fun JobCard(state: AppState, job: Job) {
 }
 
 @Composable
-private fun PastRow(state: AppState, job: Job) {
-    val film = state.film(job)
+private fun PastRow(state: AppState, job: Job, film: Film?) {
     Row(Modifier.fillMaxWidth().clickable { state.open(Screen.JobDetail(job.id)) }, verticalAlignment = Alignment.CenterVertically) {
         Thumb(state, film, job.title, Modifier.size(64.dp, 44.dp))
         Spacer(Modifier.width(12.dp))

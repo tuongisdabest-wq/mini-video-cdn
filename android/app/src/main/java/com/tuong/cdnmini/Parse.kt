@@ -132,3 +132,38 @@ fun pairSubs(files: List<TFile>, episodes: Map<Int, Ep>): Map<Int, List<TFile>> 
     }
     return out.mapValues { (_, l) -> l.sortedBy { if (lang[it] == "vi") 0 else 1 } }
 }
+
+/* ---------- tên file rác -> tên phim để tìm TMDB ---------- */
+
+data class CleanName(val name: String, val year: String)
+
+private val videoExt = rx("\\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|wmv|flv)$")
+private val junkTag = rx("(?<![\\p{L}\\d])(2160p|1440p|1080p|720p|480p|4k|uhd|web[ -]?dl|web[ -]?rip|blu[ -]?ray|bd[ -]?rip|br[ -]?rip|hd[ -]?rip|hdtv|dvd[ -]?rip|remux|x26[45]|h ?26[45]|hevc|10bit|ddp?\\+? ?\\d|aac\\d?|dts|atmos|hdr10?|vietsub|thuyết minh|thuyet minh|amzn|nf web)(?![\\p{L}\\d])")
+private val episodeTag = rx("(?<![\\p{L}\\d])(s\\d{1,2}([ ]?e\\d{1,4})?|season ?\\d{1,2}|mùa ?\\d{1,2}|phần ?\\d{1,2}|tập ?\\d{1,4}|ep(isode)? ?\\d{1,4})(?![\\p{L}\\d])")
+
+/** "The.Great.Flood.2025.1080p.NF.WEB-DL.mkv" -> ("The Great Flood", "2025") */
+fun cleanName(raw: String): CleanName {
+    var t = Normalizer.normalize(raw, Normalizer.Form.NFC).trim().replace(videoExt, "")
+        .replace(Regex("\\[[^\\]]*]"), " ").replace(Regex("[._]+"), " ").replace(Regex("\\s+"), " ").trim()
+    for (tag in listOf(junkTag, episodeTag)) tag.find(t)?.takeIf { it.range.first > 0 }?.let { t = t.substring(0, it.range.first).trim() }
+    var year = ""
+    val latest = java.time.LocalDate.now().year + 1
+    Regex("(?<!\\d)(19\\d\\d|20\\d\\d)(?!\\d)").findAll(t).lastOrNull { it.range.first > 0 && it.value.toInt() <= latest }?.let {
+        year = it.value
+        t = t.substring(0, it.range.first)
+    }
+    t = t.trim().trimEnd('(', '-', '–', ' ', ':').trim()
+    return CleanName(t.ifEmpty { raw.trim() }, year)
+}
+
+/** Tên để hiện: chỉ đổi khi đúng là tên file rác. */
+fun displayName(raw: String): String =
+    if (junkTag.containsMatchIn(raw.replace(Regex("[._]+"), " "))) cleanName(raw).name else raw
+
+/** Thêm link vừa dán vào danh sách, mỗi link một dòng. Trả về (danh sách mới, số link trùng đã bỏ). */
+fun appendLinks(old: String, more: String): Pair<String, Int> {
+    val added = parseLinks(more)
+    if (added.list.isEmpty()) return old to 0
+    val all = parseLinks((parseLinks(old).list + added.list).joinToString("\n"))
+    return all.list.joinToString("\n") to (all.duplicates + added.duplicates)
+}
