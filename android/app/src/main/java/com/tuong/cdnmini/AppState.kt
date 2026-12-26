@@ -46,7 +46,11 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
     var pickTorrent by mutableStateOf(false)    // mở màn Magnet rồi chọn file luôn
 
     /** Job của phim 0001: chỉ hiện trong mục 0001, không thông báo. */
-    fun hidden(job: Job) = job.secretId || film(job)?.category == "sensitive"
+    // dựng sẵn một lần cho mỗi lần thư viện đổi, không dò cả kho cho từng job
+    private val secretNames by derivedStateOf {
+        films.filter { it.category == "sensitive" }.flatMapTo(HashSet()) { listOf(it.id, it.title) }
+    }
+    fun hidden(job: Job) = job.secretId || job.videoId in secretNames || job.title in secretNames
 
     fun open(screen: Screen) { stack.add(screen) }
     fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else tab = 0 }

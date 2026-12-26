@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -38,6 +39,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import kotlinx.coroutines.flow.drop
 import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -144,20 +148,32 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
     BackHandler(state.stack.isNotEmpty() || state.tab != 0) { state.back() }
     var adding by remember { mutableStateOf(false) }
     val screen = state.stack.lastOrNull()
+    val pager = rememberPagerState(initialPage = state.tab) { 4 }
+    val pages = rememberSaveableStateHolder()
+    LaunchedEffect(state.tab) { if (pager.targetPage != state.tab) pager.animateScrollToPage(state.tab) }
+    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.drop(1).collect { state.tab = it } }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).then(if (screen != null) Modifier.navigationBarsPadding().imePadding() else Modifier)) {
                 AnimatedContent(
-                    screen ?: state.tab,
+                    screen,
                     transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
                     label = "screen",
                 ) { target ->
                     Box(Modifier.fillMaxSize()) {
                         when (target) {
-                            0 -> Report(state)
-                            1 -> FilmsTab(state)
-                            2 -> QueueTab(state)
-                            3 -> StoreTab(state)
+                            null -> pages.SaveableStateProvider("tabs") {
+                                HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 3) { page ->
+                                    Box(Modifier.fillMaxSize()) {
+                                        when (page) {
+                                            0 -> Report(state)
+                                            1 -> FilmsTab(state)
+                                            2 -> QueueTab(state)
+                                            else -> StoreTab(state)
+                                        }
+                                    }
+                                }
+                            }
                             Screen.Sites -> Sites(state)
                             is Screen.Detail -> DetailScreen(state, target.id)
                             is Screen.Manage -> Library(state, target.site)
