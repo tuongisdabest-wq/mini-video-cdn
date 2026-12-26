@@ -11,13 +11,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -131,9 +131,7 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, onLogout:
             Box(Modifier.weight(1f).then(if (screen != null) Modifier.navigationBarsPadding().imePadding() else Modifier)) {
                 AnimatedContent(
                     screen ?: state.tab,
-                    transitionSpec = {
-                        (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 24 }) togetherWith fadeOut(tween(120))
-                    },
+                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
                     label = "screen",
                 ) { target ->
                     Box(Modifier.fillMaxSize()) {
@@ -176,27 +174,30 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, onLogout:
 
 @Composable
 private fun BottomBar(tab: Int, select: (Int) -> Unit, add: () -> Unit) {
-    Row(
-        Modifier.navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp).fillMaxWidth().height(66.dp)
-            .clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
-        horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically,
-    ) {
-        @Composable
-        fun item(index: Int, name: String, icon: ImageVector) {
-            val color = if (tab == index) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            Column(Modifier.weight(1f).fillMaxHeight().clickable { select(index) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Icon(icon, null, Modifier.size(23.dp), color)
-                Text(name, color = color, fontSize = 10.5.sp, fontWeight = if (tab == index) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+    Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainer).navigationBarsPadding()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(Modifier.fillMaxWidth().height(70.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            @Composable
+            fun item(index: Int, name: String, icon: ImageVector) {
+                val on = tab == index
+                val color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                Column(Modifier.weight(1f).fillMaxHeight().clickable { select(index) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Box(
+                        Modifier.size(52.dp, 30.dp).clip(RoundedCornerShape(15.dp)).background(if (on) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(icon, null, Modifier.size(22.dp), color) }
+                    Text(name, Modifier.padding(top = 3.dp), color = color, fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                }
             }
-        }
-        item(0, "Trang chủ", Icons.home)
-        item(1, "Phim", Icons.film)
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(48.dp).clip(RoundedCornerShape(17.dp)).background(MaterialTheme.colorScheme.primary).clickable(onClick = add), contentAlignment = Alignment.Center) {
-                Icon(Icons.plus, "Thêm phim", Modifier.size(26.dp), MaterialTheme.colorScheme.onPrimary)
+            item(0, "Trang chủ", Icons.home)
+            item(1, "Phim", Icons.film)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.primary).clickable(onClick = add), contentAlignment = Alignment.Center) {
+                    Icon(Icons.plus, "Thêm phim", Modifier.size(26.dp), MaterialTheme.colorScheme.onPrimary)
+                }
             }
+            item(2, "Đang tải", Icons.down)
+            item(3, "Kho", Icons.box)
         }
-        item(2, "Đang tải", Icons.down)
-        item(3, "Kho", Icons.box)
     }
 }

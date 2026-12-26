@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.Layout
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -68,28 +69,32 @@ fun Report(state: AppState) {
     val running = state.jobs.count { it.state == "run" }
     val failed = state.jobs.count { it.state == "bad" && within(it.at, 86400) }
     val today = LocalDate.now()
+    val shelves = remember(films) { entries(films) }
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Muted("${today.dayOfWeek.getDisplayName(TextStyle.FULL, vi)}, ${today.dayOfMonth}/${today.monthValue}")
-                Text("Báo cáo hôm nay", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+            Row(Modifier.weight(1f)) {
+                Text("mini", fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
+                Text("cdn", fontSize = 27.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
             }
+            CircleButton(Icons.search, "Tìm phim") { state.open(Screen.Manage()) }
+            Spacer(Modifier.width(8.dp))
             CircleButton(Icons.more, "Công cụ") { state.open(Screen.Tools) }
         }
-        Text(
-            when { state.error.isNotEmpty() -> "● Mất kết nối dashboard"; !state.loaded -> "● Đang tải…"; else -> "● Dashboard kết nối tốt" },
+        if (state.error.isNotEmpty() || !state.loaded) Text(
+            if (state.error.isNotEmpty()) "● Mất kết nối dashboard" else "● Đang tải…",
             color = if (state.error.isNotEmpty()) Bad else Good, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
         )
-        Panel(Modifier.fillMaxWidth(), { state.tab = 3 }, 16.dp) {
-            Row { Muted("Dung lượng đã dùng", Modifier.weight(1f)); Text("Mở kho ›", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+        shelves.firstOrNull()?.let { Hero(state, it) }
+        Panel(Modifier.fillMaxWidth(), { state.tab = 3 }, 14.dp) {
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(size(used), fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
-                Muted(" / 2 TB", Modifier.padding(bottom = 7.dp))
+                Text(size(used), fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                Muted(" trên 2 TB", Modifier.weight(1f).padding(bottom = 3.dp))
+                Muted("Còn ${size((TOTAL - used).coerceAtLeast(0))}")
             }
-            LinearProgressIndicator({ (used.toFloat() / TOTAL).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(8.dp).padding(vertical = 1.dp), gapSize = 0.dp, drawStopIndicator = {})
-            Spacer(Modifier.height(8.dp))
-            Muted("Còn ${size((TOTAL - used).coerceAtLeast(0))} trống · thêm ${size(week)} trong 7 ngày")
+            FilmStrip(used.toFloat() / TOTAL, Modifier.padding(top = 10.dp), 20, false)
+            Muted("Thêm ${size(week)} trong 7 ngày", Modifier.padding(top = 8.dp))
         }
+        Bleed { Shelf(state, "Phim bộ", shelves.filter { it.group?.type == "series" }) }
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Stat(Icons.film, MaterialTheme.colorScheme.onSurface, films.size, "phim", Modifier.weight(1f)) { state.tab = 1 }
             Stat(Icons.down, MaterialTheme.colorScheme.tertiary, running, "đang tải", Modifier.weight(1f)) { state.tab = 2 }
@@ -222,21 +227,36 @@ private fun siteColor(status: String) = when (status) {
     "full" -> Bad; "near_limit" -> Orange; "disabled" -> Color(0xFF64748B); else -> Teal
 }
 
+/** Cho kệ phim tràn hết bề ngang, bỏ lề 20dp của trang. */
+@Composable
+private fun Bleed(content: @Composable () -> Unit) {
+    Layout({ Column { content() } }) { m, c ->
+        val extra = 40.dp.roundToPx()
+        val p = m.first().measure(c.copy(minWidth = c.maxWidth + extra, maxWidth = c.maxWidth + extra))
+        layout(c.maxWidth, p.height) { p.place(-extra / 2, 0) }
+    }
+}
+
 /** Tab Kho. */
 @Composable
 fun StoreTab(state: AppState) {
     val used = usedBytes(state)
     fun count(status: String) = state.sites.count { it.status == status }
-    Page("Kho") {
+    Page("Kho", actions = { Muted("${state.sites.size} kho") }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            Muted("${state.sites.size} kho · mỗi thùng trong hình là 50 GB")
-            Spacer(Modifier.height(12.dp))
-            Warehouse(used)
-            Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.Bottom) {
-                Text(size(used), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
-                Muted(" đã chứa", Modifier.weight(1f))
-                Text(size((TOTAL - used).coerceAtLeast(0)), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.tertiary)
-                Muted(" còn trống")
+            Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    Text(size(used), fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
+                    Muted("đã chứa")
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(size((TOTAL - used).coerceAtLeast(0)), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.tertiary)
+                    Muted("còn trống")
+                }
+            }
+            Panel(Modifier.fillMaxWidth().padding(bottom = 10.dp), padding = 10.dp) {
+                Warehouse(used)
+                Muted("Mỗi thùng là 50 GB", Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 val open = state.sites.size - count("near_limit") - count("full") - count("disabled")

@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     paths: ["android/**", ".github/workflows/android.yml"]
+    branches: ["claude/android-app"]
 permissions:
   contents: write
 jobs:
@@ -17,23 +18,32 @@ jobs:
         with: {gradle-version: "8.11.1"}
       - name: Build
         shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: minicdn
         run: |
           set -o pipefail
-          gradle -p android :app:assembleDebug --no-daemon 2>&1 | tee build.log || {
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          fi
+          gradle -p android :app:assembleRelease --no-daemon 2>&1 | tee build.log || {
             grep -E "^e: |^ERROR|error:|What went wrong" -A2 build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           }
+          cp android/app/build/outputs/apk/release/app-release.apk minicdn-1.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: cdn-mini-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: minicdn-1.0
+          path: minicdn-1.0.apk
       - name: Đăng bản release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk cdn-mini.apk
-          if gh release view android-v0.3 >/dev/null 2>&1; then
-            gh release upload android-v0.3 cdn-mini.apk --clobber
+          if gh release view android-v1.0 >/dev/null 2>&1; then
+            gh release upload android-v1.0 minicdn-1.0.apk --clobber
           else
-            gh release create android-v0.3 cdn-mini.apk --target "$GITHUB_SHA" --prerelease --title "minicdn Android 0.3" --notes "Ban thu nghiem (debug): giao dien moi."
+            gh release create android-v1.0 minicdn-1.0.apk --target "$GITHUB_SHA" --title "minicdn Android 1.0" \
+              --notes "Giao dien moi, muot hon, moi link mot the, tu loc ten de tim TMDB."
           fi

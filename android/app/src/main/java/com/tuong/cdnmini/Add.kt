@@ -1,5 +1,16 @@
 package com.tuong.cdnmini
 
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -39,39 +50,77 @@ fun AddScreen(state: AppState, prefill: String) {
         }
     }
 
-    val parsed = parseLinks(text)
-    val links = parsed.list
+    val links = parseLinks(text).list
     val good = links.filter(::validLink)
     val grouped = kind == "series" || kind == "album"
     val oneMovie = !grouped && links.size <= 1
     // nhiều link thì mặc định tự mã hóa để đăng một lần, giống dashboard
     val effective = if (bitrate.isNotEmpty()) "auto" else if (links.size > 1 && reencode == "ask") "auto" else reencode
 
+    var typed by remember { mutableStateOf("") }
+    var removed by remember { mutableIntStateOf(0) }
+    var open by remember { mutableStateOf("") }
+    var more by remember { mutableStateOf(false) }
+    fun take(input: String): Boolean {
+        if (parseLinks(input).list.isEmpty()) return false
+        val (next, dup) = appendLinks(text, input)
+        text = next
+        removed += dup
+        return true
+    }
+    // link mang sẵn từ bảng + cũng tách mỗi link một dòng
+    LaunchedEffect(Unit) { val (next, dup) = appendLinks("", text); if (next.isNotEmpty()) { text = next; removed = dup } }
+
     Page("Thêm phim", state::back) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Choice("Kiểu", linkedMapOf("single" to "Tự nhận diện", "movie" to "Điện ảnh", "video" to "Video thường", "series" to "Phim bộ", "album" to "Album video"), kind) { kind = it }
-            if (grouped) {
-                Field(name, { name = it.take(100) }, if (kind == "series") "Tên bộ phim" else "Tên album")
-                if (kind == "series") Field(season, { season = it.filter(Char::isDigit).take(2) }, "Season (để trống: đọc từ tên file)")
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                typed,
+                // dán (nhiều ký tự cùng lúc) thì nhảy thẳng xuống danh sách; gõ tay thì bấm Xong
+                { v -> if (v.length - typed.length > 8 && take(v)) typed = "" else typed = v },
+                Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
+                placeholder = { Text("Dán link, mỗi link một dòng") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (take(typed)) typed = "" }),
+                trailingIcon = {
+                    Button({
+                        val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+                        val value = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                        if (!take(value)) state.message = "Bộ nhớ tạm không có link"
+                    }, Modifier.padding(end = 6.dp), shape = RoundedCornerShape(12.dp)) { Text("Dán", fontWeight = FontWeight.Bold) }
+                },
+            )
+            if (links.isNotEmpty()) Row {
+                Text("${links.size} link", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                if (removed > 0) Muted("Đã bỏ $removed link trùng")
             }
-            Field(text, { text = it }, "Link nguồn, mỗi dòng một link (tối đa 30)", lines = 3)
-            if (parsed.duplicates > 0) Muted("Đã bỏ ${parsed.duplicates} link trùng")
+            links.forEachIndexed { i, u ->
+                val ok = validLink(u)
+                Panel(Modifier.fillMaxWidth(), { open = if (open == u) "" else u }, 11.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                            Text("${i + 1}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Spacer(Modifier.width(11.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(titles[u]?.takeIf { it.isNotBlank() } ?: linkName(u), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (ok) Muted("${sourceOf(u)}, …${u.takeLast(22)}") else Text("Link sai định dạng", color = Bad, fontSize = 13.sp)
+                        }
+                        TextButton({ text = links.filter { it != u }.joinToString("\n") }) { Text("✕", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                    if (open == u) {
+                        Field(titles[u] ?: "", { titles[u] = it.take(150) }, "Tên (để trống: theo file)")
+                        if (ok && sourceOf(u) in listOf("M3U8", "Link trực tiếp")) Field(referers[u] ?: "", { referers[u] = it }, "Link trang xem (nếu bị từ chối)")
+                    }
+                }
+            }
             if (links.size > 1) Row(verticalAlignment = Alignment.CenterVertically) {
                 Field(common, { common = it }, "Tên chung", Modifier.weight(1f))
                 TextButton({ links.forEachIndexed { i, u -> titles[u] = "${common.trim()} Tập ${i + 1}".trim() } }) { Text("Đặt Tập 1, 2…") }
             }
-            links.forEachIndexed { i, u ->
-                Block("${i + 1}. ${if (validLink(u)) sourceOf(u) else "Link sai định dạng"}") {
-                    Muted("…" + u.takeLast(40))
-                    Field(titles[u] ?: "", { titles[u] = it.take(150) }, "Tên (để trống: theo file)")
-                    if (validLink(u) && sourceOf(u) in listOf("M3U8", "Link trực tiếp")) Field(referers[u] ?: "", { referers[u] = it }, "Link trang xem (nếu bị từ chối)")
-                    TextButton({ text = links.filter { it != u }.joinToString("\n") }) { Text("Xóa link này") }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(noSubs, { noSubs = it }); Text("Bỏ sub có sẵn trong file") }
-            if (oneMovie) Block("Sub mới (tùy chọn)") {
-                OutlinedButton({ pick.launch(arrayOf("*/*")) }) { Text(sub?.name ?: "Chọn file sub") }
-                if (sub != null) { SubForm(options); TextButton({ sub = null }) { Text("Bỏ file") } }
+            Choice("Kiểu", linkedMapOf("single" to "Tự nhận diện", "movie" to "Điện ảnh", "video" to "Video thường", "series" to "Phim bộ", "album" to "Album video"), kind) { kind = it }
+            if (grouped) {
+                Field(name, { name = it.take(100) }, if (kind == "series") "Tên bộ phim" else "Tên album")
+                if (kind == "series") Field(season, { season = it.filter(Char::isDigit).take(2) }, "Season (để trống: đọc từ tên file)")
             }
             if (good.any { sourceOf(it) == "PikPak" }) {
                 val accounts = linkedMapOf("" to "Token trong secret GitHub")
@@ -80,34 +129,54 @@ fun AddScreen(state: AppState, prefill: String) {
             }
             Choice("Loại phim", CATEGORIES, category) { category = it }
             Choice("Cách xử lý", linkedMapOf("auto" to "Cắt nhanh", "slice" to "Cắt song song", "b" to "Mã hóa cách B"), mode) { mode = it }
-            Choice("Bitrate", linkedMapOf("" to "Tối đa 16 Mbps", "1" to "Giữ bitrate gốc"), bitrate) { bitrate = it }
-            Choice("Codec khi mã hóa lại", linkedMapOf("h264" to "H.264", "h265" to "H.265"), codec) { codec = it }
-            Choice("Khi phải mã hóa lại", linkedMapOf("ask" to "Hỏi tôi", "auto" to "Tự mã hóa", "skip" to "Bỏ qua"), effective) { reencode = it }
-            Button(
-                {
-                    val body = obj(
-                        "type" to kind, "name" to name.trim(), "season" to season, "category" to category, "mode" to mode,
-                        "keep_bitrate" to bitrate.isNotEmpty(), "codec" to codec, "on_reencode" to effective, "no_subs" to noSubs,
-                        "links" to arr(good), "titles" to arr(good.map { titles[it]?.trim() ?: "" }),
-                        "referers" to arr(good.map { referers[it]?.trim() ?: "" }), "pikpak" to pikpak,
-                    )
-                    val file = sub.takeIf { oneMovie }
-                    state.act("Đã thêm ${good.size} phim vào hàng đợi") {
-                        if (file != null) body.put("subfile", options.upload(state, file))
-                        try {
-                            state.api.post("/api/movies", body)
-                        } catch (e: ApiError) {
-                            // bỏ các link đã gửi để bấm lại không bị trùng
-                            if (e.sent > 0) text = good.drop(e.sent).joinToString("\n")
-                            throw e
-                        }
-                        state.back()
-                        state.tab = 2
-                    }
-                },
-                Modifier.fillMaxWidth().height(52.dp),
-                enabled = !state.busy && good.isNotEmpty() && links.size <= 30 && (!grouped || slug(name).isNotEmpty()),
-            ) { Text(if (good.isEmpty()) "Thêm phim" else "Thêm ${good.size} phim") }
+            Panel(Modifier.fillMaxWidth(), { more = !more }) {
+                Text("Tùy chọn thêm", fontWeight = FontWeight.Bold)
+                Muted(if (more) "Chạm để thu gọn" else "Phụ đề, bitrate, codec, khi phải mã hóa lại")
+            }
+            if (more) {
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(noSubs, { noSubs = it }); Text("Bỏ sub có sẵn trong file") }
+                if (oneMovie) Block("Sub mới (tùy chọn)") {
+                    OutlinedButton({ pick.launch(arrayOf("*/*")) }) { Text(sub?.name ?: "Chọn file sub") }
+                    if (sub != null) { SubForm(options); TextButton({ sub = null }) { Text("Bỏ file") } }
+                }
+                Choice("Bitrate", linkedMapOf("" to "Tối đa 16 Mbps", "1" to "Giữ bitrate gốc"), bitrate) { bitrate = it }
+                Choice("Codec khi mã hóa lại", linkedMapOf("h264" to "H.264", "h265" to "H.265"), codec) { codec = it }
+                Choice("Khi phải mã hóa lại", linkedMapOf("ask" to "Hỏi tôi", "auto" to "Tự mã hóa", "skip" to "Bỏ qua"), effective) { reencode = it }
+            }
         }
+        Button(
+            {
+                val body = obj(
+                    "type" to kind, "name" to name.trim(), "season" to season, "category" to category, "mode" to mode,
+                    "keep_bitrate" to bitrate.isNotEmpty(), "codec" to codec, "on_reencode" to effective, "no_subs" to noSubs,
+                    "links" to arr(good), "titles" to arr(good.map { titles[it]?.trim() ?: "" }),
+                    "referers" to arr(good.map { referers[it]?.trim() ?: "" }), "pikpak" to pikpak,
+                )
+                val file = sub.takeIf { oneMovie }
+                state.act("Đã thêm ${good.size} phim vào hàng đợi") {
+                    if (file != null) body.put("subfile", options.upload(state, file))
+                    try {
+                        state.api.post("/api/movies", body)
+                    } catch (e: ApiError) {
+                        // bỏ các link đã gửi để bấm lại không bị trùng
+                        if (e.sent > 0) text = good.drop(e.sent).joinToString("\n")
+                        throw e
+                    }
+                    state.back()
+                    state.tab = 2
+                }
+            },
+            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp).height(52.dp),
+            shape = RoundedCornerShape(16.dp),
+            enabled = !state.busy && good.isNotEmpty() && links.size <= 30 && (!grouped || slug(name).isNotEmpty()),
+        ) { Text(if (good.isEmpty()) "Thêm phim" else "Thêm ${good.size} phim") }
     }
+}
+
+/** Tên gợi ý của một link: tên file (đã lọc) hoặc dn của magnet, không có thì tên nguồn. */
+private fun linkName(u: String): String {
+    val raw = if (u.startsWith("magnet:", true)) Regex("[?&]dn=([^&]+)").find(u)?.groupValues?.get(1)
+    else u.substringBefore('?').trimEnd('/').substringAfterLast('/').takeIf { Regex("\\.(mkv|mp4|m4v|avi|mov|webm|ts)$", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+    val name = raw?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+    return if (name.isNullOrBlank()) "Link ${sourceOf(u)}" else cleanName(name).let { if (it.year.isEmpty()) it.name else "${it.name} (${it.year})" }
 }

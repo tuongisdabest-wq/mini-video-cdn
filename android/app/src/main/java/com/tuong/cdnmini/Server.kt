@@ -104,7 +104,7 @@ private fun ServerDialog(state: AppState, t: Title, old: JSONObject?, close: () 
                     Muted("TMDB: ${old.text("vi").ifEmpty { "id ${old.optJSONObject("tmdb")?.optLong("id")}" }}")
                     TextButton({ keep = false }) { Text("Gỡ TMDB") }
                 }
-                TmdbSearch(t.name) { hit = it }
+                TmdbSearch(t.name, old?.optJSONObject("tmdb") == null && t.items.none { it.tmdbId > 0 }) { hit = it }
             }
         },
         confirmButton = {

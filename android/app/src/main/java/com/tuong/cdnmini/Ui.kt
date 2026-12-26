@@ -35,11 +35,11 @@ fun AppTheme(dark: Boolean, content: @Composable () -> Unit) {
         colorScheme = if (dark) darkColorScheme(
             primary = Orange, onPrimary = OnOrange, tertiary = Teal,
             secondaryContainer = Color(0xFF3A2C18), onSecondaryContainer = Color(0xFFFFD9A8),
-            background = Color(0xFF0C0D12), onBackground = Color(0xFFF4F2EE),
-            surface = Color(0xFF0C0D12), onSurface = Color(0xFFF4F2EE), onSurfaceVariant = Color(0xFF9B9AA6),
-            surfaceVariant = Color(0xFF22242E), surfaceContainerLowest = Color(0xFF0C0D12),
-            surfaceContainerLow = Color(0xFF16181F), surfaceContainer = Color(0xFF16181F),
-            surfaceContainerHigh = Color(0xFF1B1D26), surfaceContainerHighest = Color(0xFF1B1D26),
+            background = Color(0xFF0E1116), onBackground = Color(0xFFF3EFE6),
+            surface = Color(0xFF0E1116), onSurface = Color(0xFFF3EFE6), onSurfaceVariant = Color(0xFF9AA0AC),
+            surfaceVariant = Color(0xFF252B36), surfaceContainerLowest = Color(0xFF0E1116),
+            surfaceContainerLow = Color(0xFF181D25), surfaceContainer = Color(0xFF181D25),
+            surfaceContainerHigh = Color(0xFF1E2430), surfaceContainerHighest = Color(0xFF1E2430),
             outline = Color(0xFF4A4D5C), outlineVariant = Color(0xFF2A2C36),
         ) else lightColorScheme(
             primary = Color(0xFFA85D00), onPrimary = Color.White, tertiary = Color(0xFF087F6F),

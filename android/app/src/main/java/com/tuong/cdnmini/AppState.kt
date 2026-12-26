@@ -3,6 +3,8 @@ package com.tuong.cdnmini
 import androidx.compose.runtime.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -58,10 +60,10 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
                 val results = listOf(library.await(), jobList.await(), siteList.await(), pk.await())
                 results.firstNotNullOfOrNull { it.exceptionOrNull() as? Unauthorized }?.let { throw it }
                 library.await().onSuccess { o ->
-                    films = o.optJSONObject("videos").entries().map { (id, v) -> parseFilm(id, v) }.sortedByDescending { it.addedAt }
+                    films = withContext(Dispatchers.Default) { o.optJSONObject("videos").entries().map { (id, v) -> parseFilm(id, v) }.sortedByDescending { it.addedAt } }
                     loaded = true
                 }
-                jobList.await().onSuccess { jobs = it.objects().map(::parseJob) }
+                jobList.await().onSuccess { a -> jobs = withContext(Dispatchers.Default) { a.objects().map(::parseJob) } }
                 siteList.await().onSuccess { sites = it.optJSONArray("sites").objects().map(::parseSite).sortedByDescending { s -> s.site } }
                 pk.await().onSuccess { accounts = it.optJSONArray("accounts").objects().map { a -> PikPak(a.text("id"), a.text("label"), a.text("hint"), a.text("exp")) } }
                 error = results.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { if (it is CancellationException) throw it else it.message ?: "Không tải được" } ?: ""
@@ -75,7 +77,11 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
         val ids = jobs.filter { it.state == "run" }.map { it.videoId }.filter { it.isNotEmpty() }.take(40)
         if (ids.isEmpty()) return
         runCatching { api.get("/api/magnet/progress?ids=" + ids.joinToString(",")) }
-            .onSuccess { progress = it.entries().toMap() }
+            .onSuccess {
+                val next = it.entries().toMap()
+                // JSONObject không so sánh được: chỉ gán khi nội dung đổi để thẻ không vẽ lại vô ích
+                if (next.toString() != progress.toString()) progress = next
+            }
     }
 
     /** Chạy một thao tác ghi, báo kết quả rồi tải lại. */
