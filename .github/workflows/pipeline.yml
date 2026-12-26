@@ -1,5 +1,5 @@
 name: Video pipeline
-run-name: "${{ inputs.action == 'repack' && inputs.sub_ops != '' && 'sub' || inputs.action }}: ${{ inputs.title || inputs.video_id || 'video' }}${{ inputs.video_id != '' && format(' [{0}]', inputs.video_id) || '' }}"
+run-name: "${{ inputs.action == 'repack' && inputs.sub_ops != '' && 'sub' || inputs.action }}: ${{ inputs.category == 'sensitive' && (inputs.video_id || 'video') || inputs.title || inputs.video_id || 'video' }}${{ inputs.video_id != '' && format(' [{0}]', inputs.video_id) || '' }}"
 on:
   workflow_dispatch:
     inputs:
