@@ -98,7 +98,7 @@ fun Report(state: AppState) {
         Bleed { Shelf(state, "Phim bộ", shelves.filter { it.group?.type == "series" }) }
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Stat(Icons.film, MaterialTheme.colorScheme.onSurface, films.size, "phim", Modifier.weight(1f)) { state.tab = 1 }
-            Stat(Icons.down, MaterialTheme.colorScheme.tertiary, running, "đang tải", Modifier.weight(1f)) { state.tab = 2 }
+            Stat(Icons.down, MaterialTheme.colorScheme.tertiary, running, "đang chạy", Modifier.weight(1f)) { state.tab = 2 }
             Stat(Icons.list, Bad, failed, "lỗi 24 giờ", Modifier.weight(1f)) { state.tab = 2 }
         }
         val days = (13 downTo 0).map { today.minusDays(it.toLong()) }
@@ -123,8 +123,8 @@ fun Report(state: AppState) {
             H2("Cần để ý", Modifier.padding(top = 8.dp))
             attention.forEach { job ->
                 Panel(Modifier.fillMaxWidth(), { state.open(Screen.JobDetail(job.id)) }, 13.dp) {
-                    Text(job.title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(if (job.state == "ask") "Chờ bạn chọn" else "Bị lỗi, bấm để xem", color = stateColor(job.state), fontSize = 12.sp)
+                    Text(state.name(job), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(statusText(job), color = stateColor(job.state), fontSize = 12.sp)
                 }
             }
         }

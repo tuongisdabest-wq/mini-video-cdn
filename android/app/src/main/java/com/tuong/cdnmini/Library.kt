@@ -158,7 +158,7 @@ private fun SelectionBar(state: AppState, selected: MutableList<String>, shown: 
                     val ids = films.map { it.id }
                     confirm = "Xóa ${ids.size} phim? Không hoàn tác được." to {
                         done()
-                        state.act("Đã gửi lệnh xóa") { ids.forEach { state.api.delete("/api/movies/$it") } }
+                        state.deleteFilms(ids)
                     }
                 }
             }

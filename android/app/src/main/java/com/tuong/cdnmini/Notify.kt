@@ -76,24 +76,29 @@ class WatchService : Service() {
         val api = Api(applicationContext)
         val prefs = getSharedPreferences("notify", Context.MODE_PRIVATE)
         var failures = 0
+        var empty = 0
         while (api.cookie.isNotEmpty() && failures < 30) {
             try {
-                val jobs = api.getArray("/api/jobs").objects().map(::parseJob)
+                val jobs = api.getArray("/api/jobs").objects().map { parseJob(it).cached(api.store) }
                 val watched = prefs.getStringSet("ids", emptySet()).orEmpty().toMutableSet()
                 jobs.filter { it.active && !it.secretId }.forEach { watched.add(it.id.toString()) }
                 val done = jobs.filter { !it.active && it.id.toString() in watched }
                 if (done.isNotEmpty()) {
                     // phim chuyển sang 0001 sau này vẫn giữ mã cũ: phải hỏi thư viện; không hỏi được thì chưa báo
-                    val secret = api.get("/api/library").optJSONObject("videos").entries()
-                        .filter { it.second.text("category") == "sensitive" }.map { it.first }.toSet()
+                    val library = api.get("/api/library").optJSONObject("videos").entries()
+                    rememberNames(api.store, library.map { parseFilm(it.first, it.second) })
+                    val secret = api.store.getStringSet("secret", emptySet()).orEmpty()
                     done.forEach { job ->
+                        // kiểm kết quả thật trước khi báo; lỗi mạng thì giữ lại để hỏi lần sau
+                        val checked = verify(api, job)
+                        if (!job.secretId && job.videoId !in secret) announce(api, checked)
                         watched.remove(job.id.toString())
-                        if (!job.secretId && job.videoId !in secret) announce(job)
                     }
                 }
                 prefs.edit().putStringSet("ids", watched).apply()
                 failures = 0
-                if (watched.isEmpty()) return
+                // lệnh vừa gửi có thể chưa hiện trong danh sách: hỏi thêm vài lần rồi mới nghỉ
+                if (watched.isEmpty()) { if (++empty > 4) return } else empty = 0
                 val running = jobs.count { it.id.toString() in watched }
                 if (allowed(this)) getSystemService(NotificationManager::class.java).notify(ONGOING, ongoing("Đang xử lý $running phim"))
             } catch (e: CancellationException) {
@@ -107,16 +112,14 @@ class WatchService : Service() {
         }
     }
 
-    private fun announce(job: Job) {
-        val title = when (job.state) {
-            "ok" -> "${job.title} đã sẵn sàng"
-            "bad" -> "${job.title} bị lỗi"
-            "ask" -> "${job.title} cần bạn chọn"
-            else -> return   // đã hủy thì thôi
-        }
-        if (!allowed(this)) return
+    private suspend fun announce(api: Api, job: Job) {
+        if (job.state == "cancel" || !allowed(this)) return
+        val name = jobName(api.store, job)
+        val title = "${statusText(job)}: $name"
+        val step = if (job.state == "bad" && job.real.isEmpty()) failedStep(api, job) else ""
+        val text = if (step.isNotEmpty()) "Lỗi ở bước: $step" else if (job.state == "ok") "Chạm để xem" else "Chạm để mở"
         val note = NotificationCompat.Builder(this, RESULT).setSmallIcon(R.drawable.ic_notify).setContentTitle(title)
-            .setContentText(if (job.state == "ok") "Chạm để xem" else "Chạm để mở").setAutoCancel(true)
+            .setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText("$title\n$text")).setAutoCancel(true)
             .setContentIntent(openApp(this, job.id.toInt(), job.id)).build()
         getSystemService(NotificationManager::class.java).notify(job.id.toString(), 2, note)
     }

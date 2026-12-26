@@ -32,18 +32,18 @@ jobs:
             grep -E "^e: |^ERROR|error:|What went wrong" -A2 build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           }
-          cp android/app/build/outputs/apk/release/app-release.apk minicdn-1.2.apk
+          cp android/app/build/outputs/apk/release/app-release.apk minicdn-1.3.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: minicdn-1.2
-          path: minicdn-1.2.apk
+          name: minicdn-1.3
+          path: minicdn-1.3.apk
       - name: Đăng bản release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view android-v1.2 >/dev/null 2>&1; then
-            gh release upload android-v1.2 minicdn-1.2.apk --clobber
+          if gh release view android-v1.3 >/dev/null 2>&1; then
+            gh release upload android-v1.3 minicdn-1.3.apk --clobber
           else
-            gh release create android-v1.2 minicdn-1.2.apk --target "$GITHUB_SHA" --title "minicdn Android 1.2" \
-              --notes "Vuot ngang chuyen tab, chuyen tab muot hon."
+            gh release create android-v1.3 minicdn-1.3.apk --target "$GITHUB_SHA" --title "minicdn Android 1.3" \
+              --notes "Tick xoa phim, phu de overlay, trang thai va thong bao job dung ket qua."
           fi

@@ -113,6 +113,7 @@ fun SubsScreen(state: AppState, id: String) {
                     if (del.isNotEmpty()) body.put("remove", arr(del))
                     if (add != null) body.put("add", arr(listOf(options.upload(state, add))))
                     state.api.post("/api/subedit", body)
+                    state.sent(id, "sub")
                     state.back()
                 }
             }, Modifier.fillMaxWidth(), enabled = !state.busy && subs != null && (file != null || remove.isNotEmpty())) { Text("Lưu thay đổi") }
@@ -196,6 +197,7 @@ fun ZipScreen(state: AppState, groupId: String) {
                         ok.forEachIndexed { i, m ->
                             try {
                                 state.api.post("/api/subedit", obj("id" to m.film.id, "add" to arr(listOf(options.upload(state, m.file)))))
+                                state.sent(m.film.id, "sub")
                             } catch (e: ApiError) {
                                 throw ApiError("Mới gửi được $i/${ok.size} tập. ${e.message}")
                             }

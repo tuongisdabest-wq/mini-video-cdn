@@ -21,12 +21,13 @@ data class Job(
     val id: Long, val name: String, val status: String, val conclusion: String, val step: String,
     val done: Int, val total: Int, val at: String, val started: String, val ended: String, val url: String,
     val decision: JSONObject?,
+    val real: String = "",   // kết quả thật khi GitHub báo xanh: "" | ok | skip | stopped
 ) {
     /** run | wait | ask | ok | bad | cancel, giống dashboard web. */
     val state: String get() = when {
         decision != null -> "ask"
         status == "in_progress" -> "run"
-        status == "completed" -> if (conclusion == "success") "ok" else if (conclusion == "cancelled") "cancel" else "bad"
+        status == "completed" -> if (conclusion == "success") (if (real == "skip" || real == "stopped") "bad" else "ok") else if (conclusion == "cancelled") "cancel" else "bad"
         else -> "wait"
     }
     val kind: String get() = Regex("^(\\w+):").find(name)?.groupValues?.get(1) ?: ""

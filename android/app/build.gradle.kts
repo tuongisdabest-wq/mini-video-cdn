@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.tuong.cdnmini"
     compileSdk = 35
-    defaultConfig { applicationId = "com.tuong.cdnmini"; minSdk = 26; targetSdk = 35; versionCode = 12; versionName = "1.2" }
+    defaultConfig { applicationId = "com.tuong.cdnmini"; minSdk = 26; targetSdk = 35; versionCode = 13; versionName = "1.3" }
     // Có khoá riêng (đặt qua biến môi trường trên CI) thì ký bằng nó, không thì dùng khoá debug.
     val keystore = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
     signingConfigs {

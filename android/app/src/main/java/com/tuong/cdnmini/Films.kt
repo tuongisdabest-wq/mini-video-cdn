@@ -1,6 +1,8 @@
 package com.tuong.cdnmini
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -57,11 +59,17 @@ fun Cover(state: AppState, film: Film, name: String, image: String, modifier: Mo
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PosterCard(state: AppState, entry: Entry, width: Dp = 108.dp) {
+private fun PosterCard(state: AppState, entry: Entry, width: Dp = 108.dp, checked: Boolean? = null, onHold: (() -> Unit)? = null, onTick: () -> Unit = {}) {
     val art = rememberArt(entry.cover)
-    Column((if (width == Dp.Unspecified) Modifier.fillMaxWidth() else Modifier.width(width)).clickable { state.open(Screen.Detail(entry.cover.id)) }) {
-        Cover(state, entry.cover, entry.name, art?.poster ?: "", Modifier.fillMaxWidth().aspectRatio(.69f))
+    Column((if (width == Dp.Unspecified) Modifier.fillMaxWidth() else Modifier.width(width)).combinedClickable(
+        onClick = { if (checked == null) state.open(Screen.Detail(entry.cover.id)) else onTick() }, onLongClick = onHold,
+    )) {
+        Box {
+            Cover(state, entry.cover, entry.name, art?.poster ?: "", Modifier.fillMaxWidth().aspectRatio(.69f))
+            if (checked != null) Checkbox(checked, { onTick() }, Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xAA000000)))
+        }
         Text(entry.name, Modifier.padding(top = 6.dp), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Muted(entry.note)
     }
@@ -117,6 +125,7 @@ fun Shelf(state: AppState, title: String, list: List<Entry>) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FilmsTab(state: AppState) {
     val context = LocalContext.current
@@ -136,14 +145,24 @@ fun FilmsTab(state: AppState) {
     val all = remember(films) { entries(films) }
     val continuing = films.mapNotNull { f -> watch.get(f.id)?.takeIf { it.started }?.let { f to it } }.sortedByDescending { it.second.at }.take(10)
 
+    var ticking by remember { mutableStateOf(false) }
+    val ticked = remember { mutableStateListOf<String>() }
+    var confirm by remember { mutableStateOf(false) }
+    // chỉ xóa đúng những gì đang thấy: đổi bộ lọc thì bỏ tick
+    LaunchedEffect(filter) { ticked.clear() }
+    val chosen = all.filter { it.key in ticked }
+    fun tick(key: String) { if (key in ticked) ticked.remove(key) else ticked.add(key) }
+
     Page("Phim", actions = {
+        Pill(if (ticking) "Xong" else "Chọn", ticking) { ticking = !ticking; ticked.clear() }
+        Spacer(Modifier.width(8.dp))
         CircleButton(Icons.search, "Tìm phim") { state.open(Screen.Manage()) }
         Spacer(Modifier.width(8.dp))
         CircleButton(Icons.list, "Quản lý phim") { state.open(Screen.Manage()) }
     }) {
         Chips(linkedMapOf("" to "Tất cả", "long" to "Phim dài", "series" to "Phim bộ", "normal" to "Thường", "sensitive" to "0001"), filter) { state.filmFilter = it }
         if (filter == "sensitive") OutlinedButton({ state.open(Screen.HiddenHistory) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Lịch sử tải 0001") }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
             if (all.isEmpty()) item { Muted(if (state.loaded) "Chưa có phim nào ở mục này." else "Đang tải thư viện…", Modifier.padding(vertical = 20.dp)) }
         if (continuing.isNotEmpty()) item {
             H2("Xem tiếp", Modifier.padding(top = 6.dp, bottom = 10.dp))
@@ -165,10 +184,56 @@ fun FilmsTab(state: AppState) {
         }
             items(all.chunked(3), key = { it.first().key }, contentType = { "row" }) { row ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { Box(Modifier.weight(1f)) { PosterCard(state, it, Dp.Unspecified) } }
+                    row.forEach { e ->
+                        Box(Modifier.weight(1f)) {
+                            PosterCard(state, e, Dp.Unspecified, if (ticking) e.key in ticked else null, { ticking = true; tick(e.key) }) { tick(e.key) }
+                        }
+                    }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+        }
+        if (ticking) TickBar(chosen.size, { all.forEach { if (it.key !in ticked) ticked.add(it.key) } }, { ticked.clear() }) { confirm = true }
+    }
+    if (confirm) {
+        val ids = chosen.flatMap { e -> e.items.map { it.id } }
+        val names = chosen.take(5).joinToString("\n") { "• ${it.name}" } + if (chosen.size > 5) "\n… và ${chosen.size - 5} mục khác" else ""
+        Confirm("Xóa ${chosen.size} mục (${ids.size} video) khỏi server? Không hoàn tác được.\n$names", { confirm = false }) {
+            state.deleteFilms(ids); ticked.clear(); ticking = false
+        }
+    }
+}
+
+@Composable
+private fun TickBar(count: Int, all: () -> Unit, none: () -> Unit, delete: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(all) { Text("Chọn hết") }
+        TextButton(none) { Text("Bỏ chọn") }
+        Spacer(Modifier.weight(1f))
+        Button(delete, enabled = count > 0, colors = ButtonDefaults.buttonColors(containerColor = Bad, contentColor = Color.White)) { Text("Xóa ($count)") }
+    }
+}
+
+/** Trạng thái thật của các lệnh đang chạy hoặc vừa xong trên phim này. */
+@Composable
+private fun FilmStatus(state: AppState, films: List<Film>) {
+    val names = films.associateBy { it.id }
+    val jobs = state.jobs.filter { it.videoId in names }.distinctBy { it.videoId to it.kind }
+        .filter { it.active || it.state == "ask" || (it.state == "bad" && recent(it.ended, 86400)) || (it.state == "ok" && it.kind != "add" && recent(it.ended, 900)) }
+    val waiting = state.pending.filter { it.key in names }
+    fun label(id: String) = names[id]?.takeIf { films.size > 1 }?.let { "Tập ${it.episode}: " } ?: ""
+    waiting.entries.take(3).forEach { (id, p) ->
+        Panel(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+            Text("${label(id)}Đã gửi lệnh ${action(p.first).lowercase()}, chờ server nhận", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+        }
+    }
+    jobs.filter { it.videoId !in waiting }.take(3).forEach { job ->
+        Panel(Modifier.fillMaxWidth().padding(top = 10.dp), { state.open(Screen.JobDetail(job.id)) }) {
+            Text(label(job.videoId) + statusText(job), color = if (job.state == "bad") Bad else MaterialTheme.colorScheme.primary,
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (job.state == "run") LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+            else Muted("Chạm để xem chi tiết")
         }
     }
 }
@@ -186,7 +251,11 @@ private fun Action(icon: ImageVector, text: String, color: Color = Color.Unspeci
 @Composable
 fun DetailScreen(state: AppState, id: String) {
     val film = state.films.firstOrNull { it.id == id }
-    if (film == null) { Page("Phim", state::back) { Muted("Phim không còn trong thư viện") }; return }
+    if (film == null) {
+        val gone = state.jobs.firstOrNull { it.videoId == id && it.kind == "delete" }
+        Page("Phim", state::back) { Muted(if (gone?.state == "ok") "Đã xóa phim này khỏi server" else "Phim không còn trong thư viện") }
+        return
+    }
     val context = LocalContext.current
     val watch = Watch(context)
     val episodes = film.group?.let { g -> state.films.filter { it.group?.id == g.id }.sortedWith(episodeOrder) } ?: emptyList()
@@ -195,6 +264,9 @@ fun DetailScreen(state: AppState, id: String) {
     val name = film.group?.name ?: displayName(film.title)
     var tmdb by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    var ticking by remember { mutableStateOf(false) }
+    val ticked = remember { mutableStateListOf<String>() }
+    ticked.removeAll { t -> episodes.none { it.id == t } }
     val seasons = episodes.map { it.season }.distinct()
     var season by remember(film.group?.id) { mutableIntStateOf(target.season) }
     if (season !in seasons && seasons.isNotEmpty()) season = seasons.first()
@@ -238,8 +310,9 @@ fun DetailScreen(state: AppState, id: String) {
                         Action(Icons.tag, "TMDB") { tmdb = true }
                     }
                     Action(Icons.link, "Chép link") { copyText(context, target.master); state.message = "Đã chép link" }
-                    Action(Icons.trash, "Xóa", Bad) { confirm = true }
+                    Action(Icons.trash, "Xóa", Bad) { if (episodes.isEmpty()) confirm = true else { ticking = !ticking; ticked.clear() } }
                 }
+                FilmStatus(state, if (episodes.isEmpty()) listOf(film) else episodes)
                 if (art != null && art.overview.isNotEmpty()) {
                     var open by remember { mutableStateOf(false) }
                     Text(art.overview, Modifier.padding(top = 10.dp).clickable { open = !open }, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -248,12 +321,18 @@ fun DetailScreen(state: AppState, id: String) {
                 if (episodes.isNotEmpty()) {
                     H2("Danh sách tập", Modifier.padding(top = 18.dp, bottom = 6.dp))
                     if (seasons.size > 1) Chips(seasons.associate { "$it" to "Mùa $it" }, "$season") { season = it.toInt() }
+                    if (ticking) TickBar(ticked.size,
+                        { episodes.filter { it.season == season }.forEach { if (it.id !in ticked) ticked.add(it.id) } },
+                        { ticked.clear() }) { confirm = true }
+                    else Pill("Chọn để xóa", false) { ticking = true }
                 }
             }
         }
         items(episodes.filter { it.season == season }, key = { it.id }) { ep ->
             val seen = watch.get(ep.id)
-            Row(Modifier.fillMaxWidth().clickable { state.open(Screen.Play(ep.id)) }.padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            fun tick() { if (ep.id in ticked) ticked.remove(ep.id) else ticked.add(ep.id) }
+            Row(Modifier.fillMaxWidth().clickable { if (ticking) tick() else state.open(Screen.Play(ep.id)) }.padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (ticking) Checkbox(ep.id in ticked, { tick() })
                 Box(Modifier.size(112.dp, 66.dp)) {
                     Thumb(state, ep, ep.title, Modifier.fillMaxSize())
                     if (seen != null && seen.position > 0) WatchBar(if (seen.finished) 1f else seen.part, Modifier.align(Alignment.BottomCenter).padding(6.dp))
@@ -278,11 +357,10 @@ fun DetailScreen(state: AppState, id: String) {
     if (scrolled) StatusScrim()
     if (tmdb) TmdbDialog(state, listOf(film), { tmdb = false }) {}
     if (confirm) {
-        val what = if (episodes.isEmpty()) "Xóa phim \"${film.title}\"?" else "Xóa \"${target.title}\" (một video trong bộ)?"
-        Confirm("$what Không hoàn tác được.", { confirm = false }) {
-            val gone = if (episodes.isEmpty()) film.id else target.id
-            state.act("Đã gửi lệnh xóa") { state.api.delete("/api/movies/$gone") }
-            state.back()
-        }
+        val ids = if (episodes.isEmpty()) listOf(film.id) else ticked.toList()
+        val what = if (episodes.isEmpty()) "Xóa phim \"${film.title}\" khỏi server?" else
+            "Xóa ${ids.size} video của \"$name\" khỏi server?\nTập " + episodes.filter { it.id in ids }.joinToString(", ") { "${it.episode}" }
+        // ở lại trang để thấy trạng thái xóa
+        Confirm("$what\nKhông hoàn tác được.", { confirm = false }) { state.deleteFilms(ids); ticked.clear(); ticking = false }
     }
 }

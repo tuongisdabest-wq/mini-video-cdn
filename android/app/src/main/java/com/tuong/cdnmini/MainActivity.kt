@@ -139,7 +139,7 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
     // còn phim thường đang chạy thì bật theo dõi để báo cả khi đã thoát app
-    val watching = state.jobs.any { it.active && !state.hidden(it) }
+    val watching = state.jobs.any { it.active && !state.hidden(it) } || state.pending.isNotEmpty()
     LaunchedEffect(watching) { if (watching) WatchService.start(context) }
     LaunchedEffect(openJob) { if (openJob != 0L) { state.stack.clear(); state.tab = 2; state.open(Screen.JobDetail(openJob)); opened() } }
     LaunchedEffect(state.message) {

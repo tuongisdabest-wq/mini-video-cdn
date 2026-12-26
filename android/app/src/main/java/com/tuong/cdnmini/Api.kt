@@ -24,6 +24,7 @@ fun obj(vararg pairs: Pair<String, Any?>) = JSONObject().also { o -> pairs.forEa
 /** Gọi API của Worker dashboard. Mật khẩu không được lưu, chỉ lưu cookie phiên. */
 class Api(context: Context) {
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+    val store = context.getSharedPreferences("jobs", Context.MODE_PRIVATE)
     var base: String = prefs.getString("base", "") ?: ""
         private set
     var cookie: String = prefs.getString("cookie", "") ?: ""

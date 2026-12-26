@@ -41,6 +41,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -120,6 +122,9 @@ fun PlayerScreen(state: AppState, startId: String) {
     val prefs = remember { context.getSharedPreferences("player", Context.MODE_PRIVATE) }
     var resize by remember { mutableIntStateOf(prefs.getInt("resize", 0)) }
     var sound by remember { mutableStateOf(false) }
+    var subPanel by remember { mutableStateOf(false) }
+    var cues by remember { mutableStateOf(emptyList<Cue>()) }
+    var look by remember { mutableStateOf(SubLook.load(prefs)) }
     val player = remember {
         ExoPlayer.Builder(context, FxRenderersFactory(context)).build().apply {
             trackSelectionParameters = trackSelectionParameters.buildUpon().setPreferredTextLanguages("vi", "vie").build()
@@ -147,6 +152,7 @@ fun PlayerScreen(state: AppState, startId: String) {
         val listener = object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) { error = "Không phát được: ${e.errorCodeName}" }
             override fun onTracksChanged(t: Tracks) { tracks = t }
+            override fun onCues(cueGroup: CueGroup) { cues = cueGroup.cues }
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 buffering = playbackState == Player.STATE_BUFFERING
@@ -191,7 +197,7 @@ fun PlayerScreen(state: AppState, startId: String) {
     LaunchedEffect(id, film?.master) {
         val url = film?.master.orEmpty()
         if (url.isNotEmpty()) {
-            error = ""; height = 0
+            error = ""; height = 0; cues = emptyList()
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverrides().build()
             val from = watch.get(id)?.takeIf { it.started }?.position ?: 0
             player.setMediaItem(MediaItem.Builder().setMediaId(id).setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build(), from)
@@ -208,22 +214,24 @@ fun PlayerScreen(state: AppState, startId: String) {
             delay(500)
         }
     }
-    LaunchedEffect(controls, playing, touched, menu, sound) { if (controls && playing && menu.isEmpty() && !sound) { delay(4000); controls = false } }
+    LaunchedEffect(controls, playing, touched, menu, sound, subPanel) { if (controls && playing && menu.isEmpty() && !sound && !subPanel) { delay(4000); controls = false } }
     LaunchedEffect(level, bright, volume) { if (level.isNotEmpty()) { delay(900); level = "" } }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
-            factory = { PlayerView(it).apply { this.player = player; useController = false } },
+            // phụ đề vẽ ở lớp overlay riêng nên tắt lớp có sẵn của PlayerView
+            factory = { PlayerView(it).apply { this.player = player; useController = false; subtitleView?.visibility = View.GONE } },
             modifier = Modifier.fillMaxSize(),
             update = { it.resizeMode = RESIZE[if (small) 0 else resize] },
         )
+        SubLayer(cues, look, small)
         if (small) return@Box
         // chạm để hiện/ẩn, chạm đúp để tua, vuốt dọc nửa trái chỉnh sáng, nửa phải chỉnh âm lượng
         Box(
             Modifier.fillMaxSize()
                 .pointerInput(Unit) {
                     detectTapGestures(
-                        onTap = { if (sound) sound = false else controls = !controls },
+                        onTap = { if (sound || subPanel) { sound = false; subPanel = false } else controls = !controls },
                         onDoubleTap = { player.seekTo((player.currentPosition + if (it.x > size.width / 2) 10_000 else -10_000).coerceAtLeast(0)) },
                     )
                 }
@@ -258,10 +266,10 @@ fun PlayerScreen(state: AppState, startId: String) {
                     Text(film?.group?.name ?: film?.title ?: "Phim", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
                     if (film?.group != null) Text("Tập ${film.episode} · ${film.title}", color = Color(0xFFD6D4DC), fontSize = 12.sp, maxLines = 1)
                 }
-                Round(Icons.sub, "Phụ đề") { menu = "sub" }
+                Round(Icons.sub, "Phụ đề", back = if (subPanel) Orange else Color(0x66000000)) { subPanel = !subPanel; sound = false }
                 if (episodes.isNotEmpty()) Round(Icons.list, "Chọn tập") { menu = "list" }
                 TextPill(RESIZE_NAMES[resize]) { resize = (resize + 1) % RESIZE.size; prefs.edit().putInt("resize", resize).apply(); touched++ }
-                Round(Icons.volume, "Âm thanh", back = if (sound || AudioFx.on) Orange else Color(0x66000000)) { sound = !sound }
+                Round(Icons.volume, "Âm thanh", back = if (sound || AudioFx.on) Orange else Color(0x66000000)) { sound = !sound; subPanel = false }
                 Round(Icons.pip, "Thu nhỏ") {
                     controls = false
                     runCatching { activity?.enterPictureInPictureMode(PictureInPictureParams.Builder().build()) }
@@ -298,10 +306,19 @@ fun PlayerScreen(state: AppState, startId: String) {
             }
         }
         if (sound) SoundPanel(Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 16.dp, top = 64.dp, bottom = 16.dp)) { sound = false }
+        if (subPanel) SubPanel(
+            tracks, look, { look = it; it.save(prefs) },
+            { group ->
+                val b = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, group == null)
+                if (group != null) b.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0)) else cues = emptyList()
+                player.trackSelectionParameters = b.build()
+            },
+            Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 16.dp, top = 64.dp, bottom = 16.dp),
+        ) { subPanel = false }
         if (menu.isNotEmpty()) AlertDialog(
             onDismissRequest = { menu = "" },
             confirmButton = { TextButton({ menu = "" }) { Text("Đóng") } },
-            title = { Text(when (menu) { "sub" -> "Phụ đề"; "list" -> "Chọn tập"; else -> "Chất lượng" }) },
+            title = { Text(when (menu) { "list" -> "Chọn tập"; else -> "Chất lượng" }) },
             text = {
                 androidx.compose.foundation.lazy.LazyColumn {
                     fun choice(text: String, on: Boolean, pick: () -> Unit) = item {
@@ -309,20 +326,6 @@ fun PlayerScreen(state: AppState, startId: String) {
                     }
                     when (menu) {
                         "list" -> episodes.forEach { e -> choice("Tập ${e.episode} · ${e.title}", e.id == id) { go(e.id) } }
-                        "sub" -> {
-                            val subs = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-                            choice("Tắt", subs.none { it.isSelected }) {
-                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-                            }
-                            subs.forEachIndexed { i, g ->
-                                val f = g.getTrackFormat(0)
-                                choice(f.label ?: f.language ?: "Phụ đề ${i + 1}", g.isSelected) {
-                                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                        .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0)).build()
-                                }
-                            }
-                        }
                         else -> {
                             val video = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }
                             fun set(h: Int) {
