@@ -101,7 +101,7 @@ fun Library(state: AppState, site: Int = 0) {
                         Thumb(state, film, film.title)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(film.title, fontWeight = FontWeight.Bold, maxLines = 2)
+                            Text(displayName(film.title), fontWeight = FontWeight.Bold, maxLines = 2)
                             Text(listOf(episodeName(film), CATEGORIES[film.category] ?: film.category, duration(film.duration)).filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 12.sp)
                             Muted("${film.renditions.firstOrNull() ?: "-"} · ${size(film.bytes)}${if (film.tmdbId > 0) " · TMDB ${film.tmdbId}" else ""}")
                         }

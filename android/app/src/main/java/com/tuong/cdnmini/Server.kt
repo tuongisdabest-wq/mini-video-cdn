@@ -30,7 +30,7 @@ fun ServerTab(state: AppState) {
     fun send(body: JSONObject) = state.act("Đã lưu") { apply(state.api.post("/api/server", body)) }
 
     val titles = state.films.filter { it.category != "sensitive" }.groupBy { it.group?.id ?: it.id }
-        .map { (k, l) -> l.sortedWith(episodeOrder).let { Title(k, it[0].group?.name ?: it[0].title, it) } }
+        .map { (k, l) -> l.sortedWith(episodeOrder).let { Title(k, it[0].group?.name ?: displayName(it[0].title), it) } }
     val byKey = titles.associateBy { it.key }
     val shown = server?.entries?.sortedByDescending { it.value.optLong("at") }.orEmpty()
     val off = titles.filter { server?.containsKey(it.key) != true && it.name.contains(query.trim(), true) }
