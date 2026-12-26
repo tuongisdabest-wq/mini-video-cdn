@@ -39,9 +39,15 @@ jobs:
         with:
           name: minicdn-1.4
           path: minicdn-1.4.apk
-      - name: Chưa có khóa ký
+      - name: Chưa có khóa ký, đăng bản tạm để ký ở ngoài
         if: env.HAS_KEY != 'true'
-        run: echo "::warning::Chưa có secret ANDROID_KEYSTORE_B64 nên không đăng release (bản ký khóa tạm không cài đè được)."
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp minicdn-1.4.apk minicdn-1.4-tam.apk
+          gh release view android-v1.4-tam >/dev/null 2>&1 \
+            && gh release upload android-v1.4-tam minicdn-1.4-tam.apk --clobber \
+            || gh release create android-v1.4-tam minicdn-1.4-tam.apk --target "$GITHUB_SHA" --prerelease --title "minicdn 1.4 (ban tam)" --notes "Ban ky khoa tam, khong dung de cai."
       - name: Đăng bản release
         if: env.HAS_KEY == 'true'
         env:
