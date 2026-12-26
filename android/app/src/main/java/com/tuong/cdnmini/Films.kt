@@ -191,7 +191,7 @@ fun DetailScreen(state: AppState, id: String) {
     val episodes = film.group?.let { g -> state.films.filter { it.group?.id == g.id }.sortedWith(episodeOrder) } ?: emptyList()
     val target = if (episodes.isEmpty()) film else watch.next(episodes)
     val art = rememberArt(film)
-    val name = film.group?.name ?: film.title
+    val name = film.group?.name ?: displayName(film.title)
     var tmdb by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val seasons = episodes.map { it.season }.distinct()
