@@ -44,6 +44,10 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import kotlinx.coroutines.delay
 
 private fun clock(ms: Long): String {
@@ -112,7 +116,15 @@ fun PlayerScreen(state: AppState, startId: String) {
     var volume by remember { mutableFloatStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) }
     var level by remember { mutableStateOf("") }
     var small by remember { mutableStateOf(activity?.isInPictureInPictureMode == true) }
-    val player = remember { ExoPlayer.Builder(context).build() }
+    var buffering by remember { mutableStateOf(true) }
+    val prefs = remember { context.getSharedPreferences("player", Context.MODE_PRIVATE) }
+    var resize by remember { mutableIntStateOf(prefs.getInt("resize", 0)) }
+    var sound by remember { mutableStateOf(false) }
+    val player = remember {
+        ExoPlayer.Builder(context, FxRenderersFactory(context)).build().apply {
+            trackSelectionParameters = trackSelectionParameters.buildUpon().setPreferredTextLanguages("vi", "vie").build()
+        }
+    }
 
     fun remember() = watch.save(player.currentMediaItem?.mediaId ?: "", player.currentPosition, player.duration.coerceAtLeast(0))
     val episodes = film?.group?.takeIf { it.type == "series" }?.let { g -> state.films.filter { it.group?.id == g.id }.sortedWith(episodeOrder) } ?: emptyList()
@@ -127,11 +139,17 @@ fun PlayerScreen(state: AppState, startId: String) {
         @Suppress("DEPRECATION") val oldFlags = window?.decorView?.systemUiVisibility ?: 0
         window?.let(::immerse)
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // cho video tràn cả vào vùng tai thỏ / đục lỗ, không chừa viền đen
+        val oldCutout = if (Build.VERSION.SDK_INT >= 28) window?.attributes?.layoutInDisplayCutoutMode else null
+        if (Build.VERSION.SDK_INT >= 28) window?.attributes = window?.attributes?.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         val listener = object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) { error = "Không phát được: ${e.errorCodeName}" }
             override fun onTracksChanged(t: Tracks) { tracks = t }
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
             override fun onPlaybackStateChanged(playbackState: Int) {
+                buffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState != Player.STATE_ENDED) return
                 remember()
                 // hết tập thì phát tập kế
@@ -152,6 +170,7 @@ fun PlayerScreen(state: AppState, startId: String) {
             owner.lifecycle.removeObserver(observer)
             player.release()
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (Build.VERSION.SDK_INT >= 28 && oldCutout != null) window?.attributes = window?.attributes?.apply { layoutInDisplayCutoutMode = oldCutout }
             window?.attributes = window?.attributes?.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
             @Suppress("DEPRECATION") run { window?.decorView?.systemUiVisibility = oldFlags }
             bars?.show(WindowInsetsCompat.Type.systemBars())
@@ -189,18 +208,22 @@ fun PlayerScreen(state: AppState, startId: String) {
             delay(500)
         }
     }
-    LaunchedEffect(controls, playing, touched, menu) { if (controls && playing && menu.isEmpty()) { delay(4000); controls = false } }
+    LaunchedEffect(controls, playing, touched, menu, sound) { if (controls && playing && menu.isEmpty() && !sound) { delay(4000); controls = false } }
     LaunchedEffect(level, bright, volume) { if (level.isNotEmpty()) { delay(900); level = "" } }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(factory = { PlayerView(it).apply { this.player = player; useController = false } }, modifier = Modifier.fillMaxSize())
+        AndroidView(
+            factory = { PlayerView(it).apply { this.player = player; useController = false } },
+            modifier = Modifier.fillMaxSize(),
+            update = { it.resizeMode = RESIZE[if (small) 0 else resize] },
+        )
         if (small) return@Box
         // chạm để hiện/ẩn, chạm đúp để tua, vuốt dọc nửa trái chỉnh sáng, nửa phải chỉnh âm lượng
         Box(
             Modifier.fillMaxSize()
                 .pointerInput(Unit) {
                     detectTapGestures(
-                        onTap = { controls = !controls },
+                        onTap = { if (sound) sound = false else controls = !controls },
                         onDoubleTap = { player.seekTo((player.currentPosition + if (it.x > size.width / 2) 10_000 else -10_000).coerceAtLeast(0)) },
                     )
                 }
@@ -222,7 +245,11 @@ fun PlayerScreen(state: AppState, startId: String) {
         )
         if (level == "bright") Level(bright, Icons.sun, Modifier.align(Alignment.CenterStart).padding(start = 30.dp))
         if (level == "volume") Level(volume, Icons.volume, Modifier.align(Alignment.CenterEnd).padding(end = 30.dp))
-        if (error.isNotEmpty()) Text(error, Modifier.align(Alignment.TopCenter).padding(top = 70.dp), color = Bad)
+        if (buffering && error.isEmpty()) CircularProgressIndicator(Modifier.align(Alignment.Center).size(96.dp), color = Teal, strokeWidth = 3.dp)
+        if (error.isNotEmpty()) Column(Modifier.align(Alignment.TopCenter).padding(top = 70.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(error, color = Bad)
+            TextPill("Thử lại", true) { error = ""; player.prepare(); player.play() }
+        }
 
         if (controls) Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 10.dp)) {
             Row(Modifier.align(Alignment.TopCenter).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -233,6 +260,8 @@ fun PlayerScreen(state: AppState, startId: String) {
                 }
                 Round(Icons.sub, "Phụ đề") { menu = "sub" }
                 if (episodes.isNotEmpty()) Round(Icons.list, "Chọn tập") { menu = "list" }
+                TextPill(RESIZE_NAMES[resize]) { resize = (resize + 1) % RESIZE.size; prefs.edit().putInt("resize", resize).apply(); touched++ }
+                Round(Icons.volume, "Âm thanh", back = if (sound || AudioFx.on) Orange else Color(0x66000000)) { sound = !sound }
                 Round(Icons.pip, "Thu nhỏ") {
                     controls = false
                     runCatching { activity?.enterPictureInPictureMode(PictureInPictureParams.Builder().build()) }
@@ -268,6 +297,7 @@ fun PlayerScreen(state: AppState, startId: String) {
                 }
             }
         }
+        if (sound) SoundPanel(Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 16.dp, top = 64.dp, bottom = 16.dp)) { sound = false }
         if (menu.isNotEmpty()) AlertDialog(
             onDismissRequest = { menu = "" },
             confirmButton = { TextButton({ menu = "" }) { Text("Đóng") } },
@@ -310,5 +340,48 @@ fun PlayerScreen(state: AppState, startId: String) {
                 }
             },
         )
+    }
+}
+
+private val RESIZE = listOf(AspectRatioFrameLayout.RESIZE_MODE_FIT, AspectRatioFrameLayout.RESIZE_MODE_ZOOM, AspectRatioFrameLayout.RESIZE_MODE_FILL)
+private val RESIZE_NAMES = listOf("Vừa khung", "Lấp đầy", "Giãn")
+
+/** Bảng tăng cường âm thanh ở mép phải. */
+@Composable
+private fun SoundPanel(modifier: Modifier, close: () -> Unit) {
+    val context = LocalContext.current
+    Column(
+        modifier.width(320.dp).background(Color(0xF2121218), RoundedCornerShape(24.dp))
+            .pointerInput(Unit) { detectTapGestures { } }.verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Âm thanh", Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.ExtraBold)
+            TextButton(close) { Text("✕", color = Color.White) }
+        }
+        Text("Âm lượng", color = Color(0xFF8B8B9C), fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Boost.levels.forEach { db -> Pill(if (db == 0) "Gốc" else "+$db dB", Boost.db == db) { Boost.set(context, db) } }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Tăng cường (hợp với tai nghe)", Modifier.weight(1f), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Switch(AudioFx.on, { AudioFx.change(context, on = it) })
+        }
+        if (AudioFx.on) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Tự nhiên", "Giọng nói", "Điện ảnh").forEachIndexed { i, name -> Pill(name, AudioFx.profile == i) { AudioFx.change(context, profile = i) } }
+            }
+            Tune("Rõ lời thoại", AudioFx.dialogue, 3f) { AudioFx.change(context, dialogue = it) }
+            Tune("Âm trầm", AudioFx.bass, 4f) { AudioFx.change(context, bass = it) }
+            Tune("Không gian", AudioFx.width, .3f) { AudioFx.change(context, width = it) }
+        }
+    }
+}
+
+@Composable
+private fun Tune(name: String, value: Double, range: Float, set: (Double) -> Unit) {
+    Column {
+        Text(name, color = Color.White, fontSize = 12.sp)
+        Slider(value.toFloat(), { set(it.toDouble()) }, valueRange = -range..range)
     }
 }

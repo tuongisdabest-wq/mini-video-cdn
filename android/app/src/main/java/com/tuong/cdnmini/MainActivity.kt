@@ -38,11 +38,23 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import android.content.Intent
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 
 class MainActivity : ComponentActivity() {
+    private var openJob by mutableLongStateOf(0L)   // job được chạm từ thông báo
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openJob = intent.getLongExtra("job", 0L)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) openJob = intent.getLongExtra("job", 0L)
         val api = Api(applicationContext)
         val prefs = getSharedPreferences("ui", Context.MODE_PRIVATE)
         setContent {
@@ -56,7 +68,7 @@ class MainActivity : ComponentActivity() {
             AppTheme(dark) {
                 Surface(Modifier.fillMaxSize()) {
                     var loggedIn by remember { mutableStateOf(api.cookie.isNotEmpty()) }
-                    if (loggedIn) Shell(api, theme, { theme = it; prefs.edit().putString("theme", it).apply() }) { loggedIn = false }
+                    if (loggedIn) Shell(api, theme, { theme = it; prefs.edit().putString("theme", it).apply() }, openJob, { openJob = 0L }) { loggedIn = false }
                     else Login(api) { loggedIn = true }
                 }
             }
@@ -109,7 +121,7 @@ private fun Login(api: Api, done: () -> Unit) {
 }
 
 @Composable
-private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, onLogout: () -> Unit) {
+private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: Long, opened: () -> Unit, onLogout: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val state = remember { AppState(api, scope, onLogout) }
@@ -120,6 +132,12 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, onLogout:
     LaunchedEffect(owner) {   // tự làm mới khi app đang hiện
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { state.refresh(); delay(12_000) } }
     }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+    // còn phim thường đang chạy thì bật theo dõi để báo cả khi đã thoát app
+    val watching = state.jobs.any { it.active && !state.hidden(it) }
+    LaunchedEffect(watching) { if (watching) WatchService.start(context) }
+    LaunchedEffect(openJob) { if (openJob != 0L) { state.stack.clear(); state.tab = 2; state.open(Screen.JobDetail(openJob)); opened() } }
     LaunchedEffect(state.message) {
         if (state.message.isNotEmpty()) { snackbar.showSnackbar(state.message); state.message = "" }
     }
@@ -154,6 +172,7 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, onLogout:
                             Screen.Settings -> SettingsScreen(state, theme, setTheme)
                             Screen.Speed -> SpeedScreen(state)
                             Screen.Lab -> LabScreen(state, lab)
+                            Screen.HiddenHistory -> HiddenHistory(state)
                         }
                     }
                 }
@@ -196,7 +215,7 @@ private fun BottomBar(tab: Int, select: (Int) -> Unit, add: () -> Unit) {
                     Icon(Icons.plus, "Thêm phim", Modifier.size(26.dp), MaterialTheme.colorScheme.onPrimary)
                 }
             }
-            item(2, "Đang tải", Icons.down)
+            item(2, "Tải", Icons.down)
             item(3, "Kho", Icons.box)
         }
     }

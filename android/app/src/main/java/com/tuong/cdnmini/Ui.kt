@@ -23,9 +23,9 @@ val AppFont = FontFamily(
     Font(R.font.bvp_extrabold, FontWeight.ExtraBold),
 )
 
-val Orange = Color(0xFFFFB45C)
-val OnOrange = Color(0xFF201205)
-val Teal = Color(0xFF6FD3C4)
+val Orange = Color(0xFF8B7BFF)   // màu nhấn (tím) của giao diện mới
+val OnOrange = Color(0xFFFFFFFF)
+val Teal = Color(0xFF2EE6C5)
 
 @Composable
 fun AppTheme(dark: Boolean, content: @Composable () -> Unit) {
@@ -34,16 +34,16 @@ fun AppTheme(dark: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = if (dark) darkColorScheme(
             primary = Orange, onPrimary = OnOrange, tertiary = Teal,
-            secondaryContainer = Color(0xFF3A2C18), onSecondaryContainer = Color(0xFFFFD9A8),
-            background = Color(0xFF0E1116), onBackground = Color(0xFFF3EFE6),
-            surface = Color(0xFF0E1116), onSurface = Color(0xFFF3EFE6), onSurfaceVariant = Color(0xFF9AA0AC),
-            surfaceVariant = Color(0xFF252B36), surfaceContainerLowest = Color(0xFF0E1116),
-            surfaceContainerLow = Color(0xFF181D25), surfaceContainer = Color(0xFF181D25),
-            surfaceContainerHigh = Color(0xFF1E2430), surfaceContainerHighest = Color(0xFF1E2430),
-            outline = Color(0xFF4A4D5C), outlineVariant = Color(0xFF2A2C36),
+            secondaryContainer = Color(0xFF241F45), onSecondaryContainer = Color(0xFFD8D2FF),
+            background = Color(0xFF000000), onBackground = Color(0xFFF2F2F7),
+            surface = Color(0xFF000000), onSurface = Color(0xFFF2F2F7), onSurfaceVariant = Color(0xFF8B8B9C),
+            surfaceVariant = Color(0xFF24242F), surfaceContainerLowest = Color(0xFF000000),
+            surfaceContainerLow = Color(0xFF121218), surfaceContainer = Color(0xFF121218),
+            surfaceContainerHigh = Color(0xFF1B1B24), surfaceContainerHighest = Color(0xFF1B1B24),
+            outline = Color(0xFF4A4A5C), outlineVariant = Color(0xFF22222C),
         ) else lightColorScheme(
-            primary = Color(0xFFA85D00), onPrimary = Color.White, tertiary = Color(0xFF087F6F),
-            secondaryContainer = Color(0xFFFFE4C4), onSecondaryContainer = Color(0xFF4A2A00),
+            primary = Color(0xFF5B48D9), onPrimary = Color.White, tertiary = Color(0xFF087F6F),
+            secondaryContainer = Color(0xFFE6E2FF), onSecondaryContainer = Color(0xFF231A66),
             background = Color(0xFFF7F5F1), onBackground = Color(0xFF1A1A20),
             surface = Color(0xFFF7F5F1), onSurface = Color(0xFF1A1A20), onSurfaceVariant = Color(0xFF65646E),
             surfaceVariant = Color(0xFFEAE7E1), surfaceContainerLowest = Color.White,
@@ -95,5 +95,11 @@ object Icons {
     val sun = icon("M12 8a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5")
     val volume = icon("M4 9h4l5-4v14l-5-4H4zM16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11")
     val trash = icon("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13")
+    val bolt = icon("M13 2L4 14h7l-1 8 9-12h-7z")
+    val parallel = icon("M3 6h15M15 3l3 3-3 3M3 12h15M15 9l3 3-3 3M3 18h15M15 15l3 3-3 3")
+    val chip = icon("M7 7h10v10H7zM10 10h4v4h-4zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4")
+    val cut = icon("M5 5a3 3 0 1 1 0 6a3 3 0 1 1 0-6zM5 13a3 3 0 1 1 0 6a3 3 0 1 1 0-6zM7.500 10L21 19M7.500 14L21 5")
+    val upload = icon("M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9a4.500 4.500 0 0 0 1 9zM12 16v-6M9 13l3-3 3 3")
+    val retry = icon("M4 12a8 8 0 1 0 3-6M4 4v4h4")
     val tag = icon("M3 12V4h8l10 10-8 8zM7.500 8.500h.01")
 }

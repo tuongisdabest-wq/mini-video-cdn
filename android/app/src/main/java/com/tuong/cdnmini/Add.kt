@@ -3,6 +3,10 @@ package com.tuong.cdnmini
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -78,7 +82,7 @@ fun AddScreen(state: AppState, prefill: String) {
                 // dán (nhiều ký tự cùng lúc) thì nhảy thẳng xuống danh sách; gõ tay thì bấm Xong
                 { v -> if (v.length - typed.length > 8 && take(v)) typed = "" else typed = v },
                 Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
-                placeholder = { Text("Dán link, mỗi link một dòng") },
+                placeholder = { Text("Dán link") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { if (take(typed)) typed = "" }),
                 trailingIcon = {
@@ -117,7 +121,8 @@ fun AddScreen(state: AppState, prefill: String) {
                 Field(common, { common = it }, "Tên chung", Modifier.weight(1f))
                 TextButton({ links.forEachIndexed { i, u -> titles[u] = "${common.trim()} Tập ${i + 1}".trim() } }) { Text("Đặt Tập 1, 2…") }
             }
-            Choice("Kiểu", linkedMapOf("single" to "Tự nhận diện", "movie" to "Điện ảnh", "video" to "Video thường", "series" to "Phim bộ", "album" to "Album video"), kind) { kind = it }
+            Segments(linkedMapOf("single" to "Tự động", "movie" to "Điện ảnh", "video" to "Video"), kind) { kind = it }
+            Segments(linkedMapOf("series" to "Phim bộ", "album" to "Album"), kind) { kind = it }
             if (grouped) {
                 Field(name, { name = it.take(100) }, if (kind == "series") "Tên bộ phim" else "Tên album")
                 if (kind == "series") Field(season, { season = it.filter(Char::isDigit).take(2) }, "Season (để trống: đọc từ tên file)")
@@ -127,11 +132,14 @@ fun AddScreen(state: AppState, prefill: String) {
                 state.accounts.forEach { accounts[it.id] = it.label }
                 Choice("Tài khoản PikPak", accounts, pikpak) { pikpak = it }
             }
-            Choice("Loại phim", CATEGORIES, category) { category = it }
-            Choice("Cách xử lý", linkedMapOf("auto" to "Cắt nhanh", "slice" to "Cắt song song", "b" to "Mã hóa cách B"), mode) { mode = it }
+            Segments(CATEGORIES, category) { category = it }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ModeTile(Icons.bolt, "Nhanh", mode == "auto", Modifier.weight(1f)) { mode = "auto" }
+                ModeTile(Icons.parallel, "Song song", mode == "slice", Modifier.weight(1f)) { mode = "slice" }
+                ModeTile(Icons.chip, "Mã hóa", mode == "b", Modifier.weight(1f)) { mode = "b" }
+            }
             Panel(Modifier.fillMaxWidth(), { more = !more }) {
-                Text("Tùy chọn thêm", fontWeight = FontWeight.Bold)
-                Muted(if (more) "Chạm để thu gọn" else "Phụ đề, bitrate, codec, khi phải mã hóa lại")
+                Text("Phụ đề và nâng cao", fontWeight = FontWeight.Bold)
             }
             if (more) {
                 Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(noSubs, { noSubs = it }); Text("Bỏ sub có sẵn trong file") }
@@ -179,4 +187,31 @@ private fun linkName(u: String): String {
     else u.substringBefore('?').trimEnd('/').substringAfterLast('/').takeIf { Regex("\\.(mkv|mp4|m4v|avi|mov|webm|ts)$", RegexOption.IGNORE_CASE).containsMatchIn(it) }
     val name = raw?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
     return if (name.isNullOrBlank()) "Link ${sourceOf(u)}" else cleanName(name).let { if (it.year.isEmpty()) it.name else "${it.name} (${it.year})" }
+}
+
+@Composable
+private fun Segments(options: Map<String, String>, selected: String, onSelect: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(4.dp)) {
+        options.forEach { (key, name) ->
+            val on = key == selected
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    .clickable { onSelect(key) }.padding(vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(name, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 13.5.sp) }
+        }
+    }
+}
+
+@Composable
+private fun ModeTile(icon: ImageVector, name: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier.height(92.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(2.dp, if (on) color else Color.Transparent, RoundedCornerShape(24.dp)).clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, Modifier.size(26.dp), color)
+        Text(name, Modifier.padding(top = 8.dp), color = color, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+    }
 }

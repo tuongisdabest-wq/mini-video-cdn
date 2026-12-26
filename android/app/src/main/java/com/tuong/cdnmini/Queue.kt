@@ -2,6 +2,12 @@ package com.tuong.cdnmini
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import java.time.LocalDate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
@@ -66,27 +72,65 @@ private fun sourceKind(p: JSONObject?) = when {
     else -> p.text("provider")
 }
 
+private fun jobTitle(job: Job, film: Film?) = when {
+    job.title != job.videoId -> job.title
+    film != null && film.title != film.id -> film.title
+    job.secretId -> "Video 0001"
+    else -> job.title
+}
+
+private fun dayName(time: String): String {
+    val day = runCatching { Instant.parse(time).atZone(ZoneId.systemDefault()).toLocalDate() }.getOrNull() ?: return "Trước đây"
+    val today = LocalDate.now()
+    return when (day) { today -> "Hôm nay"; today.minusDays(1) -> "Hôm qua"; else -> "${day.dayOfMonth}/${day.monthValue}" }
+}
+
 @Composable
-fun QueueTab(state: AppState) {
-    var filter by remember { mutableStateOf("all") }
+fun QueueTab(state: AppState) = JobList(state, false)
+
+/** Lịch sử riêng của 0001: không lẫn vào danh sách chung. */
+@Composable
+fun HiddenHistory(state: AppState) = JobList(state, true)
+
+@Composable
+private fun JobList(state: AppState, secret: Boolean) {
+    var failed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { while (true) { state.refreshProgress(); delay(3000) } }
-    val list = state.jobs.filter { filter == "all" || it.state == filter || (filter == "bad" && it.state == "cancel") }
-    val active = list.filter { it.state == "run" || it.state == "ask" || it.state == "wait" }.sortedBy { listOf("run", "ask", "wait").indexOf(it.state) }
-    val past = list - active.toSet()
+    val jobs = state.jobs.filter { state.hidden(it) == secret }
+    val active = jobs.filter { it.state == "run" || it.state == "ask" || it.state == "wait" }.sortedBy { listOf("run", "ask", "wait").indexOf(it.state) }
+    val good = jobs.filter { it.state == "ok" }
+    val bad = jobs.filter { it.state == "bad" || it.state == "cancel" }
     // tra phim của job bằng bảng dựng sẵn, không dò cả kho cho từng dòng
     val index = remember(state.films) { HashMap<String, Film>().apply { state.films.forEach { put(it.title, it); put(it.id, it) } } }
     fun filmOf(job: Job) = index[job.videoId] ?: index[job.title]
-    Page("Đang tải") {
-        Muted("${state.jobs.count { it.state == "run" }} đang chạy · ${state.jobs.count { it.state == "wait" }} đang chờ")
-        Spacer(Modifier.height(8.dp))
-        Chips(linkedMapOf("all" to "Tất cả", "run" to "Đang chạy", "wait" to "Đang chờ", "ask" to "Cần chọn", "bad" to "Lỗi", "ok" to "Xong"), filter) { filter = it }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
-            if (list.isEmpty()) item { Muted("Chưa có job nào.") }
+    Page(if (secret) "Lịch sử 0001" else "Tải", if (secret) state::back else null, {
+        if (!secret) Pill("🔒 0001", false) { state.open(Screen.HiddenHistory) }
+    }) {
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
             items(active, key = { it.id }, contentType = { "job" }) { job -> JobCard(state, job, filmOf(job)) }
-            if (past.isNotEmpty()) item { H2("Đã xong", Modifier.padding(top = 10.dp)) }
-            items(past, key = { it.id }, contentType = { "past" }) { job -> PastRow(state, job, filmOf(job)) }
+            item {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(4.dp)) {
+                    Tab("✓ Thành công", good.size, !failed, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f)) { failed = false }
+                    Tab("✕ Thất bại", bad.size, failed, Bad, Modifier.weight(1f)) { failed = true }
+                }
+            }
+            val past = if (failed) bad else good
+            if (past.isEmpty()) item { Muted(if (failed) "Không có lần nào thất bại." else "Chưa có lần tải nào xong.") }
+            past.groupBy { dayName(it.at) }.forEach { (day, list) ->
+                item(key = day) { H2(day, Modifier.padding(top = 6.dp)) }
+                items(list, key = { it.id }, contentType = { "past" }) { job -> PastRow(state, job, filmOf(job)) }
+            }
         }
     }
+}
+
+@Composable
+private fun Tab(text: String, count: Int, on: Boolean, color: Color, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.clip(RoundedCornerShape(20.dp)).background(if (on) MaterialTheme.colorScheme.background else Color.Transparent)
+            .clickable(onClick = onClick).padding(vertical = 11.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text("$text  $count", color = if (on) color else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 13.5.sp) }
 }
 
 @Composable
@@ -94,10 +138,10 @@ private fun JobCard(state: AppState, job: Job, film: Film?) {
     val p = state.progress[job.videoId]
     Panel(Modifier.fillMaxWidth(), { state.open(Screen.JobDetail(job.id)) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Thumb(state, film, job.title, Modifier.size(46.dp, 62.dp))
+            Thumb(state, film, jobTitle(job, film), Modifier.size(46.dp, 62.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(job.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                Text(jobTitle(job, film), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2)
                 if (job.state == "ask") Text("Cần bạn chọn cách xử lý", color = MaterialTheme.colorScheme.primary, fontSize = 12.5.sp)
                 else Muted(if (job.state == "run") detailLine(job, p) else "Đang chờ, ${ago(job.at)}")
             }
@@ -114,95 +158,159 @@ private fun JobCard(state: AppState, job: Job, film: Film?) {
 
 @Composable
 private fun PastRow(state: AppState, job: Job, film: Film?) {
-    Row(Modifier.fillMaxWidth().clickable { state.open(Screen.JobDetail(job.id)) }, verticalAlignment = Alignment.CenterVertically) {
-        Thumb(state, film, job.title, Modifier.size(64.dp, 44.dp))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(job.title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
-            Text("${STATE_NAMES[job.state]} · ${ago(job.at)}", color = if (job.state == "ok") MaterialTheme.colorScheme.onSurfaceVariant else stateColor(job.state), fontSize = 12.sp)
+    Panel(Modifier.fillMaxWidth(), { state.open(Screen.JobDetail(job.id)) }, 12.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Thumb(state, film, jobTitle(job, film), Modifier.size(70.dp, 46.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(jobTitle(job, film), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                Muted(if (job.state == "cancel") "Đã hủy · ${ago(job.at)}" else ago(job.at))
+            }
+            if (job.state != "ok") CircleButton(Icons.retry, "Thử lại", 38.dp, Bad, Color.White) { state.act("Đã gửi chạy lại") { state.api.post("/api/jobs/${job.id}/retry") } }
+            else if (film != null) CircleButton(Icons.play, "Xem", 38.dp, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) { state.open(Screen.Play(film.id)) }
         }
-        if (job.state == "bad" || job.state == "cancel") TextButton({ state.act("Đã gửi chạy lại") { state.api.post("/api/jobs/${job.id}/retry") } }) { Text("Thử lại") }
-        else if (film != null) CircleButton(Icons.play, "Xem", 38.dp) { state.open(Screen.Play(film.id)) }
     }
 }
 
-private val stages = listOf(
-    "Tải nguồn" to Regex("Tải video|Kiểm tra đầu vào|Ghép nguồn"),
-    "Kiểm tra đĩa" to Regex("Dọn đĩa|quá tải"),
-    "Cắt HLS" to Regex("Chuyển mã"),
-    "Dựng và deploy" to Regex("Dựng site|Deploy|kho gói|Lưu tên|trang chính"),
-    "Kiểm tra phát" to Regex("Chứng minh"),
-    "Cần quyết định" to Regex("Cần quyết định|Lưu nguồn"),
-)
-private val clock = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
+private class Stage(val name: String, val icon: ImageVector, val match: Regex)
 
-/** Màn chi tiết: hiệu ứng chỉ chạy khi đang mở màn này. */
+// xét từ bước cuối về đầu: "Kiểm tra" và "Tải" xuất hiện trong tên của nhiều bước
+private val stages = listOf(
+    Stage("Tải", Icons.down, Regex("Tải video|Kiểm tra đầu vào|Ghép nguồn|aria2|Kiểm tra file gốc|Smart route|Tách mã")),
+    Stage("Cắt", Icons.cut, Regex("Chụp thumbnail|Chia |Chuyển mã|Gắn sub|Gom danh sách|Mã hóa|Nối đoạn|Cắt lát|Ghép lát|đóng gói|Đóng gói|Tải các|Cần quyết định|Lưu nguồn")),
+    Stage("Đăng", Icons.upload, Regex("Nhận lô|Giành khóa|Tải gói|quá tải|Dựng site|Deploy|Cập nhật kho gói|Lưu tên|trang chính")),
+    Stage("Kiểm tra", Icons.play, Regex("Chứng minh")),
+)
+private fun stageOf(name: String) = listOf(3, 2, 1, 0).firstOrNull { stages[it].match.containsMatchIn(name) } ?: -1
+
+private class Step(val name: String, val status: String, val conclusion: String, val seconds: Long?) {
+    val state get() = if (status == "in_progress") "run" else if (status != "completed") "wait" else if (conclusion == "failure") "bad" else "ok"
+}
+
+private fun parseStep(o: JSONObject): Step {
+    val from = runCatching { Instant.parse(o.text("started")) }.getOrNull()
+    val to = runCatching { Instant.parse(o.text("completed")) }.getOrNull()
+    return Step(o.text("name"), o.text("status"), o.text("conclusion"), if (from != null && to != null) to.epochSecond - from.epochSecond else null)
+}
+
+private fun stageState(steps: List<Step>) = when {
+    steps.any { it.state == "bad" } -> "bad"
+    steps.any { it.state == "run" } -> "run"
+    steps.isNotEmpty() && steps.all { it.state == "ok" } -> "ok"
+    else -> "wait"
+}
+
+/** Màn chi tiết: đang chạy thì bước hiện tại tự mở, xong thì xem lại từng bước. */
 @Composable
 fun JobScreen(state: AppState, id: Long) {
     var detail by remember { mutableStateOf<JSONObject?>(null) }
     var error by remember { mutableStateOf("") }
     var ask by remember { mutableStateOf(false) }
+    var log by remember { mutableStateOf(false) }
+    val opened = remember { mutableStateMapOf<Int, Boolean>() }
     val job = state.jobs.firstOrNull { it.id == id }
-    LaunchedEffect(id) {
-        var tick = 0
+    LaunchedEffect(id, job?.state) {
         while (true) {
-            if (tick % 4 == 0 && detail?.text("status") != "completed") {
-                runCatching { state.api.get("/api/jobs/$id") }.onSuccess { detail = it; error = "" }.onFailure { error = it.message ?: "" }
-            }
+            runCatching { state.api.get("/api/jobs/$id") }.onSuccess { detail = it; error = "" }.onFailure { error = it.message ?: "" }
+            if (detail?.text("status") == "completed") break
             state.refreshProgress()
-            tick++
-            delay(3000)
+            delay(5000)
         }
     }
-    Page(job?.title ?: "Job #$id", state::back) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-            val p = job?.let { state.progress[it.videoId] }
-            if (job != null && job.state == "run") {
-                val pc = percent(job, p)
-                when (sourceKind(p).takeIf { p?.text("stage") != "done" }) {
-                    "magnet" -> MagnetAnimation()
-                    "hls" -> PiecesAnimation(pc)
-                }
-                Text("$pc%", Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.ExtraBold)
-                LinearProgressIndicator({ pc / 100f }, Modifier.fillMaxWidth())
-                Muted(detailLine(job, p), Modifier.align(Alignment.CenterHorizontally))
-            }
-            job?.decision?.let { d -> Decision(state, job, d) }
+    val film = job?.let { state.film(it) }
+    val title = job?.let { jobTitle(it, film) } ?: "Job #$id"
+    Page(if (job?.state == "run") "Đang tải" else "Nhật ký", state::back) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val d = detail
-            if (d == null) { if (error.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth()) } else {
-                val steps = d.optJSONArray("steps").objects().filter { it.text("conclusion") != "skipped" }
-                Block("Các bước") {
-                    stages.forEach { (name, re) ->
-                        val ss = steps.filter { re.containsMatchIn(it.text("name")) }
-                        if (ss.isNotEmpty()) {
-                            val (text, st) = when {
-                                ss.any { it.text("status") == "in_progress" } -> "đang chạy" to "run"
-                                ss.any { it.text("conclusion") == "failure" } -> "lỗi" to "bad"
-                                ss.all { it.text("status") == "completed" } -> "✓" to "ok"
-                                else -> "chờ" to "cancel"
-                            }
-                            Info(name, text, stateColor(st))
-                        }
+            val running = job?.state == "run"
+            val steps = d?.optJSONArray("steps").objects().filter { it.text("conclusion") != "skipped" }.map(::parseStep)
+            val groups = stages.indices.map { i -> steps.filter { stageOf(it.name) == i } }
+            val current = groups.indices.lastOrNull { i -> groups[i].any { it.state == "run" } }
+                ?: groups.indices.lastOrNull { i -> groups[i].any { it.state == "ok" || it.state == "bad" } } ?: 0
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Thumb(state, film, title, Modifier.size(52.dp, 70.dp))
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(title, fontWeight = FontWeight.Bold, maxLines = 2)
+                    val failedAt = groups.indices.firstOrNull { stageState(groups[it]) == "bad" }
+                    when {
+                        job?.state == "ok" -> Text("Hoàn tất" + (d?.let { " · " + elapsed(it.text("started"), it.text("ended")) } ?: ""), color = MaterialTheme.colorScheme.tertiary, fontSize = 13.sp)
+                        job?.state == "bad" -> Text(if (failedAt != null) "Lỗi ở bước ${stages[failedAt].name}" else "Bị lỗi", color = Bad, fontSize = 13.sp)
+                        job != null -> Muted(STATE_NAMES[job.state] ?: "")
                     }
-                }
-                Block("Nhật ký") {
-                    steps.filter { it.text("started").isNotEmpty() && !Regex("^(Set up|Complete|Post )").containsMatchIn(it.text("name")) }.forEach {
-                        val time = runCatching { clock.format(Instant.parse(it.text("started"))) }.getOrDefault("")
-                        val mark = if (it.text("status") != "completed") "▸" else if (it.text("conclusion") == "success") "✓" else "✗"
-                        Text("$time $mark ${it.text("name")}", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                    }
-                }
-                Block("Thông tin") {
-                    Info("GitHub run", "#${d.optInt("run_number")}")
-                    Info("Thời gian chạy", elapsed(d.text("started"), if (d.text("status") == "completed") d.text("ended") else ""))
                 }
             }
-            if (job?.state == "run" || job?.state == "wait") OutlinedButton({ ask = true }, Modifier.fillMaxWidth()) { Text("Hủy job") }
-            if (job?.state == "bad" || job?.state == "cancel") Button({ state.act("Đã gửi chạy lại") { state.api.post("/api/jobs/$id/retry") } }, Modifier.fillMaxWidth()) { Text("Thử lại") }
+            if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+            job?.decision?.let { Decision(state, job, it) }
+            if (job != null && running) {
+                val p = state.progress[job.videoId]
+                val pc = percent(job, p)
+                if (sourceKind(p) == "magnet" && p?.text("stage") != "done") {
+                    MagnetAnimation()
+                    Text("$pc%", Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.ExtraBold)
+                } else RingAnimation(pc, Modifier.align(Alignment.CenterHorizontally))
+                Muted(detailLine(job, p), Modifier.align(Alignment.CenterHorizontally))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    stages.forEachIndexed { i, s -> Dot(s, if (i < current) "ok" else if (i == current) "run" else "wait") }
+                }
+            }
+            if (d == null) { if (error.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else {
+                // đang chạy: chỉ hiện đúng phần đang làm, trừ khi mở nhật ký
+                val shown = if (running && !log) listOf(current) else stages.indices.toList()
+                shown.forEach { i ->
+                    val st = stageState(groups[i]).let { if (running && i == current && it != "bad") "run" else it }
+                    StageCard(stages[i], st, groups[i], opened[i] ?: (st == "run" || st == "bad")) { opened[i] = !(opened[i] ?: (st == "run" || st == "bad")) }
+                }
+                if (running) TextButton({ log = !log }, Modifier.fillMaxWidth()) { Text(if (log) "Thu gọn" else "Nhật ký chi tiết") }
+                val other = steps.filter { stageOf(it.name) < 0 }
+                if (!running && other.isNotEmpty()) StageCard(Stage("Bước kỹ thuật", Icons.list, Regex("")), stageState(other), other, opened[9] == true) { opened[9] = opened[9] != true }
+            }
         }
+        if (job?.state == "run" || job?.state == "wait") OutlinedButton({ ask = true }, Modifier.fillMaxWidth().padding(bottom = 14.dp).height(52.dp)) { Text("Hủy", color = Bad) }
+        if (job?.state == "bad" || job?.state == "cancel") Button({ state.act("Đã gửi chạy lại") { state.api.post("/api/jobs/$id/retry") } }, Modifier.fillMaxWidth().padding(bottom = 14.dp).height(52.dp)) { Text("Thử lại") }
+        if (job?.state == "ok" && film != null) Button({ state.open(Screen.Play(film.id)) }, Modifier.fillMaxWidth().padding(bottom = 14.dp).height(52.dp)) { Text("Xem phim") }
     }
     if (ask) Confirm("Hủy job này?", { ask = false }) { state.act("Đã gửi lệnh hủy") { state.api.post("/api/jobs/$id/cancel") } }
+}
+
+@Composable
+private fun stageTint(state: String) = when (state) {
+    "ok" -> MaterialTheme.colorScheme.tertiary; "run" -> MaterialTheme.colorScheme.primary; "bad" -> Bad
+    else -> MaterialTheme.colorScheme.surfaceContainerHigh
+}
+
+@Composable
+private fun Dot(stage: Stage, state: String) {
+    Column(Modifier.width(72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(46.dp).clip(CircleShape).background(stageTint(state)), contentAlignment = Alignment.Center) {
+            Icon(stage.icon, null, Modifier.size(20.dp), if (state == "wait") MaterialTheme.colorScheme.onSurfaceVariant else if (state == "ok") Color.Black else Color.White)
+        }
+        Text(stage.name, Modifier.padding(top = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun StageCard(stage: Stage, state: String, steps: List<Step>, open: Boolean, toggle: () -> Unit) {
+    val frame = if (state == "bad") Modifier.border(1.5.dp, Bad, RoundedCornerShape(24.dp)) else Modifier
+    Panel(Modifier.fillMaxWidth().then(frame), toggle) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).clip(CircleShape).background(stageTint(state)), contentAlignment = Alignment.Center) {
+                Icon(stage.icon, null, Modifier.size(17.dp), if (state == "wait") MaterialTheme.colorScheme.onSurfaceVariant else if (state == "ok") Color.Black else Color.White)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(stage.name, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            Muted(when (state) { "bad" -> "lỗi"; "run" -> "đang chạy"; "ok" -> duration(steps.sumOf { it.seconds ?: 0 }.toDouble()); else -> "chưa chạy" })
+        }
+        if (open) steps.filter { it.state != "wait" }.forEach {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(stageTint(it.state)))
+                Spacer(Modifier.width(12.dp))
+                Text(it.name, Modifier.weight(1f), fontSize = 13.sp, color = if (it.state == "bad") Bad else Color.Unspecified)
+                Muted(when (it.state) { "run" -> "…"; "bad" -> "không xong"; else -> it.seconds?.let { s -> "${s} giây" } ?: "" })
+            }
+        }
+    }
 }
 
 @Composable
@@ -260,37 +368,31 @@ fun MagnetAnimation() {
     }
 }
 
-/** 48 ô tượng trưng cho tiến độ tải HLS: mảnh bay từ máy chủ xuống, đủ thì ghép thành một dải. */
+/** Vòng mảnh: mỗi phần tải xong là một mảnh ghép vào, mảnh kế tiếp bay từ ngoài vào chỗ. */
 @Composable
-fun PiecesAnimation(percent: Int) {
+fun RingAnimation(percent: Int, modifier: Modifier = Modifier) {
     val t = loop(900)
-    val merge by animateFloatAsState(if (percent >= 100) 1f else 0f, tween(1200), label = "merge")
-    val n = 48
-    val columns = 8
+    val n = 36
     val got = n * percent / 100
-    Canvas(Modifier.fillMaxWidth().height(260.dp)) {
-        val cell = size.width / columns
-        val box = cell * .82f
-        val top = 40.dp.toPx()
-        val rowH = (size.height - top) / (n / columns)
-        for (i in 0 until n) {
-            val gx = i % columns * cell + (cell - box) / 2
-            val gy = top + i / columns * rowH
-            val w = box + (size.width / n + 1f - box) * merge
-            val h = minOf(box, rowH * .85f)
-            val x = gx + (i * size.width / n - gx) * merge
-            val y = gy + (size.height / 2 - gy) * merge
-            val color = Color.hsv(172f - i * .5f, .7f, .8f)
-            if (i < got) drawRoundRect(color, Offset(x, y), Size(w, h), CornerRadius(12f * (1 - merge)))
-            else drawRoundRect(Color(0x14FFFFFF), Offset(gx, gy), Size(box, h), CornerRadius(12f))
+    val first = MaterialTheme.colorScheme.tertiary
+    val second = MaterialTheme.colorScheme.primary
+    val idle = MaterialTheme.colorScheme.surfaceVariant
+    Box(modifier.size(250.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val piece = Size(12.dp.toPx(), 26.dp.toPx())
+            val top = 20.dp.toPx()
+            fun draw(i: Int, color: Color, out: Float) = rotate(i * 360f / n, center) {
+                drawRoundRect(color, Offset(center.x - piece.width / 2, top - out), piece, CornerRadius(piece.width / 3))
+            }
+            for (i in 0 until n) draw(i, if (i >= got) idle else if (i < n / 3) first else second, 0f)
+            if (got < n) repeat(3) { k ->
+                val q = (t + k / 3f) % 1f
+                draw((got + k).coerceAtMost(n - 1), second.copy(alpha = q), (1f - q) * top)
+            }
         }
-        if (got < n) repeat(3) { k ->
-            val i = (got + k).coerceAtMost(n - 1)
-            val q = (t + k / 3f) % 1f
-            val tx = i % columns * cell + (cell - box) / 2
-            val ty = top + i / columns * rowH
-            val sx = size.width / 2 - box / 2
-            drawRoundRect(Color(0xFF60A5FA).copy(alpha = q), Offset(sx + (tx - sx) * q, ty * q), Size(box, minOf(box, rowH * .85f)), CornerRadius(12f))
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("$percent%", fontSize = 48.sp, fontWeight = FontWeight.ExtraBold)
+            Muted("ghép mảnh")
         }
     }
 }

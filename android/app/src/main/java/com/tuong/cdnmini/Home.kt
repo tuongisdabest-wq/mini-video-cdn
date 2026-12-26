@@ -66,8 +66,9 @@ fun Report(state: AppState) {
     val films = state.films.filter { it.category != "sensitive" }
     val used = usedBytes(state)
     val week = state.films.filter { within(it.addedAt, 7 * 86400) }.sumOf { it.bytes }
-    val running = state.jobs.count { it.state == "run" }
-    val failed = state.jobs.count { it.state == "bad" && within(it.at, 86400) }
+    val jobs = state.jobs.filter { !state.hidden(it) }
+    val running = jobs.count { it.state == "run" }
+    val failed = jobs.count { it.state == "bad" && within(it.at, 86400) }
     val today = LocalDate.now()
     val shelves = remember(films) { entries(films) }
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -117,7 +118,7 @@ fun Report(state: AppState) {
             }
             Row { Muted("${days.first().dayOfMonth}/${days.first().monthValue}", Modifier.weight(1f)); Muted("Hôm nay: ${counts.last()}") }
         }
-        val attention = state.jobs.filter { it.state == "ask" || (it.state == "bad" && within(it.at, 86400)) }.take(4)
+        val attention = jobs.filter { it.state == "ask" || (it.state == "bad" && within(it.at, 86400)) }.take(4)
         if (attention.isNotEmpty()) {
             H2("Cần để ý", Modifier.padding(top = 8.dp))
             attention.forEach { job ->

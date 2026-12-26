@@ -22,6 +22,7 @@ sealed interface Screen {
     data class Subs(val id: String) : Screen
     data class ZipSubs(val groupId: String) : Screen
     data object Magnet : Screen
+    data object HiddenHistory : Screen
     data object Settings : Screen
     data object Speed : Screen
     data object Lab : Screen
@@ -43,6 +44,9 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
     var filmFilter by mutableStateOf("")
     var serverFocus by mutableStateOf("")       // phim được mở thẳng hộp thoại ở màn Server app
     var pickTorrent by mutableStateOf(false)    // mở màn Magnet rồi chọn file luôn
+
+    /** Job của phim 0001: chỉ hiện trong mục 0001, không thông báo. */
+    fun hidden(job: Job) = job.secretId || film(job)?.category == "sensitive"
 
     fun open(screen: Screen) { stack.add(screen) }
     fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else tab = 0 }

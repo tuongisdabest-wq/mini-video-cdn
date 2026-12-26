@@ -142,6 +142,7 @@ fun FilmsTab(state: AppState) {
         CircleButton(Icons.list, "Quản lý phim") { state.open(Screen.Manage()) }
     }) {
         Chips(linkedMapOf("" to "Tất cả", "long" to "Phim dài", "series" to "Phim bộ", "normal" to "Thường", "sensitive" to "0001"), filter) { state.filmFilter = it }
+        if (filter == "sensitive") OutlinedButton({ state.open(Screen.HiddenHistory) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Lịch sử tải 0001") }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
             if (all.isEmpty()) item { Muted(if (state.loaded) "Chưa có phim nào ở mục này." else "Đang tải thư viện…", Modifier.padding(vertical = 20.dp)) }
         if (continuing.isNotEmpty()) item {
