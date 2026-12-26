@@ -2,7 +2,7 @@ package com.tuong.cdnmini
 
 import android.content.Context
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -47,7 +47,12 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) Lock.open = false   // rời app là khóa lại 0001
+    }
+
     private var openJob by mutableLongStateOf(0L)   // job được chạm từ thông báo
 
     override fun onNewIntent(intent: Intent) {
@@ -82,7 +87,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Login(api: Api, done: () -> Unit) {
-    var address by remember { mutableStateOf(api.base) }
+    var address by remember { mutableStateOf(api.base.ifEmpty { "https://vcdn-dash.anhmuonemsongsao08.workers.dev" }) }
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -145,6 +150,7 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
     LaunchedEffect(state.message) {
         if (state.message.isNotEmpty()) { snackbar.showSnackbar(state.message); state.message = "" }
     }
+    SecureWindow()
     BackHandler(state.stack.isNotEmpty() || state.tab != 0) { state.back() }
     var adding by remember { mutableStateOf(false) }
     val screen = state.stack.lastOrNull()
@@ -161,34 +167,36 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
                     label = "screen",
                 ) { target ->
                     Box(Modifier.fillMaxSize()) {
-                        when (target) {
-                            null -> pages.SaveableStateProvider("tabs") {
-                                HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 3) { page ->
-                                    Box(Modifier.fillMaxSize()) {
-                                        when (page) {
-                                            0 -> Report(state)
-                                            1 -> FilmsTab(state)
-                                            2 -> QueueTab(state)
-                                            else -> StoreTab(state)
+                        Locked(state, state.secret(target)) {
+                            when (target) {
+                                null -> pages.SaveableStateProvider("tabs") {
+                                    HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 3) { page ->
+                                        Box(Modifier.fillMaxSize()) {
+                                            when (page) {
+                                                0 -> Report(state)
+                                                1 -> FilmsTab(state)
+                                                2 -> QueueTab(state)
+                                                else -> StoreTab(state)
+                                            }
                                         }
                                     }
                                 }
+                                Screen.Sites -> Sites(state)
+                                is Screen.Detail -> DetailScreen(state, target.id)
+                                is Screen.Manage -> Library(state, target.site)
+                                Screen.Server -> ServerTab(state)
+                                Screen.Tools -> ToolsScreen(state)
+                                is Screen.Play -> PlayerScreen(state, target.id)
+                                is Screen.Add -> AddScreen(state, target.prefill)
+                                is Screen.JobDetail -> JobScreen(state, target.id)
+                                is Screen.Subs -> SubsScreen(state, target.id)
+                                is Screen.ZipSubs -> ZipScreen(state, target.groupId)
+                                Screen.Magnet -> MagnetScreen(state, magnet)
+                                Screen.Settings -> SettingsScreen(state, theme, setTheme)
+                                Screen.Speed -> SpeedScreen(state)
+                                Screen.Lab -> LabScreen(state, lab)
+                                Screen.HiddenHistory -> HiddenHistory(state)
                             }
-                            Screen.Sites -> Sites(state)
-                            is Screen.Detail -> DetailScreen(state, target.id)
-                            is Screen.Manage -> Library(state, target.site)
-                            Screen.Server -> ServerTab(state)
-                            Screen.Tools -> ToolsScreen(state)
-                            is Screen.Play -> PlayerScreen(state, target.id)
-                            is Screen.Add -> AddScreen(state, target.prefill)
-                            is Screen.JobDetail -> JobScreen(state, target.id)
-                            is Screen.Subs -> SubsScreen(state, target.id)
-                            is Screen.ZipSubs -> ZipScreen(state, target.groupId)
-                            Screen.Magnet -> MagnetScreen(state, magnet)
-                            Screen.Settings -> SettingsScreen(state, theme, setTheme)
-                            Screen.Speed -> SpeedScreen(state)
-                            Screen.Lab -> LabScreen(state, lab)
-                            Screen.HiddenHistory -> HiddenHistory(state)
                         }
                     }
                 }

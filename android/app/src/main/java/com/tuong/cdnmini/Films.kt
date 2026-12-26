@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
 import coil.compose.AsyncImage
 import java.time.Instant
 import java.time.LocalDate
@@ -132,8 +133,10 @@ fun FilmsTab(state: AppState) {
     val watch = remember { Watch(context) }
     val filter = state.filmFilter
     // chỉ lọc và gom lại khi thư viện hoặc bộ lọc đổi
-    val films = remember(state.films, filter) {
-        state.films.filter {
+    val locked = filter == "sensitive" && !Lock.open
+    val activity = context as FragmentActivity
+    val films = remember(state.films, filter, locked) {
+        if (locked) emptyList() else state.films.filter {
             when (filter) {
                 "sensitive" -> it.category == "sensitive"
                 "series" -> it.category != "sensitive" && it.group?.type == "series"
@@ -149,7 +152,7 @@ fun FilmsTab(state: AppState) {
     val ticked = remember { mutableStateListOf<String>() }
     var confirm by remember { mutableStateOf(false) }
     // chỉ xóa đúng những gì đang thấy: đổi bộ lọc thì bỏ tick
-    LaunchedEffect(filter) { ticked.clear() }
+    LaunchedEffect(filter, Lock.open) { ticked.clear() }
     val chosen = all.filter { it.key in ticked }
     fun tick(key: String) { if (key in ticked) ticked.remove(key) else ticked.add(key) }
 
@@ -160,10 +163,13 @@ fun FilmsTab(state: AppState) {
         Spacer(Modifier.width(8.dp))
         CircleButton(Icons.list, "Quản lý phim") { state.open(Screen.Manage()) }
     }) {
-        Chips(linkedMapOf("" to "Tất cả", "long" to "Phim dài", "series" to "Phim bộ", "normal" to "Thường", "sensitive" to "0001"), filter) { state.filmFilter = it }
-        if (filter == "sensitive") OutlinedButton({ state.open(Screen.HiddenHistory) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Lịch sử tải 0001") }
+        Chips(linkedMapOf("" to "Tất cả", "long" to "Phim dài", "series" to "Phim bộ", "normal" to "Thường", "sensitive" to "0001"), filter) {
+            if (it == "sensitive") Lock.ask(activity, { m -> state.message = m }) { state.filmFilter = it } else state.filmFilter = it
+        }
+        if (locked) Button({ Lock.ask(activity, { state.message = it }) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("🔒 Mở khóa 0001") }
+        if (filter == "sensitive" && !locked) OutlinedButton({ state.open(Screen.HiddenHistory) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Lịch sử tải 0001") }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
-            if (all.isEmpty()) item { Muted(if (state.loaded) "Chưa có phim nào ở mục này." else "Đang tải thư viện…", Modifier.padding(vertical = 20.dp)) }
+            if (all.isEmpty() && !locked) item { Muted(if (state.loaded) "Chưa có phim nào ở mục này." else "Đang tải thư viện…", Modifier.padding(vertical = 20.dp)) }
         if (continuing.isNotEmpty()) item {
             H2("Xem tiếp", Modifier.padding(top = 6.dp, bottom = 10.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

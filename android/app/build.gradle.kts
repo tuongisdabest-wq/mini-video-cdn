@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.tuong.cdnmini"
     compileSdk = 35
-    defaultConfig { applicationId = "com.tuong.cdnmini"; minSdk = 26; targetSdk = 35; versionCode = 13; versionName = "1.3" }
+    defaultConfig { applicationId = "com.tuong.cdnmini"; minSdk = 26; targetSdk = 35; versionCode = 14; versionName = "1.4" }
     // Có khoá riêng (đặt qua biến môi trường trên CI) thì ký bằng nó, không thì dùng khoá debug.
     val keystore = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
     signingConfigs {
@@ -38,4 +38,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
 }

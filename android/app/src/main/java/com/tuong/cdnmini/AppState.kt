@@ -53,6 +53,19 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
     fun hidden(job: Job) = job.secretId || job.videoId in secretNames || job.title in secretNames ||
         job.videoId in api.store.getStringSet("secret", emptySet()).orEmpty()
 
+    fun secretFilm(id: String) = id in secretNames || id in api.store.getStringSet("secret", emptySet()).orEmpty()
+
+    /** Màn hình này có lộ nội dung 0001 không. */
+    fun secret(screen: Screen?) = when (screen) {
+        Screen.HiddenHistory -> true
+        is Screen.Detail -> secretFilm(screen.id)
+        is Screen.Play -> secretFilm(screen.id)
+        is Screen.Subs -> secretFilm(screen.id)
+        is Screen.ZipSubs -> films.any { it.group?.id == screen.groupId && it.category == "sensitive" }
+        is Screen.JobDetail -> jobs.firstOrNull { it.id == screen.id }?.let(::hidden) ?: false
+        else -> false
+    }
+
     fun name(job: Job) = jobName(api.store, job)
 
     /** Lệnh vừa gửi mà GitHub chưa kịp liệt kê: mã video -> (loại job, giờ gửi). */
