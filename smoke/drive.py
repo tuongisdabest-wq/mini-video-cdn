@@ -63,24 +63,24 @@ def home():
 def raw(name): (out / f"{name}.png").write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
 def main_screens():
     home(); time.sleep(8); shot("01-trangchu")
-    tap("Phim", scroll=False); time.sleep(8); shot("02-phim")
-    tap("Đang tải", scroll=False); shot("03-dangtai")
-    tap("Kho", scroll=False); shot("04-kho")
+    nav("Phim"); time.sleep(8); shot("02-phim")
+    nav("Đang tải"); shot("03-dangtai")
+    nav("Kho"); shot("04-kho")
 def add():
-    home(); tap("Thêm phim", scroll=False); shot("05-bang-them"); tap("Nhập chi tiết", scroll=False)
+    home(); nav("+"); shot("05-bang-them"); tap("Nhập chi tiết", scroll=False)
     tap("Dán link, mỗi link một dòng", scroll=False)
     adb("shell", "input", "text", "https://a.com/The.Great.Flood.2025.1080p.mkv"); adb("shell", "input", "keyevent", "66"); time.sleep(2)
     adb("shell", "input", "text", "https://drive.google.com/file/d/1aB9xQabcdefgh/view"); adb("shell", "input", "keyevent", "66"); time.sleep(2)
     back(); shot("06-them-phim")
     tap("Tùy chọn thêm"); adb("shell", "input", "swipe", "500", "1500", "500", "700", "300"); time.sleep(2); shot("07-tuy-chon")
 def tmdb():
-    home(); tap("Phim", scroll=False); time.sleep(3); tap("The Great Flood"); shot("08-trang-phim")
+    home(); nav("Phim"); time.sleep(3); tap("The Great Flood"); shot("08-trang-phim")
     tap("TMDB", scroll=False); time.sleep(20); shot("09-gan-tmdb")
     back(); back()
 def player():
     home(); time.sleep(3); tap("Xem ngay", scroll=False); time.sleep(5); raw("10-player"); back()
 def server():
-    home(); tap("Kho", scroll=False); tap("Server app"); shot("11-server")
+    home(); nav("Kho"); tap("Server app"); shot("11-server")
 for f in (main_screens, add, tmdb, player, server):
     step(f)
 crash = adb("logcat", "-d", "-s", "AndroidRuntime:E")
