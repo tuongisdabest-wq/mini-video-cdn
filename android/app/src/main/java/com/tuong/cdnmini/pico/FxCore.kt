@@ -1,4 +1,4 @@
-package com.tuong.cdnmini
+package com.tuong.cdnmini.pico
 
 import kotlin.math.PI
 import kotlin.math.abs

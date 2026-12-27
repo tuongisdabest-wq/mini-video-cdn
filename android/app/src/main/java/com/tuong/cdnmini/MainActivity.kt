@@ -44,6 +44,14 @@ import androidx.compose.foundation.pager.rememberPagerState
 import kotlinx.coroutines.flow.drop
 import android.content.Intent
 import android.os.Build
+import androidx.core.app.PictureInPictureModeChangedInfo
+import com.tuong.cdnmini.pico.AppIsland
+import com.tuong.cdnmini.pico.AudioFx
+import com.tuong.cdnmini.pico.PlayerScreen
+import com.tuong.cdnmini.pico.FxIsland
+import com.tuong.cdnmini.pico.NetCache
+import com.tuong.cdnmini.pico.PicoOpt
+import com.tuong.cdnmini.pico.Store
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 
@@ -60,10 +68,36 @@ class MainActivity : FragmentActivity() {
         openJob = intent.getLongExtra("job", 0L)
     }
 
+    private var inPip by mutableStateOf(false)
+
+    override fun onStart() {
+        super.onStart()
+        AudioFx.setForeground(true)
+    }
+
+    override fun onStop() {
+        AudioFx.setForeground(false)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) AudioFx.stop()
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) openJob = intent.getLongExtra("job", 0L)
+        // âm thanh, Dynamic Island và tải trước lấy từ Pico
+        val app = applicationContext
+        Thread { NetCache.purge(app) }.start()
+        NetCache.loadOpts(app)
+        val store = Store(app)
+        AudioFx.init(store)
+        PicoOpt.init(store)
+        AudioFx.start(this)
+        addOnPictureInPictureModeChangedListener { info: PictureInPictureModeChangedInfo -> inPip = info.isInPictureInPictureMode }
         val api = Api(applicationContext)
         val prefs = getSharedPreferences("ui", Context.MODE_PRIVATE)
         setContent {
@@ -79,6 +113,9 @@ class MainActivity : FragmentActivity() {
                     var loggedIn by remember { mutableStateOf(api.cookie.isNotEmpty()) }
                     if (loggedIn) Shell(api, theme, { theme = it; prefs.edit().putString("theme", it).apply() }, openJob, { openJob = 0L }) { loggedIn = false }
                     else Login(api) { loggedIn = true }
+                    // vẽ trên mọi màn, kể cả trình phát
+                    FxIsland(inPlayer = false, inPip = inPip)
+                    AppIsland(inPip)
                 }
             }
         }

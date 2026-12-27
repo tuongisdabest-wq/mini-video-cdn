@@ -26,6 +26,7 @@ fun SettingsScreen(state: AppState, theme: String, setTheme: (String) -> Unit) {
     Page("Cài đặt", state::back) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Block("Giao diện") { Chips(linkedMapOf("auto" to "Tự động", "light" to "Sáng", "dark" to "Tối"), theme, setTheme) }
+            PicoSettings()
             Block("Tài khoản PikPak") {
                 if (state.accounts.isEmpty()) Muted("Chưa có tài khoản.")
                 state.accounts.forEach { a ->

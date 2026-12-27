@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.tuong.cdnmini"
     compileSdk = 35
-    defaultConfig { applicationId = "com.tuong.cdnmini"; minSdk = 26; targetSdk = 35; versionCode = 17; versionName = "1.7" }
+    defaultConfig { applicationId = "com.tuong.cdnmini"; minSdk = 33; targetSdk = 35; versionCode = 18; versionName = "1.8" }
     // Có khoá riêng (đặt qua biến môi trường trên CI) thì ký bằng nó, không thì dùng khoá debug.
     val keystore = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
     signingConfigs {
@@ -21,7 +21,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
         }
     }
@@ -38,6 +38,10 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-datasource:1.5.1")
+    implementation("androidx.media3:media3-database:1.5.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment-ktx:1.8.5")
 }

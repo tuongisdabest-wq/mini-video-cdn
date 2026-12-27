@@ -1,4 +1,4 @@
-package com.tuong.cdnmini
+package com.tuong.cdnmini.pico
 
 import android.content.Context
 import androidx.compose.runtime.getValue
