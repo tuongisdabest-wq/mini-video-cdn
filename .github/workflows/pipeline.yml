@@ -201,6 +201,7 @@ jobs:
         if: inputs.action == 'add' && (inputs.source_url != '' || inputs.source_urls != '')
         env:
           SOURCE_HEADERS: ${{ secrets.SOURCE_HEADERS }}
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
           PIKPAK_TOKEN: ${{ secrets.PIKPAK_TOKEN }}
           PIKPAK_ACCOUNT: ${{ inputs.pikpak_account }}
           DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
