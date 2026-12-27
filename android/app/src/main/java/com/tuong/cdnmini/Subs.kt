@@ -99,6 +99,7 @@ fun SubsScreen(state: AppState, id: String) {
                         Checkbox(dir in remove, { if (it) remove.add(dir) else remove.remove(dir) })
                         Text("${s.text("name").ifEmpty { dir }} · ${s.text("lang").ifEmpty { "không rõ" }}${if (s.optBoolean("default")) " · mặc định" else ""}")
                     }
+                    if (film != null) key(dir) { SubDownload(state, film.master, dir, "${film.title} - ${s.text("lang").ifEmpty { "sub" }}") }
                 }
             }
             Block("Thêm sub mới") {
