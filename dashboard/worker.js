@@ -37,6 +37,8 @@ const SUB_EXT = /\.(srt|vtt|ass|ssa)$/i;
 const SUB_MAX_B64 = 2_800_000;   // .torrent: ~2 MB sau khi giải mã base64
 const SUBFILE_MAX_B64 = 6_800_000;   // file sub (.ass có thể nặng): ~5 MB sau khi giải mã base64
 const subName = (v) => String(v || "").replace(/["\r\n\\]/g, " ").trim().slice(0, 60);
+const SUB_DEFAULT_NAME = { vi: "Tiếng Việt", en: "Tiếng Anh" };   // không đặt tên: lấy theo ngôn ngữ, giống subedit.py
+const subTitle = (v, lang) => { const n = subName(v); return n && n !== "Phụ đề" ? n : SUB_DEFAULT_NAME[lang.toLowerCase().split("-")[0]] || "Phụ đề"; };
 function subOps(o) {   // kiểm tra và chuẩn hóa; giống check_ops trong scripts/subedit.py
   if (!o || typeof o !== "object") throw new Error("Thiếu thông tin sub");
   const out = {};
@@ -52,7 +54,7 @@ function subOps(o) {   // kiểm tra và chuẩn hóa; giống check_ops trong s
       const off = a.offset === undefined || a.offset === "" ? 0 : +a.offset;
       if (!Number.isFinite(off) || Math.abs(off) > 600) throw new Error("Lệch giờ phải trong khoảng ±600 giây");
       const lang = String(a.lang || "");
-      return { key: a.key, name: subName(a.name) || "Phụ đề", lang: SUB_LANG.test(lang) ? lang.toLowerCase() : "", offset: Math.round(off * 1000) / 1000, default: !!a.default };
+      return { key: a.key, name: subTitle(a.name, lang), lang: SUB_LANG.test(lang) ? lang.toLowerCase() : "", offset: Math.round(off * 1000) / 1000, default: !!a.default };
     });
   }
   if (!(out.remove && out.remove.length) && !(out.add && out.add.length)) throw new Error("Chưa có thay đổi nào");

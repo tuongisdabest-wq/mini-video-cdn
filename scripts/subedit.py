@@ -61,7 +61,10 @@ def check_ops(ops):
             off = a.get("offset", 0)
             if not isinstance(off, (int, float)) or isinstance(off, bool) or abs(off) > 600:
                 raise ValueError("lệch giờ phải trong khoảng ±600 giây")
-            items.append({"key": a["key"], "name": clean_name(a.get("name")) or "Phụ đề",
+            name = clean_name(a.get("name"))
+            if name in ("", "Phụ đề"):   # không đặt tên: lấy theo ngôn ngữ
+                name = {"vi": "Tiếng Việt", "en": "Tiếng Anh"}.get(lang.lower().split("-")[0], "Phụ đề")
+            items.append({"key": a["key"], "name": name,
                           "lang": lang.lower() if LANG.match(lang) else "", "offset": round(float(off), 3),
                           "default": bool(a.get("default"))})
         out["add"] = items
