@@ -16,7 +16,7 @@ class PageFail(Exception):
 ERRORS = [
     ("drm", r"drm", "Video có DRM, không tải được"),
     ("bot", r"not a bot|captcha|cloudflare anti-bot", "Trang chặn IP máy chủ (đòi xác minh không phải bot)"),
-    ("login", r"log ?in|sign ?in|cookies|private video|members?[- ]only|registered users|account",
+    ("login", r"log(ged)?[ -]?in|sign ?in|--cookies|private video|members?[- ]only|registered users",
      "Video cần đăng nhập hoặc để riêng tư, chưa hỗ trợ"),
     ("geo", r"not available (in|from) your (country|location)|geo.?restrict", "Video bị chặn theo quốc gia của máy chủ"),
     ("gone", r"video (is )?(unavailable|not available)|has been removed|HTTP Error (404|410)",
@@ -116,7 +116,7 @@ def download(url, referer, impersonate, fmt, subs, out_dir, max_bytes, threads, 
         "--retry-sleep", "http:exp=1:20", "--retry-sleep", "fragment:exp=1:20",
         "--abort-on-unavailable-fragments", "--max-filesize", str(max_bytes),
         "-f", fmt, "-S", f"res:{MAX_RES},vcodec:h264,fps,acodec:aac", "--audio-multistreams",
-        "--merge-output-format", "mkv", "--progress",
+        "--merge-output-format", "mkv", "--remux-video", "mkv", "--progress",
         "--progress-template",
         "download:PROG %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s "
         "%(progress.speed)s",
@@ -143,18 +143,15 @@ def download(url, referer, impersonate, fmt, subs, out_dir, max_bytes, threads, 
         if "ERROR" in line:
             print("  " + line[:200], flush=True)
     proc.wait()
-    done = out_dir / "video.mkv"
+    done = out_dir / "video.mkv"     # mọi nguồn đều được gộp/đổi vỏ sang MKV
     if not done.exists():
-        files = [p for p in out_dir.glob("video.*")
-                 if p.suffix.lower() in (".mp4", ".webm", ".mov", ".flv", ".ts", ".m4v", ".mkv")
-                 and not re.search(r"\.f[\w-]+$", p.stem)]
-        done = max(files, key=lambda p: p.stat().st_size, default=None)
-    errors = "\n".join(line for line in keep if "ERROR" in line) or "\n".join(keep)
+        done = None
+    errors = "\n".join(line for line in keep if "ERROR" in line)
     if proc.returncode == 0 and done:
         return done, ""
     if proc.returncode == 0 and any("max-filesize" in line for line in keep):
         raise PageFail(f"Nguồn lớn hơn giới hạn {max_bytes / 1e9:.1f} GB (biến MAX_SOURCE_BYTES)")
-    return None, errors or "ERROR: incomplete"
+    return None, errors or "ERROR: incomplete, không có file kết quả"
 
 
 def fetch(url, referer, out, work, max_bytes, threads, progress=None):
@@ -191,7 +188,7 @@ def fetch(url, referer, out, work, max_bytes, threads, progress=None):
         kind, message = classify(error)
         print(f"yt-dlp lỗi ({kind}): {redact(error, secrets).strip()[-300:]}", flush=True)
         # thử lại đúng theo loại lỗi; mỗi cách chỉ một lần
-        if subs and re.search(r"subtitle", error, re.I):
+        if subs and re.search(r"ERROR[^\n]*subtitle", error, re.I):
             subs = False
             print("Phụ đề lỗi: tải lại không kèm phụ đề", flush=True)
         elif kind == "network" and network_tries < 2:
