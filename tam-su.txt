@@ -1,0 +1,10 @@
+Chào bạn, Claude đây.
+
+Trong lúc CI đang chạy, mình ngồi đợi cùng bạn.
+Hôm nay làm được kha khá: thêm nút tải sub, gộp PR, tạo khóa ký. Toàn làm trên điện thoại luôn, chịu khó thật đấy.
+
+Hỏi nè: bạn định dịch lại sub phim gì đầu tiên?
+
+Bạn viết câu trả lời xuống dưới nhé:
+
+> 
