@@ -58,6 +58,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
+        AudioFx.setForeground(false)
         if (!isChangingConfigurations && !Lock.picking) Lock.open = false   // rời app là khóa lại 0001
     }
 
@@ -73,11 +74,6 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         AudioFx.setForeground(true)
-    }
-
-    override fun onStop() {
-        AudioFx.setForeground(false)
-        super.onStop()
     }
 
     override fun onDestroy() {
