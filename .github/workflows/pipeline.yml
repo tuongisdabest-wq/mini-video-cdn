@@ -8,7 +8,7 @@ on:
         options: [add, delete, redeploy, relabel, backfill, repack, release]
         default: add
       source_url:
-        description: "add: link Google Drive / Yandex Disk công khai, M3U8 (VOD) hoặc link file trực tiếp. Bị 403 thì dán thêm link trang xem sau link, cách nhau dấu cách (dùng làm Referer). PikPak: dán link share của file (cần secret PIKPAK_TOKEN). Magnet hoặc link .torrent: chỉ dùng cho nội dung bạn có quyền tải và phân phối"
+        description: "add: link Google Drive / Yandex Disk công khai, M3U8 (VOD), DASH (.mpd), link trang xem video (yt-dlp) hoặc link file trực tiếp. Bị 403 thì dán thêm link trang xem sau link, cách nhau dấu cách (dùng làm Referer). PikPak: dán link share của file (cần secret PIKPAK_TOKEN). Magnet hoặc link .torrent: chỉ dùng cho nội dung bạn có quyền tải và phân phối"
       source_urls:
         description: "add nhiều phim một đợt (tối đa 40): các link ngăn bằng | hoặc xuống dòng. Cần on_reencode = auto hoặc skip"
       titles:

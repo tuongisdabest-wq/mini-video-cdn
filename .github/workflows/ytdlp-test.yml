@@ -1,0 +1,28 @@
+name: ytdlp test tam (khong deploy)
+on:
+  push:
+    branches: [claude/ytdlp-smart]
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        url:
+          - https://www.youtube.com/watch?v=aqz-KE-bpKQ
+          - https://vimeo.com/1084537
+          - https://dash.akamaized.net/envivio/EnvivioDash3/manifest.mpd
+          - https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_first_23_seconds_1080p.ogv
+          - https://archive.org/details/BigBuckBunny_124
+          - https://example.com/
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - env:
+          FETCH_URL: ${{ matrix.url }}
+        run: |
+          python3 scripts/fetch.py
+          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of csv=p=0 work/input.mp4
