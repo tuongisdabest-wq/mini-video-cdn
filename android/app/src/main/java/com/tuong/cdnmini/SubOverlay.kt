@@ -87,7 +87,7 @@ private fun Options(names: List<String>, on: Int, pick: (Int) -> Unit) {
 
 /** Bảng phụ đề đè lên video ở mép phải, phim vẫn chạy để thấy ngay kết quả. */
 @Composable
-fun SubPanel(tracks: Tracks, look: SubLook, change: (SubLook) -> Unit, select: (Tracks.Group?) -> Unit, modifier: Modifier, close: () -> Unit) {
+fun SubPanel(tracks: Tracks, look: SubLook, change: (SubLook) -> Unit, select: (Tracks.Group?) -> Unit, modifier: Modifier, open: () -> Unit, local: @Composable () -> Unit, close: () -> Unit) {
     val subs = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
     Column(
         modifier.width(320.dp).background(Color(0xE6121218), RoundedCornerShape(24.dp))
@@ -96,8 +96,10 @@ fun SubPanel(tracks: Tracks, look: SubLook, change: (SubLook) -> Unit, select: (
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Phụ đề", Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.ExtraBold)
+            IconButton(open) { Icon(Icons.folder, "Mở file phụ đề trên máy", Modifier.size(22.dp), Color.White) }
             TextButton(close) { Text("✕", color = Color.White) }
         }
+        local()
         if (subs.isEmpty()) Label("Phim này chưa có phụ đề.")
         Options(listOf("Tắt") + subs.mapIndexed { i, g -> g.getTrackFormat(0).let { it.label ?: it.language ?: "Phụ đề ${i + 1}" } },
             subs.indexOfFirst { it.isSelected } + 1) { select(if (it == 0) null else subs[it - 1]) }

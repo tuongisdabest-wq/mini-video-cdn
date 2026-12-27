@@ -5,8 +5,6 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,7 +16,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,10 +45,9 @@ class Torrent(val key: String, val src: String, val name: String, val files: Lis
 
 class Scan(val req: String, val urls: List<String>) { val got = HashSet<Int>() }
 
-/** Giữ lại khi rời màn Magnet; mã lần quét được lưu để mở lại app vẫn lấy được kết quả. */
+/** Giữ lại khi rời màn Thêm phim; mã lần quét được lưu để mở lại app vẫn lấy được kết quả. */
 class MagnetState(context: Context) {
     private val prefs = context.getSharedPreferences("magnet", Context.MODE_PRIVATE)
-    var input by mutableStateOf("")
     var bitrate by mutableStateOf("")
     var codec by mutableStateOf("h264")
     var reencode by mutableStateOf("ask")
@@ -114,52 +110,29 @@ private fun torrentFiles(bytes: ByteArray): Pair<String, List<TFile>> {
     }
 }
 
+/** Chọn file .torrent trên máy, đọc danh sách video rồi gửi lên server. Trả về hàm mở hộp chọn. */
 @Composable
-fun MagnetScreen(state: AppState, m: MagnetState) {
+fun rememberTorrentPicker(state: AppState, m: MagnetState): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        Lock.pickDone()
         scope.launch {
             for (uri in uris) runCatching {
                 val file = readFile(context, uri, 2_000_000)
                 val (name, files) = torrentFiles(file.bytes)
                 val src = state.api.post("/api/torrent", obj("data" to Base64.encodeToString(file.bytes, Base64.NO_WRAP))).getString("src")
-                m.torrents.add(Torrent(src, src, name, files, "", ""))
+                if (m.torrents.none { it.key == src }) m.torrents.add(Torrent(src, src, name, files, "", ""))
             }.onFailure { state.message = "Không đọc được file .torrent: ${it.message}" }
         }
     }
-    LaunchedEffect(Unit) { while (true) { m.poll(state); delay(4000) } }
-    LaunchedEffect(state.pickTorrent) {
-        if (state.pickTorrent) { state.pickTorrent = false; pick.launch(arrayOf("application/x-bittorrent", "application/octet-stream")) }
-    }
+    return { Lock.pickStart(); pick.launch(arrayOf("application/x-bittorrent", "application/octet-stream")) }
+}
 
-    fun scan(urls: List<String>) = state.act("Đã gửi, thường mất 1 đến 6 phút") {
-        val d = state.api.post("/api/magnet/scan", obj("urls" to arr(urls)))
-        m.add(Scan(d.getString("req"), d.optJSONArray("urls").strings()))
-        m.input = ""
-    }
-
-    Page("Magnet", state::back) {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-            item {
-                Block {
-                    Field(m.input, { m.input = it }, "Dán một hoặc nhiều magnet (tối đa 40)", lines = 2)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val urls = parseLinks(m.input).list.filter { it.startsWith("magnet:", true) }
-                        Button({ scan(urls) }, enabled = urls.isNotEmpty() && !state.busy) { Text("Lấy danh sách file") }
-                        OutlinedButton({ pick.launch(arrayOf("application/x-bittorrent", "application/octet-stream")) }) { Text("File .torrent") }
-                    }
-                    if (m.scans.isNotEmpty() || m.torrents.isNotEmpty()) TextButton({ m.clear() }) { Text("Xóa danh sách") }
-                }
-            }
-            if (m.pending > 0) item {
-                MagnetAnimation()
-                Muted("Đang lấy metadata, còn ${m.pending} magnet…")
-            }
-            items(m.torrents, key = { it.key }) { t -> TorrentCard(state, m, t) { scan(listOf(t.url)) } }
-            if (m.torrents.any { it.selected.isNotEmpty() }) item { SendBlock(state, m) }
-        }
-    }
+fun scanMagnets(state: AppState, m: MagnetState, urls: List<String>, sent: () -> Unit = {}) = state.act("Đã gửi, thường mất 1 đến 6 phút") {
+    val d = state.api.post("/api/magnet/scan", obj("urls" to arr(urls)))
+    m.add(Scan(d.getString("req"), d.optJSONArray("urls").strings()))
+    sent()
 }
 
 @Composable
@@ -173,7 +146,7 @@ private fun NumberBox(value: Int, onChange: (Int) -> Unit) {
 }
 
 @Composable
-private fun TorrentCard(state: AppState, m: MagnetState, t: Torrent, retry: () -> Unit) {
+fun TorrentCard(state: AppState, m: MagnetState, t: Torrent, retry: () -> Unit) {
     var open by remember { mutableStateOf(t.videos.size <= 12) }
     Block(t.name.ifEmpty { "Magnet lỗi" }) {
         if (t.error.isNotEmpty()) {
@@ -244,7 +217,7 @@ private fun body(m: MagnetState, t: Torrent): JSONObject {
 }
 
 @Composable
-private fun SendBlock(state: AppState, m: MagnetState) {
+fun SendBlock(state: AppState, m: MagnetState) {
     val chosen = m.torrents.filter { it.error.isEmpty() && it.selected.isNotEmpty() }
     Block("Gửi vào hàng đợi") {
         Choice("Bitrate", linkedMapOf("" to "Tối đa 16 Mbps", "1" to "Giữ bitrate gốc"), m.bitrate) { m.bitrate = it }
@@ -264,7 +237,10 @@ private fun SendBlock(state: AppState, m: MagnetState) {
                         throw e
                     }
                     files.forEach { t.sent.add(it); t.selected.remove(it) }
+                    if (!t.series || t.videos.all { it.i in t.sent }) m.torrents.remove(t)
                 }
+                // gửi hết thì sang thẳng Hàng đợi
+                if (m.torrents.isEmpty() && m.pending == 0) { m.clear(); state.back(); state.tab = 2 }
             }
         }, Modifier.fillMaxWidth(), enabled = wrong == null && !state.busy) { Text("Thêm ${chosen.sumOf { it.selected.size }} video") }
     }

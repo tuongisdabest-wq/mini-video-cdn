@@ -51,6 +51,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 
 private fun clock(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
@@ -125,6 +128,17 @@ fun PlayerScreen(state: AppState, startId: String) {
     var subPanel by remember { mutableStateOf(false) }
     var cues by remember { mutableStateOf(emptyList<Cue>()) }
     var look by remember { mutableStateOf(SubLook.load(prefs)) }
+    var local by remember { mutableStateOf<LocalSub?>(null) }
+    var localText by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val pickSub = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        Lock.pickDone()
+        activity?.window?.let(::immerse)
+        if (uri != null) scope.launch {
+            runCatching { LocalSub.open(readFile(context, uri, 5_000_000)) }
+                .onSuccess { local = it }.onFailure { state.message = it.message ?: "Không đọc được file" }
+        }
+    }
     val player = remember {
         ExoPlayer.Builder(context, FxRenderersFactory(context)).build().apply {
             trackSelectionParameters = trackSelectionParameters.buildUpon().setPreferredTextLanguages("vi", "vie").build()
@@ -205,6 +219,12 @@ fun PlayerScreen(state: AppState, startId: String) {
             player.playWhenReady = true
         }
     }
+    // đổi tập, hoặc server gắn sub xong (đổi link master) thì bỏ bản xem thử
+    LaunchedEffect(id, film?.master) { local = null }
+    LaunchedEffect(local) {
+        val sub = local ?: return@LaunchedEffect
+        while (true) { localText = sub.textAt(player.currentPosition); delay(100) }
+    }
     LaunchedEffect(Unit) {
         var tick = 0
         while (true) {
@@ -224,7 +244,7 @@ fun PlayerScreen(state: AppState, startId: String) {
             modifier = Modifier.fillMaxSize(),
             update = { it.resizeMode = RESIZE[if (small) 0 else resize] },
         )
-        SubLayer(cues, look, small)
+        SubLayer(if (local == null) cues else localCues(localText), look, small)
         if (small) return@Box
         // chạm để hiện/ẩn, chạm đúp để tua, vuốt dọc nửa trái chỉnh sáng, nửa phải chỉnh âm lượng
         Box(
@@ -312,8 +332,11 @@ fun PlayerScreen(state: AppState, startId: String) {
                 val b = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, group == null)
                 if (group != null) b.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0)) else cues = emptyList()
                 player.trackSelectionParameters = b.build()
+                local = null   // chọn sub của phim thì thôi xem thử
             },
             Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 16.dp, top = 64.dp, bottom = 16.dp),
+            { Lock.pickStart(); pickSub.launch(arrayOf("*/*")) },
+            { local?.let { LocalSubBox(state, id, it) { local = null } } },
         ) { subPanel = false }
         if (menu.isNotEmpty()) AlertDialog(
             onDismissRequest = { menu = "" },

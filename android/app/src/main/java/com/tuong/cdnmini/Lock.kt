@@ -16,23 +16,35 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.withResumed
 
 /** Khóa mục 0001 bằng khóa màn hình của điện thoại (vân tay, khuôn mặt nếu máy cho phép, PIN, hình vẽ). */
 object Lock {
     var open by mutableStateOf(false)
-    private var asking = false
+    var picking = false        // đang mở hộp chọn file của chính app: chưa khóa lại
+        private set
+    private var pickedAt = 0L
+
+    fun pickStart() { picking = true; pickedAt = android.os.SystemClock.elapsedRealtime() }
+    fun pickDone() {
+        if (picking && android.os.SystemClock.elapsedRealtime() - pickedAt > 180_000) open = false   // bỏ đó quá 3 phút
+        picking = false
+    }
     private const val WAYS = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
 
     fun ask(activity: FragmentActivity, fail: (String) -> Unit, done: () -> Unit = {}) {
         if (open) return done()
-        if (asking) return
+        // không giữ cờ "đang hỏi": máy bỏ hộp thoại mà không báo lại thì cờ kẹt, không mở được nữa
+        if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         if (android.os.Build.VERSION.SDK_INT < 28) return fail("Mở 0001 cần Android 9 trở lên")
         if (BiometricManager.from(activity).canAuthenticate(WAYS) != BiometricManager.BIOMETRIC_SUCCESS)
             return fail("Hãy đặt khóa màn hình cho điện thoại để mở 0001")
-        asking = true
         val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { asking = false; open = true; done() }
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { asking = false }
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { open = true; done() }
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                if (errorCode != BiometricPrompt.ERROR_USER_CANCELED && errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON && errorCode != BiometricPrompt.ERROR_CANCELED) fail(errString.toString())
+            }
         })
         prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Mở khóa 0001").setAllowedAuthenticators(WAYS).build())
     }
@@ -63,7 +75,7 @@ fun Locked(state: AppState, secret: Boolean, content: @Composable () -> Unit) {
         if (!Lock.open) {
             val activity = LocalContext.current as FragmentActivity
             fun ask() = Lock.ask(activity, { state.message = it })
-            LaunchedEffect(Unit) { ask() }
+            LaunchedEffect(Unit) { activity.lifecycle.withResumed { ask() } }
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("🔒 0001 đang khóa", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)

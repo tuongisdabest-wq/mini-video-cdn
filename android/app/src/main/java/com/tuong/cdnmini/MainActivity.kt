@@ -50,7 +50,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) Lock.open = false   // rời app là khóa lại 0001
+        if (!isChangingConfigurations && !Lock.picking) Lock.open = false   // rời app là khóa lại 0001
     }
 
     private var openJob by mutableLongStateOf(0L)   // job được chạm từ thông báo
@@ -152,7 +152,6 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
     }
     SecureWindow()
     BackHandler(state.stack.isNotEmpty() || state.tab != 0) { state.back() }
-    var adding by remember { mutableStateOf(false) }
     val screen = state.stack.lastOrNull()
     val pager = rememberPagerState(initialPage = state.tab) { 4 }
     val pages = rememberSaveableStateHolder()
@@ -187,11 +186,10 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
                                 Screen.Server -> ServerTab(state)
                                 Screen.Tools -> ToolsScreen(state)
                                 is Screen.Play -> PlayerScreen(state, target.id)
-                                is Screen.Add -> AddScreen(state, target.prefill)
+                                is Screen.Add -> AddScreen(state, magnet)
                                 is Screen.JobDetail -> JobScreen(state, target.id)
                                 is Screen.Subs -> SubsScreen(state, target.id)
                                 is Screen.ZipSubs -> ZipScreen(state, target.groupId)
-                                Screen.Magnet -> MagnetScreen(state, magnet)
                                 Screen.Settings -> SettingsScreen(state, theme, setTheme)
                                 Screen.Speed -> SpeedScreen(state)
                                 Screen.Lab -> LabScreen(state, lab)
@@ -201,7 +199,7 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
                     }
                 }
             }
-            if (screen == null) BottomBar(state.tab, { state.tab = it }) { adding = true }
+            if (screen == null) BottomBar(state.tab, { state.tab = it }) { state.open(Screen.Add) }
         }
         Column(Modifier.align(Alignment.TopCenter).statusBarsPadding()) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -212,7 +210,6 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (screen == null) 84.dp else 0.dp))
     }
-    if (adding) AddSheet(state, magnet) { adding = false }
 }
 
 @Composable

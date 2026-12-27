@@ -88,6 +88,7 @@ object Icons {
     val tv = icon("M6 7h12a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3zM8 3l4 4 4-4")
     val link = icon("M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1")
     val magnet = icon("M5 4h4v8a3 3 0 0 0 6 0V4h4v8a7 7 0 0 1-14 0zM5 8h4M15 8h4")
+    val folder = icon("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z")
     val file = icon("M7 3h7l5 5v13H7zM14 3v5h5")
     val more = icon("M5 12h.01M12 12h.01M19 12h.01", 3f)
     val list = icon("M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01", 2f)

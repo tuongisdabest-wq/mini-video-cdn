@@ -79,6 +79,7 @@ fun SubsScreen(state: AppState, id: String) {
     var file by remember { mutableStateOf<Picked?>(null) }
     val options = remember { SubOptions() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        Lock.pickDone()
         if (uri != null) scope.launch {
             runCatching { readFile(context, uri, 5_000_000) }.onSuccess { file = it }.onFailure { state.message = it.message ?: "Không đọc được file" }
         }
@@ -101,7 +102,7 @@ fun SubsScreen(state: AppState, id: String) {
                 }
             }
             Block("Thêm sub mới") {
-                OutlinedButton({ pick.launch(arrayOf("*/*")) }) { Text(file?.name ?: "Chọn file .srt .vtt .ass .ssa") }
+                OutlinedButton({ Lock.pickStart(); pick.launch(arrayOf("*/*")) }) { Text(file?.name ?: "Chọn file .srt .vtt .ass .ssa") }
                 if (file != null) SubForm(options)
             }
             Muted("Mỗi lần lưu, link master của phim đổi. Không mã hóa lại.")
@@ -176,6 +177,7 @@ fun ZipScreen(state: AppState, groupId: String) {
     var found by remember { mutableStateOf<Pair<List<Match>, List<String>>?>(null) }
     val options = remember { SubOptions() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        Lock.pickDone()
         if (uri != null) scope.launch {
             runCatching { withContext(Dispatchers.IO) { readZip(context, uri) } }
                 .onSuccess { found = match(it, episodes); if (it.isEmpty()) state.message = "Zip không có file sub" }
@@ -184,7 +186,7 @@ fun ZipScreen(state: AppState, groupId: String) {
     }
     Page("Sub từ zip: ${episodes.firstOrNull()?.group?.name ?: ""}", state::back) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button({ pick.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) { Text("Chọn file zip") }
+            Button({ Lock.pickStart(); pick.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) { Text("Chọn file zip") }
             val (ok, skip) = found ?: (emptyList<Match>() to emptyList())
             if (found != null) Block("Ghép được ${ok.size} tập") {
                 ok.forEach { Muted("S${it.film.season} · Tập ${it.film.episode} ← ${it.file.name}") }

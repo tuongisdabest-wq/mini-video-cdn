@@ -17,11 +17,10 @@ sealed interface Screen {
     data object Server : Screen
     data object Tools : Screen
     data class Play(val id: String) : Screen
-    data class Add(val prefill: String = "") : Screen
+    data object Add : Screen
     data class JobDetail(val id: Long) : Screen
     data class Subs(val id: String) : Screen
     data class ZipSubs(val groupId: String) : Screen
-    data object Magnet : Screen
     data object HiddenHistory : Screen
     data object Settings : Screen
     data object Speed : Screen
@@ -43,7 +42,6 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
     val stack = mutableStateListOf<Screen>()
     var filmFilter by mutableStateOf("")
     var serverFocus by mutableStateOf("")       // phim được mở thẳng hộp thoại ở màn Server app
-    var pickTorrent by mutableStateOf(false)    // mở màn Magnet rồi chọn file luôn
 
     /** Job của phim 0001: chỉ hiện trong mục 0001, không thông báo. */
     // dựng sẵn một lần cho mỗi lần thư viện đổi, không dò cả kho cho từng job
