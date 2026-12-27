@@ -2,10 +2,12 @@
 
 Chỉ dùng cho nội dung bạn sở hữu hoặc có quyền sao chép. Không xử lý DRM. Không in link ra log.
 """
-import json, os, re, shutil, subprocess, sys, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
+from urllib.parse import urlsplit
 
 MAX_RES = 1080
 EXTRA_LANGS = ("vi", "en")   # ngoài tiếng gốc, giữ thêm lồng tiếng của các ngôn ngữ này
+COOKIES = None   # file cookie tạm, chỉ có khi tải YouTube và có secret YT_COOKIES
 
 
 class PageFail(Exception):
@@ -72,8 +74,31 @@ def redact(line, secrets):
     return re.sub(r"https?://[^\s\"']+", "<link>", line)
 
 
+def cookie_file(url):
+    """Secret YT_COOKIES -> file tạm chỉ giữ cookie YouTube/Google. Link trang khác không dùng."""
+    raw = os.environ.get("YT_COOKIES") or ""
+    host = (urlsplit(url).hostname or "").lower()
+    if not raw.strip() or not re.fullmatch(r"(.+\.)?(youtube\.com|youtu\.be)", host):
+        return None
+    rows = []
+    for line in raw.splitlines():
+        cols = line.split("\t")
+        if len(cols) == 7 and re.search(r"(^|\.)(youtube|google)\.com$", cols[0].replace("#HttpOnly_", "")):
+            rows.append(line)
+    if not rows:
+        print("YT_COOKIES sai định dạng cookies.txt, bỏ qua", flush=True)
+        return None
+    fd, path = tempfile.mkstemp(suffix=".txt")
+    with os.fdopen(fd, "w") as f:
+        f.write("# Netscape HTTP Cookie File\n" + "\n".join(rows) + "\n")
+    print("yt-dlp: dùng cookie YouTube", flush=True)
+    return path
+
+
 def base_cmd(referer, impersonate):
     cmd = [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist", "--no-warnings"]
+    if COOKIES:
+        cmd += ["--cookies", COOKIES]
     if referer:
         cmd += ["--referer", referer]
     if impersonate:
@@ -155,6 +180,18 @@ def download(url, referer, impersonate, fmt, subs, out_dir, max_bytes, threads, 
 
 
 def fetch(url, referer, out, work, max_bytes, threads, progress=None):
+    """Như _fetch, có kèm cookie YouTube; file cookie tạm luôn bị xóa sau khi tải."""
+    global COOKIES
+    COOKIES = cookie_file(url)
+    try:
+        return _fetch(url, referer, out, work, max_bytes, threads, progress)
+    finally:
+        if COOKIES:
+            os.unlink(COOKIES)
+            COOKIES = None
+
+
+def _fetch(url, referer, out, work, max_bytes, threads, progress):
     """Tải về `out`. Trả về tên file (theo tên video). Lỗi thì ném PageFail với lý do rõ ràng."""
     if not install():
         raise PageFail("Không cài được yt-dlp")
