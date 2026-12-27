@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tải nguồn từ link (Drive, Yandex Disk, PikPak, M3U8, link trực tiếp, magnet/.torrent) về work/input.mp4.
+"""Tải nguồn từ link (Drive, Yandex Disk, PikPak, M3U8, DASH, trang xem (yt-dlp), link trực tiếp, magnet/.torrent) về work/input.mp4.
 
 Chỉ dùng cho nội dung bạn sở hữu hoặc có quyền sao chép. Không xử lý DRM.
 Link và header không bao giờ được in ra log (chỉ in tên máy chủ).
@@ -815,9 +815,43 @@ def detect(url):
         return "yandex"
     if re.fullmatch(r"(.+\.)?(mypikpak\.(com|net)|pikpak\.me)", h) and urlsplit(url).path.startswith("/s/"):
         return "pikpak"
-    if urlsplit(url).path.lower().endswith(".m3u8"):
+    path = urlsplit(url).path.lower()
+    if path.endswith(".m3u8"):
         return "m3u8"
+    if path.endswith(".mpd"):
+        return "dash"
     return "direct"
+
+
+def is_page(url):
+    """Link không có đuôi video: hỏi máy chủ xem là file hay trang web. Trang web, DASH hoặc bị từ chối -> yt-dlp."""
+    if urlsplit(url).path.lower().endswith(VIDEO_EXT):
+        return False
+    check_url(url)
+    try:
+        with open_url(url) as r:
+            kind = (r.headers.get("Content-Type") or "").lower()
+    except (Fail, urllib.error.HTTPError):
+        return True
+    except (OSError, http.client.HTTPException):
+        return False          # lỗi mạng: để đường tải trực tiếp tự thử lại
+    return "text/html" in kind or "dash+xml" in kind
+
+
+def fetch_page(url, referer, meter):
+    """Link trang xem hoặc DASH: giao cho yt-dlp. referer chỉ gửi khi người dùng tự dán."""
+    import ytdlp_page
+    check_url(url)
+    try:
+        name = ytdlp_page.fetch(url, referer, OUT, WORK, MAX_BYTES, THREADS, push_progress_ytdlp)
+    except ytdlp_page.PageFail as e:
+        raise Fail(f"{host(url)}: {e}")
+    meter.bytes = OUT.stat().st_size
+    return name
+
+
+def push_progress_ytdlp(obj):
+    threading.Thread(target=push_progress, args=(obj,), daemon=True).start()
 
 
 def slug(name):
@@ -888,6 +922,9 @@ def main():
         check_url(url)
         fetch_m3u8(url, referer, meter)
         name = None
+    elif provider == "dash" or is_page(url):
+        meter.provider = provider = "yt-dlp"
+        name = fetch_page(url, referer, meter)
     else:
         name = fetch_direct(url, meter, referer)
 
