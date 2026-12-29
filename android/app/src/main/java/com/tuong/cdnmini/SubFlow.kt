@@ -69,7 +69,12 @@ fun TranslateScreen(state: AppState, id: String) {
             if (error.isNotEmpty()) Text(error, color = Bad)
             else if (subs == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             OldSubs(subs.orEmpty(), remove)
-            Choice("Model dịch (lỗi thì tự chuyển model khác)", linkedMapOf("auto" to "Tự động", "helium" to "Helium", "flash" to "3.8 Flash"), model) { model = it }
+            Choice("Model dịch (lỗi thì tự chuyển model khác)", linkedMapOf("auto" to "Tự động", "helium" to "Helium", "flash" to "3.8 Flash", "lite" to "Flash-Lite", "groq" to "Groq"), model) { model = it }
+            Muted(when (model) {
+                "groq" -> "Groq chỉ đọc chữ, không nghe tiếng: dễ sai xưng hô hơn, video dài phải chờ."
+                "auto" -> "Helium trước, quá tải thì chuyển Groq (chỉ đọc chữ), rồi các Gemini khác."
+                else -> "Model đã chọn được thử trước, lỗi thì chuyển model khác."
+            })
             Field(note, { note = it.take(300) }, "Ghi chú cho người dịch (ví dụ: xưng mày tao)", lines = 3)
             Block {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -104,6 +109,8 @@ fun ReviewScreen(state: AppState, id: String) {
     var both by remember { mutableStateOf("both") }
     var all by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf(false) }
+    val drop = remember { mutableStateListOf<Int>() }   // câu chọn bỏ; mặc định giữ hết
+    var onlyDoubt by remember { mutableStateOf(false) }
     LaunchedEffect(id) {
         runCatching {
             // KV cần vài giây mới thấy bản nháp vừa ghi
@@ -128,11 +135,14 @@ fun ReviewScreen(state: AppState, id: String) {
         }
         val rows = d.optJSONArray("rows")
         val count = rows?.length() ?: 0
-        val shown = (0 until if (all) count else minOf(count, 6)).map { rows!!.getJSONArray(it) }
+        val doubt = (0 until count).filter { rows!!.getJSONArray(it).optInt(4) == 1 }
+        val shown = if (onlyDoubt) doubt else (0 until if (all) count else minOf(count, 6)).toList()
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 val language = LANGUAGES[d.text("language")] ?: d.text("language")
-                Muted(listOf("$count câu", language, d.text("model")).filter { it.isNotEmpty() }.joinToString(" · "))
+                Muted(listOf("$count câu", language).filter { it.isNotEmpty() }.joinToString(" · "))
+                val used = d.text("used").ifEmpty { d.text("model") }
+                if (used.isNotEmpty()) Muted("Model đã dịch: $used")
             }
             item {
                 Text("Đang đợi bạn duyệt · chưa deploy gì", Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Warn.copy(alpha = .14f)).padding(14.dp),
@@ -141,23 +151,38 @@ fun ReviewScreen(state: AppState, id: String) {
             val failed = d.optInt("failed")
             if (failed > 0) item { Text("$failed câu không dịch được, đang giữ tiếng gốc", color = Bad, fontSize = 13.sp) }
             item { Chips(linkedMapOf("both" to "Song ngữ", "vi" to "Chỉ tiếng Việt"), both) { both = it } }
-            items(shown) { row ->
+            if (doubt.isNotEmpty()) item {
+                Block("${doubt.size} câu nghi không có ai nói") {
+                    Muted("Máy nghe có thể đã bịa. Vẫn giữ lại, trừ câu bạn chọn bỏ.")
+                    Chips(linkedMapOf("all" to "Tất cả câu", "doubt" to "Chỉ câu nghi"), if (onlyDoubt) "doubt" else "all") { onlyDoubt = it == "doubt" }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(drop.containsAll(doubt), { on -> drop.clear(); if (on) drop.addAll(doubt) })
+                        Text("Bỏ hết câu nghi")
+                    }
+                }
+            }
+            items(shown) { i ->
+                val row = rows!!.getJSONArray(i)
                 Panel(Modifier.fillMaxWidth()) {
                     Row {
                         Text(clock(row.getDouble(0)), Modifier.width(52.dp), color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Column {
                             if (both == "both") Muted(row.getString(2))
                             Text(row.getString(3), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            if (row.optInt(4) == 1) Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(i in drop, { if (it) drop.add(i) else drop.remove(i) })
+                                Text("Nghi không ai nói · bỏ câu này", color = Warn, fontSize = 13.sp)
+                            }
                         }
                     }
                 }
             }
-            if (!all && count > shown.size) item { TextButton({ all = true }, Modifier.fillMaxWidth()) { Text("Xem hết $count câu") } }
+            if (!onlyDoubt && !all && count > shown.size) item { TextButton({ all = true }, Modifier.fillMaxWidth()) { Text("Xem hết $count câu") } }
             item { OldSubs(subs.orEmpty(), remove) }
         }
         Button({
             state.act("Đã duyệt, đang deploy. Xem Hàng đợi.") {
-                state.api.post("/api/draft/apply", obj("id" to id, "remove" to arr(remove.toList())))
+                state.api.post("/api/draft/apply", obj("id" to id, "remove" to arr(remove.toList()), "drop" to arr(drop.toList())))
                 state.drafts = state.drafts - id
                 state.sent(id, "sub")
                 state.back()
