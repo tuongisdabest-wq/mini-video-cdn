@@ -78,7 +78,6 @@ fun SubsScreen(state: AppState, id: String) {
     val remove = remember { mutableStateListOf<String>() }
     var file by remember { mutableStateOf<Picked?>(null) }
     val options = remember { SubOptions() }
-    var engine by remember { mutableStateOf("auto") }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         Lock.pickDone()
         if (uri != null) scope.launch {
@@ -103,19 +102,10 @@ fun SubsScreen(state: AppState, id: String) {
                     if (film != null) key(dir) { SubDownload(state, film.master, dir, "${film.title} - ${s.text("lang").ifEmpty { "sub" }}") }
                 }
             }
-            val canAuto = film != null && (film.category == "normal" || film.category == "sensitive") && film.group?.type != "series"
-            if (canAuto && subs?.isEmpty() == true) {
-                val working = state.pending[id]?.first == "autosub" || state.jobs.any { it.videoId == id && it.kind == "autosub" && it.active }
-                Block("Phụ đề tự động") {
-                    Muted("Nghe lời thoại, dịch sang tiếng Việt rồi gắn vào video. Dịch lỗi thì gắn sub tiếng gốc để bạn tải về.")
-                    Choice("Model dịch (lỗi thì tự chuyển model khác)", linkedMapOf("auto" to "Tự động", "helium" to "Gemini Helium", "flash" to "Gemini 3.8 Flash", "groq" to "Groq"), engine) { engine = it }
-                    Button({
-                        state.act("Đã gửi lệnh tạo phụ đề. Xem Hàng đợi.") {
-                            state.api.post("/api/autosub", obj("id" to id, "model" to engine))
-                            state.sent(id, "autosub")
-                            state.back()
-                        }
-                    }, Modifier.fillMaxWidth(), enabled = !state.busy && !working) { Text(if (working) "Đang tạo phụ đề..." else "Tạo phụ đề tự động") }
+            if (id in state.drafts) Button({ state.open(Screen.Review(id)) }, Modifier.fillMaxWidth()) { Text("Xem bản dịch đang chờ duyệt") }
+            if (canTranslate(film)) {
+                OutlinedButton({ state.open(Screen.Translate(id)) }, Modifier.fillMaxWidth(), enabled = subs != null) {
+                    Text(if (subs.isNullOrEmpty()) "Dịch phụ đề tự động" else "Dịch lại phụ đề")
                 }
             }
             Block("Thêm sub mới") {

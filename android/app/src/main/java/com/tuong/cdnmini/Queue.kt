@@ -129,7 +129,7 @@ private fun Tab(text: String, count: Int, on: Boolean, color: Color, modifier: M
 @Composable
 private fun JobCard(state: AppState, job: Job, film: Film?) {
     val p = state.progress[job.videoId]?.takeIf { job.kind == "add" }
-    Panel(Modifier.fillMaxWidth(), { state.open(Screen.JobDetail(job.id)) }) {
+    Panel(Modifier.fillMaxWidth(), { state.open(if (job.real == "review") Screen.Review(job.videoId) else Screen.JobDetail(job.id)) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Thumb(state, film, state.name(job), Modifier.size(46.dp, 62.dp))
             Spacer(Modifier.width(12.dp))
@@ -175,7 +175,7 @@ private val stages = listOf(
     Stage("Kiểm tra", Icons.play, Regex("Chứng minh")),
 )
 private val publish = Stage("Đăng", Icons.upload, stages[2].match)
-private val subStages = listOf(Stage("Sửa sub", Icons.sub, Regex("Liệt kê phim|Đóng gói lại|Kiểm tra bản mới|đẩy lên kho tạm|Cài FFmpeg")), publish, stages[3])
+private val subStages = listOf(Stage("Đóng gói sub", Icons.sub, Regex("Liệt kê phim|Đóng gói lại|Kiểm tra bản mới|đẩy lên kho tạm|Cài FFmpeg")), publish, stages[3])
 private val deleteStages = listOf(Stage("Xóa", Icons.trash, Regex("Nhận lô|Giành khóa|Dọn đĩa|quá tải|Dựng site")), Stage("Đăng", Icons.upload, Regex("Deploy|Cập nhật kho|Lưu tên|trang chính")), stages[3])
 private val otherStages = listOf(Stage("Cập nhật", Icons.tag, Regex("Liệt kê|Đóng gói|Nhận lô|Giành khóa|quá tải|Dựng site|Lưu tên|Chụp bù")), Stage("Đăng", Icons.upload, Regex("Deploy|Cập nhật kho|trang chính")), stages[3])
 private val autosubStages = listOf(Stage("Chuẩn bị", Icons.down, Regex("Cài công cụ|checkout|setup-python|cache")), Stage("Nghe và dịch", Icons.sub, Regex("Nghe, dịch")))
@@ -244,7 +244,7 @@ fun JobScreen(state: AppState, id: Long) {
             }
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
             job?.decision?.let { Decision(state, job, it) }
-            if (job != null && running) {
+            if (job != null && running && kind != "autosub" && !job.auto) {
                 val p = state.progress[job.videoId]?.takeIf { kind == "add" }
                 val pc = percent(job, p)
                 if (sourceKind(p) == "magnet" && p?.text("stage") != "done") {
@@ -257,7 +257,9 @@ fun JobScreen(state: AppState, id: Long) {
                     stages.forEachIndexed { i, s -> Dot(s, if (i < current) "ok" else if (i == current) "run" else "wait") }
                 }
             }
-            if (d == null) { if (error.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (job?.real == "review") Button({ state.open(Screen.Review(job.videoId)) }, Modifier.fillMaxWidth().height(52.dp)) { Text("Xem bản dịch") }
+            if (job != null && (kind == "autosub" || (kind == "sub" && job.auto))) SubTimeline(job, d?.optJSONArray("steps").objects())
+            else if (d == null) { if (error.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth()) }
             else {
                 // đang chạy: chỉ hiện đúng phần đang làm, trừ khi mở nhật ký
                 val shown = if (running && !log) listOf(current) else stages.indices.toList()
@@ -270,7 +272,7 @@ fun JobScreen(state: AppState, id: Long) {
                 if (!running && other.isNotEmpty()) StageCard(Stage("Bước kỹ thuật", Icons.list, Regex("")), stageState(other), other, opened[9] == true) { opened[9] = opened[9] != true }
             }
         }
-        if (job?.state == "run" || job?.state == "wait") OutlinedButton({ ask = true }, Modifier.fillMaxWidth().padding(bottom = 14.dp).height(52.dp)) { Text("Hủy", color = Bad) }
+        if ((job?.state == "run" || job?.state == "wait") && job?.status != "completed") OutlinedButton({ ask = true }, Modifier.fillMaxWidth().padding(bottom = 14.dp).height(52.dp)) { Text("Hủy", color = Bad) }
         if ((job?.state == "bad" && job.real.isEmpty()) || job?.state == "cancel") Button({ state.act("Đã gửi chạy lại") { state.api.post("/api/jobs/$id/retry") } }, Modifier.fillMaxWidth().padding(bottom = 14.dp).height(52.dp)) { Text("Thử lại") }
         if (job?.state == "ok" && job.kind != "delete" && film != null) Button({ state.open(Screen.Play(film.id)) }, Modifier.fillMaxWidth().padding(bottom = 14.dp).height(52.dp)) { Text("Xem phim") }
     }

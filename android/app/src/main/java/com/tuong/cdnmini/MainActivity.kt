@@ -222,6 +222,8 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
                                 is Screen.Add -> AddScreen(state, magnet)
                                 is Screen.JobDetail -> JobScreen(state, target.id)
                                 is Screen.Subs -> SubsScreen(state, target.id)
+                                is Screen.Translate -> TranslateScreen(state, target.id)
+                                is Screen.Review -> ReviewScreen(state, target.id)
                                 is Screen.ZipSubs -> ZipScreen(state, target.groupId)
                                 Screen.Settings -> SettingsScreen(state, theme, setTheme)
                                 Screen.Speed -> SpeedScreen(state)

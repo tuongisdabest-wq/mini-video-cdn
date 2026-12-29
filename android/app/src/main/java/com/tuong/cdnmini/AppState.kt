@@ -20,6 +20,8 @@ sealed interface Screen {
     data object Add : Screen
     data class JobDetail(val id: Long) : Screen
     data class Subs(val id: String) : Screen
+    data class Translate(val id: String) : Screen
+    data class Review(val id: String) : Screen
     data class ZipSubs(val groupId: String) : Screen
     data object HiddenHistory : Screen
     data object Settings : Screen
@@ -33,6 +35,7 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
     var sites by mutableStateOf<List<Site>>(emptyList())
     var jobs by mutableStateOf<List<Job>>(emptyList())
     var accounts by mutableStateOf<List<PikPak>>(emptyList())
+    var drafts by mutableStateOf<Set<String>>(emptySet())
     var progress by mutableStateOf<Map<String, JSONObject>>(emptyMap())
     var loaded by mutableStateOf(false)
     var error by mutableStateOf("")
@@ -59,6 +62,8 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
         is Screen.Detail -> secretFilm(screen.id)
         is Screen.Play -> secretFilm(screen.id)
         is Screen.Subs -> secretFilm(screen.id)
+        is Screen.Translate -> secretFilm(screen.id)
+        is Screen.Review -> secretFilm(screen.id)
         is Screen.ZipSubs -> films.any { it.group?.id == screen.groupId && it.category == "sensitive" }
         is Screen.JobDetail -> jobs.firstOrNull { it.id == screen.id }?.let(::hidden) ?: false
         else -> false
@@ -111,6 +116,7 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
                 val jobList = async { runCatching { api.getArray("/api/jobs") } }
                 val siteList = async { runCatching { api.get("/api/sites") } }
                 val pk = async { runCatching { api.get("/api/pikpak") } }
+                val draftList = async { runCatching { draftIds(api) } }
                 val results = listOf(library.await(), jobList.await(), siteList.await(), pk.await())
                 results.firstNotNullOfOrNull { it.exceptionOrNull() as? Unauthorized }?.let { throw it }
                 library.await().onSuccess { o ->
@@ -118,7 +124,8 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
                     loaded = true
                     rememberNames(api.store, films)
                 }
-                jobList.await().onSuccess { a -> jobs = withContext(Dispatchers.Default) { a.objects().map { parseJob(it).cached(api.store) } } }
+                draftList.await().onSuccess { drafts = it }
+                jobList.await().onSuccess { a -> jobs = withContext(Dispatchers.Default) { link(a.objects().map { parseJob(it).cached(api.store) }, drafts) } }
                 siteList.await().onSuccess { sites = it.optJSONArray("sites").objects().map(::parseSite).sortedByDescending { s -> s.site } }
                 pk.await().onSuccess { accounts = it.optJSONArray("accounts").objects().map { a -> PikPak(a.text("id"), a.text("label"), a.text("hint"), a.text("exp")) } }
                 settlePending()

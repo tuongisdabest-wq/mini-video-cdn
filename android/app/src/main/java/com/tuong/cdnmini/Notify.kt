@@ -79,9 +79,12 @@ class WatchService : Service() {
         var empty = 0
         while (api.cookie.isNotEmpty() && failures < 30) {
             try {
-                val jobs = api.getArray("/api/jobs").objects().map { parseJob(it).cached(api.store) }
+                val drafts = runCatching { draftIds(api) }.getOrDefault(emptySet())
+                val jobs = link(api.getArray("/api/jobs").objects().map { parseJob(it).cached(api.store) }, drafts)
                 val watched = prefs.getStringSet("ids", emptySet()).orEmpty().toMutableSet()
                 jobs.filter { it.active && !it.secretId }.forEach { watched.add(it.id.toString()) }
+                // job dịch đã được job deploy thay thế thì thôi theo dõi
+                if (jobs.isNotEmpty()) watched.retainAll(jobs.mapTo(HashSet()) { it.id.toString() })
                 val done = jobs.filter { !it.active && it.id.toString() in watched }
                 if (done.isNotEmpty()) {
                     // phim chuyển sang 0001 sau này vẫn giữ mã cũ: phải hỏi thư viện; không hỏi được thì chưa báo
