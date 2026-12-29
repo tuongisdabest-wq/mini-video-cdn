@@ -7,36 +7,22 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
-      - name: So sánh Groq và Gemini
+      - name: Thử nghe và dịch bằng Groq
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
+          curl -fsSL -o /tmp/jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/master/tests/data/jfk.flac
+          ffmpeg -v error -i /tmp/jfk.flac -ac 1 -ar 16000 /tmp/a.wav
           cd scripts
           python3 -u - <<'PY'
-          import os, re, json, time, urllib.error, autosub
-          lines = list(enumerate(["Dude, what the hell are you doing?", "Relax, I'm just fixing my bike.", "You broke it again, didn't you?",
-                                  "Shut up and hand me that wrench.", "No way. Get it yourself, you lazy ass.", "Fine, but you're buying dinner tonight."]))
-          def show(name, fn):
-              t = time.time()
-              try:
-                  got = fn()
-                  print(f"KQ {name}: {time.time() - t:.1f}s")
-                  for i, _ in lines:
-                      print(f"KQ   {got.get(i)}")
-              except urllib.error.HTTPError as e:
-                  print(f"KQ {name}: HTTP {e.code} {e.read().decode()[:160]}")
-              except Exception as e:
-                  print(f"KQ {name}: {type(e).__name__} {str(e)[:120]}")
-          def groq(model):
-              key = os.environ.get("GROQ_API_KEY", "").strip()
-              if not key:
-                  raise RuntimeError("CHUA CO secret GROQ_API_KEY")
-              body = {"model": model, "messages": [{"role": "user", "content": autosub.build_prompt(lines)}]}
-              reply = json.loads(autosub.http("https://api.groq.com/openai/v1/chat/completions", body, {"authorization": "Bearer " + key}, timeout=60)[1])
-              text = re.sub(r"(?s)<think>.*?</think>", "", reply["choices"][0]["message"]["content"])
-              return {int(x["id"]): x["vi"] for x in json.loads(text[text.index("["):text.rindex("]") + 1])}
-          for m in ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]:
-              show(m, lambda: groq(m))
-          show("gemini", lambda: autosub.gemini(os.environ["GEMINI_API_KEY"].strip(), lines))
+          import os, time, autosub
+          key = os.environ["GROQ_API_KEY"].strip()
+          t = time.time()
+          lang, cues = autosub.groq_transcribe("/tmp/a.wav", key)
+          print("KQ NGHE", lang, len(cues), f"{time.time() - t:.1f}s")
+          assert lang == "en" and "country" in " ".join(c[2] for c in cues).lower()
+          call, used = autosub.engine("groq", "", key)
+          out, l, name = autosub.choose(lang, cues, key, call)
+          print("KQ DICH", l, used, out[0][2])
+          assert l == "vi"
           PY
