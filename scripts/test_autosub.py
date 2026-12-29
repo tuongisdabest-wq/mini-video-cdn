@@ -37,20 +37,61 @@ class T(unittest.TestCase):
         for part in ("câu 59", "xưng ông tui", "Đi chơi"):
             self.assertIn(part, text)
 
-    def test_engine_only_uses_gemini(self):
+    def run_engine(self, pick, gem_fail=True, groq_fail=False, groq_key="q"):
         seen = []
         def gem(k, ls, ctx, models, *extra):
             seen.append(models[0])
-            raise autosub.Fail("503")
-        old = autosub.gemini, autosub.time.sleep
-        autosub.gemini, autosub.time.sleep = gem, lambda s: None
+            if gem_fail is True or models[0] == gem_fail:
+                raise autosub.Fail("503")
+            return {i: "g" for i, _ in ls}
+        def gq(k, ls, *extra):
+            seen.append("groq")
+            if groq_fail:
+                raise autosub.Fail("429")
+            return {i: "q" for i, _ in ls}
+        old = autosub.gemini, autosub.groq, autosub.time.sleep
+        autosub.gemini, autosub.groq, autosub.time.sleep = gem, gq, lambda s: None
         try:
-            with self.assertRaises(autosub.Fail):
-                autosub.engine("auto", "g")[0](None, [(0, "a")])
+            call, used = autosub.engine(pick, "g", groq_key=groq_key)
+            for i in range(2):
+                call(None, [(i, "a")])
         finally:
-            autosub.gemini, autosub.time.sleep = old
-        self.assertEqual(seen, autosub.MODELS * 2)
-        self.assertEqual(autosub.order("flash")[:2], ["gemini-3.8-flash", "gemini-helium"])
+            autosub.gemini, autosub.groq, autosub.time.sleep = old
+        return seen, used
+
+    def test_helium_busy_goes_to_groq(self):
+        seen, used = self.run_engine("auto", gem_fail=autosub.HELIUM)
+        self.assertEqual((seen, used), ([autosub.HELIUM, "groq"] * 2, {autosub.GROQ_MODEL: 2}))
+
+    def test_groq_down_goes_to_other_gemini(self):
+        seen, used = self.run_engine("auto", gem_fail=autosub.HELIUM, groq_fail=True)
+        self.assertEqual(seen[:3], [autosub.HELIUM, "groq", "gemini-flash-latest"])
+        self.assertEqual(used, {"gemini-flash-latest": 2})
+
+    def test_picked_model_stays_first(self):
+        seen, _ = self.run_engine("groq", gem_fail=False, groq_fail=True)
+        self.assertEqual(seen, ["groq", autosub.HELIUM] * 2)
+        self.assertEqual(autosub.order("lite")[0], "gemini-3.5-flash-lite")
+
+    def test_all_models_fail(self):
+        with self.assertRaises(autosub.Fail):
+            self.run_engine("auto", groq_fail=True)
+
+    def test_unspoken_lines_are_flagged(self):
+        cues = [(0, 2, "nói"), (10, 12, "bịa"), (20, 24, "nửa")]
+        self.assertEqual(autosub.unspoken(cues, [(0, 1.5), (22, 30)]), {1})
+        self.assertEqual(autosub.unspoken(cues, None), set())
+
+    def test_gemini_reports_silent_lines(self):
+        reply = {"candidates": [{"content": {"parts": [{"text": '[{"id":0,"vi":"a"},{"id":1,"vi":"b","silent":true}]'}]}}]}
+        old = autosub.http
+        autosub.http = lambda *a, **k: ({}, autosub.json.dumps(reply).encode())
+        try:
+            doubt = set()
+            got = autosub.gemini("k", [(0, "x"), (1, "y")], models=["m"], audio="AA", when={0: [0, 1], 1: [2, 3]}, doubt=doubt)
+        finally:
+            autosub.http = old
+        self.assertEqual((got, doubt), ({0: "a", 1: "b"}, {1}))
 
     def test_groq_cues_drop_silence(self):
         segs = [{"start": 0, "end": 1, "text": " hi "}, {"start": 1, "end": 2, "text": "x", "no_speech_prob": 0.9, "avg_logprob": -2}]
