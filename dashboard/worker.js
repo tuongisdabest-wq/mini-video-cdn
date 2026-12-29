@@ -913,7 +913,7 @@ async function api(req, env, path) {
     if ((await autosubRuns(env)).some((r) => r.status !== "completed" && (r.display_title || "").endsWith(`[${body.id}]`)))
       return json({ error: "Video này đang được tạo phụ đề" }, 409);
     const title = category === "sensitive" ? "" : String(v.title || "").replace(/[\r\n\[\]]+/g, " ").trim().slice(0, 100);
-    await gh(env, "workflows/autosub.yml/dispatches", { ref: env.GH_REF || "main", inputs: { video_id: body.id, title } });
+    await gh(env, "workflows/autosub.yml/dispatches", { ref: env.GH_REF || "main", inputs: { video_id: body.id, title, model: ["helium", "flash", "groq"].includes(body.model) ? body.model : "auto" } });
     return json({ ok: true });
   }
   if (path === "/api/nosub" && method === "POST") {   // xóa toàn bộ sub của nhiều phim; báo phim nào không có sub

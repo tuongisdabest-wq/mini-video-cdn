@@ -14,7 +14,11 @@ MIN_SPLIT = 10              # đợt lỗi được chia đôi tới cỡ này (
 MAX_FAIL = 0.3              # quá tỷ lệ câu không dịch được này thì gắn sub tiếng gốc
 MODELS = ["gemini-helium", "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
 
-GOOD = {}                   # model trả lời được gần nhất
+GROQ = "https://api.groq.com/openai/v1/"
+GROQ_MODEL = "openai/gpt-oss-120b"
+LABELS = {"gemini-helium": "Helium", "gemini-flash-latest": "Flash", "gemini-3.8-flash": "3.8 Flash", "gemini-3.5-flash-lite": "Flash-Lite", GROQ_MODEL: "Groq"}
+LANGS = dict(english="en", vietnamese="vi", japanese="ja", korean="ko", chinese="zh", thai="th", french="fr", spanish="es", german="de",
+             russian="ru", portuguese="pt", italian="it", indonesian="id", hindi="hi", arabic="ar", tagalog="tl", malay="ms", cantonese="yue")
 
 
 class Fail(Exception):
@@ -81,8 +85,50 @@ def load_wav(path):
         return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
 
 
+def groq_transcribe(path, key):
+    """Nghe bằng whisper-large-v3 trên Groq. Nén MP3 cho vừa giới hạn 25 MB của gói miễn phí."""
+    mp3 = str(path) + ".mp3"
+    r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(path), "-b:a", "32k", mp3], capture_output=True)
+    if r.returncode or os.path.getsize(mp3) > 24_000_000:
+        raise Fail("không nén được hoặc tiếng quá dài cho Groq")
+    edge = "vcdn" + os.urandom(12).hex()
+    fields = [("model", "whisper-large-v3"), ("response_format", "verbose_json"), ("temperature", "0")]
+    body = "".join(f'--{edge}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields).encode()
+    with open(mp3, "rb") as fh:
+        body += (f'--{edge}\r\nContent-Disposition: form-data; name="file"; filename="a.mp3"\r\nContent-Type: audio/mpeg\r\n\r\n'.encode()
+                 + fh.read() + f"\r\n--{edge}--\r\n".encode())
+    req = urllib.request.Request(GROQ + "audio/transcriptions", data=body, headers={
+        "authorization": "Bearer " + key, "content-type": "multipart/form-data; boundary=" + edge, "user-agent": "vcdn-autosub"})
+    with urllib.request.urlopen(req, timeout=300) as res:
+        reply = json.loads(res.read())
+    return LANGS.get(str(reply.get("language", "")).lower(), "und"), groq_cues(reply.get("segments") or [])
+
+
+def groq_cues(segments):
+    """Bỏ đoạn im lặng/tiếng ồn mà model tự bịa chữ."""
+    cues = []
+    for x in segments:
+        text = " ".join(str(x.get("text", "")).split())
+        if text and not (x.get("no_speech_prob", 0) > 0.6 and x.get("avg_logprob", 0) < -1):
+            cues.append((float(x["start"]), float(x["end"]), text))
+    return cues
+
+
 def transcribe(path):
-    """Trả (mã ngôn ngữ, [(bắt đầu, kết thúc, chữ)])."""
+    """Trả (mã ngôn ngữ, [(bắt đầu, kết thúc, chữ)]). Ưu tiên Groq, lỗi thì nghe tại chỗ."""
+    key = (os.environ.get("GROQ_API_KEY") or "").strip()
+    if key:
+        try:
+            language, cues = groq_transcribe(path, key)
+            if cues:
+                print("Nghe bằng Groq whisper-large-v3", flush=True)
+                return language, cues
+        except Exception as e:  # noqa: BLE001 - không in chi tiết (có thể chứa lời thoại)
+            print(f"::warning::Groq không nghe được ({type(e).__name__}), chuyển sang Whisper trên runner")
+    return local_transcribe(path)
+
+
+def local_transcribe(path):
     from faster_whisper import WhisperModel
     model = WhisperModel(os.environ.get("WHISPER_MODEL") or "small", device="cpu", compute_type="int8",
                          cpu_threads=os.cpu_count() or 4)
@@ -122,13 +168,13 @@ def build_prompt(lines, context=()):
         + "Các câu cần dịch:\n" + json.dumps([{"id": i, "t": t} for i, t in lines], ensure_ascii=False))
 
 
-def gemini(key, lines, context=()):
+def gemini(key, lines, context=(), models=None):
     """lines: [(số, câu)] -> {số: câu tiếng Việt}. Ném Fail nếu trả thiếu hoặc bị chặn."""
     prompt = build_prompt(lines, context)
     body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}
-    models = [os.environ["GEMINI_MODEL"]] if os.environ.get("GEMINI_MODEL") else MODELS
+    models = models or ([os.environ["GEMINI_MODEL"]] if os.environ.get("GEMINI_MODEL") else MODELS)
     last = "không gọi được"
-    for model in sorted(models, key=lambda m: m != GOOD.get("model")):   # model vừa chạy được thì gọi trước
+    for model in models:
         if model == "gemini-helium":   # mặc định suy luận "high", dịch phụ đề không cần: hạ xuống cho nhanh
             body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "low"}
         else:
@@ -160,12 +206,76 @@ def gemini(key, lines, context=()):
                     raise Fail("Gemini từ chối hoặc trả sai định dạng") from None
                 if set(got) != {i for i, _ in lines} or not all(got.values()):
                     raise Fail("Gemini trả thiếu câu")
-                GOOD["model"] = model
                 print(f"Gemini {model}: dịch xong sau {time.monotonic() - began:.0f}s", flush=True)
                 return got
             if attempt < 1:
                 time.sleep(15)
     raise Fail(last)
+
+
+def groq(key, lines, context=()):
+    """Như gemini() nhưng dùng model trên Groq."""
+    body = {"model": GROQ_MODEL, "messages": [{"role": "user", "content": build_prompt(lines, context)}]}
+    for attempt in range(2):
+        began = time.monotonic()
+        try:
+            reply = json.loads(http(GROQ + "chat/completions", body, {"authorization": "Bearer " + key}, timeout=90)[1])
+        except urllib.error.HTTPError as e:
+            print(f"Groq: HTTP {e.code}", flush=True)
+            if e.code in (401, 403):
+                raise NoKey(f"GROQ_API_KEY không dùng được (HTTP {e.code})") from None
+            if attempt or (e.code != 429 and e.code < 500):
+                raise Fail(f"HTTP {e.code}") from None
+            time.sleep(30 if e.code == 429 else 10)
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise Fail("lỗi mạng hoặc quá giờ") from None
+        else:
+            try:
+                text = re.sub(r"(?s)<think>.*?</think>", "", reply["choices"][0]["message"]["content"])
+                got = {int(x["id"]): " ".join(str(x["vi"]).split()) for x in json.loads(text[text.index("["):text.rindex("]") + 1])}
+            except (KeyError, IndexError, TypeError, ValueError):
+                raise Fail("Groq từ chối hoặc trả sai định dạng") from None
+            if set(got) != {i for i, _ in lines} or not all(got.values()):
+                raise Fail("Groq trả thiếu câu")
+            print(f"Groq: dịch xong sau {time.monotonic() - began:.0f}s", flush=True)
+            return got
+
+
+def order(pick):
+    """Thứ tự model theo lựa chọn trong app; model được chọn chỉ được thử TRƯỚC, lỗi vẫn chuyển tiếp."""
+    default = ([os.environ["GEMINI_MODEL"]] if os.environ.get("GEMINI_MODEL") else MODELS) + [GROQ_MODEL]
+    first = {"helium": "gemini-helium", "flash": "gemini-3.8-flash", "groq": GROQ_MODEL}.get(pick)
+    return ([first] if first else []) + [m for m in default if m != first]
+
+
+def engine(pick, gemini_key, groq_key):
+    """Trả (hàm dịch một đợt, bộ đếm số câu mỗi model đã dịch)."""
+    models = [m for m in order(pick) if (groq_key if m == GROQ_MODEL else gemini_key)]
+    used, dead = {}, set()
+
+    def call(_, lines, context=()):
+        last = None
+        for m in sorted(models, key=lambda m: m != call.good):   # model vừa chạy được thì gọi trước
+            kind = "groq" if m == GROQ_MODEL else "gemini"
+            if kind in dead:
+                continue
+            try:
+                got = groq(groq_key, lines, context) if kind == "groq" else gemini(gemini_key, lines, context, [m])
+            except NoKey as e:
+                dead.add(kind)
+                print(f"::warning::{e}")
+            except Fail as e:
+                last = e
+            else:
+                call.good = m
+                used[m] = used.get(m, 0) + len(got)
+                return got
+        if last:
+            raise last
+        raise NoKey("Không có key dịch nào dùng được")
+
+    call.good = None
+    return call, used
 
 
 def translate(key, cues, call=gemini):
@@ -200,7 +310,7 @@ def choose(language, cues, key, call=gemini):
     if language == "vi":
         return cues, "vi", "Tiếng Việt"
     if not key:
-        print("::warning::Chưa đặt secret GEMINI_API_KEY, gắn sub tiếng gốc")
+        print("::warning::Chưa đặt secret GEMINI_API_KEY hoặc GROQ_API_KEY, gắn sub tiếng gốc")
     else:
         try:
             translated, failed = translate(key, cues, call)
@@ -239,7 +349,12 @@ def main():
     if not cues:
         raise Fail("Không nghe thấy lời nói nên không tạo phụ đề")
     print(f"Ngôn ngữ: {language}, {len(cues)} câu")
-    cues, lang, name = choose(language, cues, (os.environ.get("GEMINI_API_KEY") or "").strip())
+    keys = [(os.environ.get(k) or "").strip() for k in ("GEMINI_API_KEY", "GROQ_API_KEY")]
+    call, used = engine(os.environ.get("SUB_MODEL") or "auto", *keys)
+    cues, lang, name = choose(language, cues, keys[0] or keys[1], call)
+    if lang == "vi" and used:   # ghi model dịch được nhiều câu nhất vào tên sub
+        best = max(used, key=used.get)
+        name = f"{name} ({LABELS.get(best, best)})"
     data = base64.b64encode(srt(cues).encode()).decode()
     sub = dash.post("/api/subfile", {"name": "autosub.srt", "data": data})
     dash.post("/api/subedit", {"id": vid, "add": [{"key": sub["key"], "lang": lang, "name": name, "default": True}]})
