@@ -102,7 +102,7 @@ fun SubsScreen(state: AppState, id: String) {
                     if (film != null) key(dir) { SubDownload(state, film.master, dir, "${film.title} - ${s.text("lang").ifEmpty { "sub" }}") }
                 }
             }
-            if (id in state.drafts) Button({ state.open(Screen.Review(id)) }, Modifier.fillMaxWidth()) { Text("Xem bản dịch đang chờ duyệt") }
+            if (id in state.drafts) Button({ state.open(Screen.Review(id)) }, Modifier.fillMaxWidth()) { Text(if (state.drafts[id] == true) "Xem sub gốc đã nghe" else "Xem bản dịch đang chờ duyệt") }
             if (canTranslate(film)) {
                 OutlinedButton({ state.open(Screen.Translate(id)) }, Modifier.fillMaxWidth(), enabled = subs != null) {
                     Text(if (subs.isNullOrEmpty()) "Dịch phụ đề tự động" else "Dịch lại phụ đề")

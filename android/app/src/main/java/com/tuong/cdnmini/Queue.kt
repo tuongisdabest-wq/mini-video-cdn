@@ -257,8 +257,9 @@ fun JobScreen(state: AppState, id: Long) {
                     stages.forEachIndexed { i, s -> Dot(s, if (i < current) "ok" else if (i == current) "run" else "wait") }
                 }
             }
-            if (job?.real == "review") Button({ state.open(Screen.Review(job.videoId)) }, Modifier.fillMaxWidth().height(52.dp)) { Text("Xem bản dịch") }
-            if (job != null && (kind == "autosub" || (kind == "sub" && job.auto))) SubTimeline(job, d?.optJSONArray("steps").objects())
+            if (job != null && (job.real == "review" || job.real == "source")) Button({ state.open(Screen.Review(job.videoId)) }, Modifier.fillMaxWidth().height(52.dp)) { Text(if (job.real == "source") "Tải sub gốc" else "Xem bản dịch") }
+            if (job?.real == "source") Muted("Chỉ nghe lấy sub gốc, chưa gắn gì vào video.")
+            else if (job != null && (kind == "autosub" || (kind == "sub" && job.auto))) SubTimeline(job, d?.optJSONArray("steps").objects())
             else if (d == null) { if (error.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth()) }
             else {
                 // đang chạy: chỉ hiện đúng phần đang làm, trừ khi mở nhật ký

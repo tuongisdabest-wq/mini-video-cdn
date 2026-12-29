@@ -35,7 +35,7 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
     var sites by mutableStateOf<List<Site>>(emptyList())
     var jobs by mutableStateOf<List<Job>>(emptyList())
     var accounts by mutableStateOf<List<PikPak>>(emptyList())
-    var drafts by mutableStateOf<Set<String>>(emptySet())
+    var drafts by mutableStateOf<Map<String, Boolean>>(emptyMap())
     var progress by mutableStateOf<Map<String, JSONObject>>(emptyMap())
     var loaded by mutableStateOf(false)
     var error by mutableStateOf("")

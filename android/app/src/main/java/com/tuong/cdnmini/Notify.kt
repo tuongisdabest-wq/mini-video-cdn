@@ -79,7 +79,7 @@ class WatchService : Service() {
         var empty = 0
         while (api.cookie.isNotEmpty() && failures < 30) {
             try {
-                val drafts = runCatching { draftIds(api) }.getOrDefault(emptySet())
+                val drafts = runCatching { draftIds(api) }.getOrDefault(emptyMap())
                 val jobs = link(api.getArray("/api/jobs").objects().map { parseJob(it).cached(api.store) }, drafts)
                 val watched = prefs.getStringSet("ids", emptySet()).orEmpty().toMutableSet()
                 jobs.filter { it.active && !it.secretId }.forEach { watched.add(it.id.toString()) }

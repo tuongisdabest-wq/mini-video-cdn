@@ -1,5 +1,7 @@
 package com.tuong.cdnmini
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -14,12 +16,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.util.Locale
 import org.json.JSONObject
 
 fun canTranslate(film: Film?) = film != null && (film.category == "normal" || film.category == "sensitive") && film.group?.type != "series"
@@ -72,7 +80,7 @@ fun TranslateScreen(state: AppState, id: String) {
             Choice("Model dịch (lỗi thì tự chuyển model khác)", linkedMapOf("auto" to "Tự động", "helium" to "Helium", "flash" to "3.8 Flash", "lite" to "Flash-Lite", "groq" to "Groq"), model) { model = it }
             Muted(when (model) {
                 "groq" -> "Groq chỉ đọc chữ, không nghe tiếng: dễ sai xưng hô hơn, video dài phải chờ."
-                "auto" -> "Helium trước, quá tải thì chuyển Groq (chỉ đọc chữ), rồi các Gemini khác."
+                "auto" -> "Helium trước, rồi các Gemini khác, Groq cuối cùng."
                 else -> "Model đã chọn được thử trước, lỗi thì chuyển model khác."
             })
             Field(note, { note = it.take(300) }, "Ghi chú cho người dịch (ví dụ: xưng mày tao)", lines = 3)
@@ -92,13 +100,34 @@ fun TranslateScreen(state: AppState, id: String) {
                 state.sent(id, "autosub")
                 state.back()
             }
-        }, Modifier.fillMaxWidth().padding(vertical = 14.dp).height(52.dp), enabled = !state.busy && !working && subs != null) {
-            Text(if (working) "Đang dịch..." else "Dịch phụ đề")
+        }, Modifier.fillMaxWidth().padding(top = 14.dp).height(52.dp), enabled = !state.busy && !working && subs != null) {
+            Text(if (working) "Đang chạy..." else "Dịch phụ đề")
         }
+        OutlinedButton({
+            // đã có bản nháp thì lời gốc nằm sẵn trong đó, khỏi nghe lại
+            if (id in state.drafts) state.open(Screen.Review(id))
+            else state.act("Đã gửi lệnh lấy sub gốc. Xem Hàng đợi.") {
+                state.api.post("/api/autosub", obj("id" to id, "raw" to true))
+                state.sent(id, "autosub")
+                state.back()
+            }
+        }, Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp).height(52.dp), enabled = !state.busy && !working) { Text("Chỉ lấy sub gốc (tự dịch)") }
     }
 }
 
 private fun clock(seconds: Double) = seconds.toInt().let { "%02d:%02d".format(it / 60, it % 60) }
+
+private fun srtClock(seconds: Double): String {
+    val ms = Math.round(seconds.coerceAtLeast(0.0) * 1000)
+    return String.format(Locale.US, "%02d:%02d:%02d,%03d", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+}
+
+/** Lời gốc máy nghe được thành .srt; câu nghi không ai nói có dấu [?], câu đã chọn bỏ thì không ghi. */
+private fun sourceSrt(rows: JSONArray, drop: List<Int>) = (0 until rows.length()).filter { it !in drop }.mapIndexed { n, i ->
+    val row = rows.getJSONArray(i)
+    val mark = if (row.optInt(4) == 1) "[?] " else ""
+    "${n + 1}\n${srtClock(row.getDouble(0))} --> ${srtClock(row.getDouble(1))}\n$mark${row.getString(2)}\n"
+}.joinToString("\n")
 
 @Composable
 fun ReviewScreen(state: AppState, id: String) {
@@ -111,6 +140,22 @@ fun ReviewScreen(state: AppState, id: String) {
     var ask by remember { mutableStateOf(false) }
     val drop = remember { mutableStateListOf<Int>() }   // câu chọn bỏ; mặc định giữ hết
     var onlyDoubt by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pending by remember { mutableStateOf<String?>(null) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        Lock.pickDone()
+        val text = pending
+        pending = null
+        if (uri != null && text != null) scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    requireNotNull(context.contentResolver.openOutputStream(uri)) { "Không ghi được file" }
+                        .use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                }
+            }.onSuccess { state.message = "Đã lưu sub gốc" }.onFailure { state.message = it.message ?: "Không ghi được file" }
+        }
+    }
     LaunchedEffect(id) {
         runCatching {
             // KV cần vài giây mới thấy bản nháp vừa ghi
@@ -128,7 +173,8 @@ fun ReviewScreen(state: AppState, id: String) {
         }.onFailure { error = it.message ?: "Không đọc được bản dịch" }
     }
     val d = draft
-    Page("Duyệt bản dịch", state::back) {
+    val raw = d?.optBoolean("raw") == true
+    Page(if (raw) "Sub gốc" else "Duyệt bản dịch", state::back) {
         if (d == null) {
             if (error.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth()) else Text(error, color = Bad)
             return@Page
@@ -145,12 +191,13 @@ fun ReviewScreen(state: AppState, id: String) {
                 if (used.isNotEmpty()) Muted("Model đã dịch: $used")
             }
             item {
-                Text("Đang đợi bạn duyệt · chưa deploy gì", Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Warn.copy(alpha = .14f)).padding(14.dp),
+                Text(if (raw) "Chưa dịch · chưa gắn gì vào video" else "Đang đợi bạn duyệt · chưa deploy gì", Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Warn.copy(alpha = .14f)).padding(14.dp),
                     color = Warn, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
             val failed = d.optInt("failed")
             if (failed > 0) item { Text("$failed câu không dịch được, đang giữ tiếng gốc", color = Bad, fontSize = 13.sp) }
-            item { Chips(linkedMapOf("both" to "Song ngữ", "vi" to "Chỉ tiếng Việt"), both) { both = it } }
+            if (!raw) item { Chips(linkedMapOf("both" to "Song ngữ", "vi" to "Chỉ tiếng Việt"), both) { both = it } }
+            else item { Muted("Tải file về, chỉ sửa phần chữ (giữ số thứ tự và mốc giờ), xóa dấu [?], rồi gắn ở mục Thêm sub mới. Bản này giữ 7 ngày.") }
             if (doubt.isNotEmpty()) item {
                 Block("${doubt.size} câu nghi không có ai nói") {
                     Muted("Máy nghe có thể đã bịa. Vẫn giữ lại, trừ câu bạn chọn bỏ.")
@@ -167,7 +214,7 @@ fun ReviewScreen(state: AppState, id: String) {
                     Row {
                         Text(clock(row.getDouble(0)), Modifier.width(52.dp), color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Column {
-                            if (both == "both") Muted(row.getString(2))
+                            if (both == "both" && !raw) Muted(row.getString(2))
                             Text(row.getString(3), fontSize = 16.sp, fontWeight = FontWeight.Medium)
                             if (row.optInt(4) == 1) Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(i in drop, { if (it) drop.add(i) else drop.remove(i) })
@@ -178,9 +225,17 @@ fun ReviewScreen(state: AppState, id: String) {
                 }
             }
             if (!onlyDoubt && !all && count > shown.size) item { TextButton({ all = true }, Modifier.fillMaxWidth()) { Text("Xem hết $count câu") } }
-            item { OldSubs(subs.orEmpty(), remove) }
+            if (!raw) item { OldSubs(subs.orEmpty(), remove) }
         }
-        Button({
+        val download = {
+            pending = sourceSrt(rows!!, drop.toList())
+            Lock.pickStart()
+            val title = state.films.firstOrNull { it.id == id }?.title ?: id
+            save.launch("$title - goc ${d.text("language")}".replace(Regex("[\\\\/:*?\"<>|]"), " ").trim() + ".srt")
+        }
+        if (raw) Button(download, Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp)) { Text("Tải sub gốc (.srt)") }
+        else OutlinedButton(download, Modifier.fillMaxWidth().padding(top = 10.dp)) { Text("Tải sub gốc (.srt)") }
+        if (!raw) Button({
             state.act("Đã duyệt, đang deploy. Xem Hàng đợi.") {
                 state.api.post("/api/draft/apply", obj("id" to id, "remove" to arr(remove.toList()), "drop" to arr(drop.toList())))
                 state.drafts = state.drafts - id
@@ -189,12 +244,12 @@ fun ReviewScreen(state: AppState, id: String) {
             }
         }, Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp), enabled = !state.busy) { Text("✓ Gắn vào video") }
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton({ state.back(); state.open(Screen.Translate(id)) }, Modifier.weight(1f)) { Text("Dịch lại") }
+            OutlinedButton({ state.back(); state.open(Screen.Translate(id)) }, Modifier.weight(1f)) { Text(if (raw) "Dịch tự động" else "Dịch lại") }
             TextButton({ ask = true }, Modifier.weight(1f), enabled = !state.busy) { Text("Bỏ", color = Bad) }
         }
     }
-    if (ask) Confirm("Bỏ bản dịch này? Video giữ nguyên như cũ.", { ask = false }) {
-        state.act("Đã bỏ bản dịch") {
+    if (ask) Confirm("Bỏ bản này? Video giữ nguyên như cũ.", { ask = false }) {
+        state.act("Đã bỏ") {
             state.api.post("/api/draft/discard", obj("id" to id))
             state.drafts = state.drafts - id
             state.back()

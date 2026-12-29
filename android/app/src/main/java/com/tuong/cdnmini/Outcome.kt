@@ -31,20 +31,20 @@ suspend fun verify(api: Api, job: Job): Job {
 }
 
 /** Mã các video đang có bản dịch chờ duyệt. Máy chủ cũ chưa có đường dẫn này thì coi như không có. */
-suspend fun draftIds(api: Api): Set<String> =
-    api.get("/api/drafts").optJSONArray("drafts").objects().mapTo(HashSet()) { it.text("id") }
+suspend fun draftIds(api: Api): Map<String, Boolean> =   // mã video -> là sub gốc chưa dịch
+    api.get("/api/drafts").optJSONArray("drafts").objects().associate { it.text("id") to it.optBoolean("raw") }
 
 /**
  * Job dịch xong mới là một nửa: nối nó với job "sub" (đóng gói + deploy) chạy sau.
  * Đã có job sub thì ẩn job dịch, để mỗi video chỉ còn một dòng và một thông báo.
  */
-fun link(jobs: List<Job>, drafts: Set<String>): List<Job> = jobs.mapNotNull { job ->
+fun link(jobs: List<Job>, drafts: Map<String, Boolean>): List<Job> = jobs.mapNotNull { job ->
     val same = { other: Job -> other.videoId == job.videoId && other.id != job.id }
     when {
-        job.kind == "sub" -> job.copy(auto = jobs.any { same(it) && it.kind == "autosub" && it.at <= job.at })
+        job.kind == "sub" -> job.copy(auto = jobs.any { same(it) && it.kind == "autosub" && it.at <= job.at } && drafts[job.videoId] != true)
         job.kind != "autosub" || job.status != "completed" || job.conclusion != "success" -> job
         jobs.any { same(it) && ((it.kind == "sub" && it.at >= job.at) || (it.kind == "autosub" && it.at > job.at)) } -> null
-        job.videoId in drafts -> job.copy(real = "review")
+        job.videoId in drafts -> job.copy(real = if (drafts[job.videoId] == true) "source" else "review")
         recent(job.ended, 180) -> job.copy(real = "attaching")
         else -> job.copy(real = "closed")
     }
@@ -85,7 +85,8 @@ fun running(kind: String) = when (kind) {
 /** Một dòng trạng thái đúng với loại job và kết quả thật. */
 fun statusText(job: Job) = when {
     job.real == "review" -> "Đợi bạn duyệt phụ đề"
-    job.real == "attaching" -> "Đang gắn vào video"
+    job.real == "source" -> "Đã có sub gốc để tải"
+    job.real == "attaching" -> "Đang lấy kết quả"
     job.real == "closed" -> "Đã dịch, chưa gắn vào video"
     job.real == "undeployed" -> "Chưa deploy, video vẫn giữ bản cũ"
     job.state == "ask" -> "Cần bạn chọn cách xử lý"
