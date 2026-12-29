@@ -11,6 +11,7 @@ jobs:
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
           curl -fsSL -o /tmp/jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/master/tests/data/jfk.flac
           ffmpeg -v error -i /tmp/jfk.flac -ac 1 -ar 16000 /tmp/a.wav
           cd scripts
