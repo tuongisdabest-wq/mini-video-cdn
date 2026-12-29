@@ -152,7 +152,7 @@ const ic=n=>`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColo
 const esc=s=>String(s??"").replace(/[&<>"']/g,m=>"&#"+m.charCodeAt(0)+";");
 const TOTAL=2000e9,CATS={long:"Phim dài",normal:"Thường",sensitive:"0001"},PAL=["#c0328c","#1f9d73","#8b5cd6","#d9722b","#5c7aa3","#3b78e0"];
 const H0="Giữ chất lượng gốc, trần 1080p. Hình trên 16 Mbps được nén xuống tối đa 15 Mbps, trừ khi chọn Giữ bitrate gốc.",HINT={long:H0,normal:H0,sensitive:H0};
-const K={add:"Thêm phim",delete:"Xóa phim",redeploy:"Dựng lại site",relabel:"Sửa nhãn",backfill:"Chụp ảnh",repack:"Đóng gói lại",sub:"Sửa sub"};
+const K={add:"Thêm phim",delete:"Xóa phim",redeploy:"Dựng lại site",relabel:"Sửa nhãn",backfill:"Chụp ảnh",repack:"Đóng gói lại",sub:"Sửa sub",autosub:"Tạo phụ đề"};
 const NUM=(n,d=1)=>n.toLocaleString("vi-VN",{minimumFractionDigits:d,maximumFractionDigits:d});
 const gb=n=>NUM(n/1e9)+" GB";
 const dur=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;return h?`${h} giờ ${String(m).padStart(2,"0")} phút`:m?`${m} phút${r?" "+r+" giây":""}`:r+" giây"};

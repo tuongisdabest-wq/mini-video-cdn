@@ -97,6 +97,7 @@ async function ghRepo(env, path, body, raw) {
   return text ? JSON.parse(text) : {};
 }
 const gh = (env, path, body) => ghRepo(env, `actions/${path}`, body);
+const autosubRuns = async (env) => (await gh(env, "workflows/autosub.yml/runs?per_page=20")).workflow_runs || [];
 const run = (env, inputs) => gh(env, "workflows/pipeline.yml/dispatches", { ref: env.GH_REF || "main", inputs });
 const slug = (s) => s.toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/[̀-ͯ]/g, "")
   .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 55).replace(/-$/, "");
@@ -607,7 +608,10 @@ async function api(req, env, path) {
   }
   if (path === "/api/jobs" && method === "GET") {
     if (jobsCache.data && Date.now() - jobsCache.at < 8000) return json(jobsCache.data);
-    const { workflow_runs: runs } = await gh(env, "workflows/pipeline.yml/runs?per_page=100");
+    const { workflow_runs: main } = await gh(env, "workflows/pipeline.yml/runs?per_page=100");
+    // run tạo phụ đề nằm ở workflow riêng; hỏi lỗi thì vẫn trả danh sách chính
+    const subs = await autosubRuns(env).catch(() => []);
+    const runs = [...main, ...subs].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
     let detail = 4;   // chỉ hỏi bước đang chạy của vài run đầu; album nhiều tập không làm hết hạn mức GitHub
     let rprobe = 4;   // Smart route: tối đa vài run mỗi lần hỏi, kết quả của run đã xong được nhớ tạm
     let probe = 5;    // run "add" vừa xong thành công: xem có dừng chờ quyết định không (kết quả nhớ tạm, mỗi run hỏi một lần)
@@ -897,6 +901,19 @@ async function api(req, env, path) {
       if (ops.remove !== "all" && !ops.remove.some((d) => have.includes(d))) return json({ error: "Các sub đã chọn không còn trong phim" }, 400);
     }
     await run(env, { action: "repack", sub_ops: JSON.stringify(ops), site: String(v.site), video_id: body.id });
+    return json({ ok: true });
+  }
+  if (path === "/api/autosub" && method === "POST") {   // tạo phụ đề cho một video chưa có sub
+    if (!ID.test(body.id)) return json({ error: "Mã phim không hợp lệ" }, 400);
+    const v = (await fullVideos(env))[body.id];
+    if (!v || !v.master || !Number.isInteger(+v.site)) return json({ error: "Không tìm thấy phim" }, 404);
+    const category = v.category || "normal";
+    if (!["normal", "sensitive"].includes(category) || v.group?.type === "series") return json({ error: "Chỉ tạo phụ đề cho video Thường hoặc 0001, không áp dụng phim dài và phim bộ" }, 400);
+    if ((await masterSubs(env, v)).length) return json({ error: "Video này đã có phụ đề" }, 400);
+    if ((await autosubRuns(env)).some((r) => r.status !== "completed" && (r.display_title || "").endsWith(`[${body.id}]`)))
+      return json({ error: "Video này đang được tạo phụ đề" }, 409);
+    const title = category === "sensitive" ? "" : String(v.title || "").replace(/[\r\n\[\]]+/g, " ").trim().slice(0, 100);
+    await gh(env, "workflows/autosub.yml/dispatches", { ref: env.GH_REF || "main", inputs: { video_id: body.id, title } });
     return json({ ok: true });
   }
   if (path === "/api/nosub" && method === "POST") {   // xóa toàn bộ sub của nhiều phim; báo phim nào không có sub
