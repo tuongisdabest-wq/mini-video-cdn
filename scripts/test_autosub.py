@@ -39,6 +39,27 @@ class T(unittest.TestCase):
         self.assertEqual((seen[0], seen[1][-1]), ([], ("line 59", "câu 59")))
         self.assertIn("câu 59", autosub.build_prompt([(60, "line 60")], seen[1]))
 
+    def test_engine_falls_back_to_groq(self):
+        seen = []
+        def gem(k, ls, ctx, models):
+            seen.append(models[0])
+            raise autosub.Fail("503")
+        old = autosub.gemini, autosub.groq
+        autosub.gemini, autosub.groq = gem, lambda k, ls, ctx: {i: "ok" for i, _ in ls}
+        try:
+            call, used = autosub.engine("auto", "g", "q")
+            call(None, [(0, "a")])
+            call(None, [(1, "b")])
+        finally:
+            autosub.gemini, autosub.groq = old
+        self.assertEqual((len(seen), used), (len(autosub.MODELS), {autosub.GROQ_MODEL: 2}))
+        self.assertEqual(autosub.order("groq")[0], autosub.GROQ_MODEL)
+        self.assertEqual(autosub.order("flash")[:2], ["gemini-3.8-flash", "gemini-helium"])
+
+    def test_groq_cues_drop_silence(self):
+        segs = [{"start": 0, "end": 1, "text": " hi "}, {"start": 1, "end": 2, "text": "x", "no_speech_prob": 0.9, "avg_logprob": -2}]
+        self.assertEqual(autosub.groq_cues(segs), [(0.0, 1.0, "hi")])
+
     def test_all_fail_or_no_key_gives_original(self):
         def fail(*a):
             raise autosub.Fail("x")
