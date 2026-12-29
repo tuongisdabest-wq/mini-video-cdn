@@ -19,16 +19,25 @@ class T(unittest.TestCase):
         self.assertEqual(autosub.choose("vi", self.cues, "k", boom)[1:], ("vi", "Tiếng Việt"))
 
     def test_translate_keeps_times(self):
-        out, lang, _ = autosub.choose("ja", self.cues, "k", lambda k, ls: {i: f"câu {i}" for i, _ in ls})
+        out, lang, _ = autosub.choose("ja", self.cues, "k", lambda k, ls, ctx: {i: f"câu {i}" for i, _ in ls})
         self.assertEqual((lang, out[129]), ("vi", (258.0, 259.5, "câu 129")))
 
     def test_one_blocked_part_keeps_original(self):
-        def call(k, ls):
+        def call(k, ls, ctx):
             if any(i == 7 for i, _ in ls):
                 raise autosub.Fail("bị chặn")
             return {i: "ok" for i, _ in ls}
         out, lang, _ = autosub.choose("en", self.cues, "k", call)
         self.assertEqual((lang, out[7][2], out[100][2]), ("vi", "line 7", "ok"))
+
+    def test_context_carries_previous_lines(self):
+        seen = []
+        def call(k, ls, ctx):
+            seen.append(ctx)
+            return {i: f"câu {i}" for i, _ in ls}
+        autosub.choose("ja", self.cues, "k", call)
+        self.assertEqual((seen[0], seen[1][-1]), ([], ("line 59", "câu 59")))
+        self.assertIn("câu 59", autosub.build_prompt([(60, "line 60")], seen[1]))
 
     def test_all_fail_or_no_key_gives_original(self):
         def fail(*a):
