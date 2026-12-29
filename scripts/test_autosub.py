@@ -59,14 +59,15 @@ class T(unittest.TestCase):
             autosub.gemini, autosub.groq, autosub.time.sleep = old
         return seen, used
 
-    def test_helium_busy_goes_to_groq(self):
+    def test_helium_busy_goes_to_next_gemini(self):
         seen, used = self.run_engine("auto", gem_fail=autosub.HELIUM)
-        self.assertEqual((seen, used), ([autosub.HELIUM, "groq"] * 2, {autosub.GROQ_MODEL: 2}))
+        self.assertEqual(seen, [autosub.HELIUM, "gemini-3.5-flash-lite"] * 2)   # đợt sau vẫn thử Helium trước
+        self.assertEqual(used, {"gemini-3.5-flash-lite": 2})
 
-    def test_groq_down_goes_to_other_gemini(self):
-        seen, used = self.run_engine("auto", gem_fail=autosub.HELIUM, groq_fail=True)
-        self.assertEqual(seen[:3], [autosub.HELIUM, "groq", "gemini-flash-latest"])
-        self.assertEqual(used, {"gemini-flash-latest": 2})
+    def test_groq_is_last(self):
+        seen, used = self.run_engine("auto")
+        self.assertEqual(seen[:len(autosub.MODELS) + 1], autosub.MODELS + ["groq"])
+        self.assertEqual(used, {autosub.GROQ_MODEL: 2})
 
     def test_picked_model_stays_first(self):
         seen, _ = self.run_engine("groq", gem_fail=False, groq_fail=True)

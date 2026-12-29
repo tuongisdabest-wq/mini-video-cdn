@@ -85,7 +85,7 @@ async function draftApi(req, env, path, body) {
   if (path === "/api/draft") {
     const rows = body.rows;
     if (!Array.isArray(rows) || !rows.length || rows.length > 8000 || !rows.every((r) => Array.isArray(r) && Number.isFinite(r[0]) && Number.isFinite(r[1]))) return json({ error: "Bản nháp không hợp lệ" }, 400);
-    const meta = { count: rows.length, language: String(body.language || "und").slice(0, 8), model: String(body.model || "").slice(0, 40), round: +body.round || 1, failed: +body.failed || 0, used: String(body.used || "").slice(0, 200), at: new Date().toISOString() };
+    const meta = { count: rows.length, language: String(body.language || "und").slice(0, 8), model: String(body.model || "").slice(0, 40), round: body.raw ? 0 : +body.round || 1, raw: !!body.raw, failed: +body.failed || 0, used: String(body.used || "").slice(0, 200), at: new Date().toISOString() };
     await env.PIKPAK.put("draft:" + id, JSON.stringify({ ...meta, rows }), { expirationTtl: DRAFT_TTL, metadata: meta });
     return json({ ok: true });
   }
@@ -93,6 +93,7 @@ async function draftApi(req, env, path, body) {
   if (path !== "/api/draft/apply") return json({ error: "Không hỗ trợ" }, 404);
   const draft = JSON.parse((await env.PIKPAK.get("draft:" + id)) || "null");
   if (!draft) return json({ error: "Bản dịch không còn (đã gắn, đã bỏ hoặc quá 7 ngày)" }, 404);
+  if (draft.raw) return json({ error: "Đây là sub gốc chưa dịch: tải về tự dịch rồi thêm bằng mục Thêm sub mới" }, 400);
   const v = (await fullVideos(env))[id];
   if (!v || !v.master || !Number.isInteger(+v.site)) return json({ error: "Không tìm thấy phim" }, 404);
   const have = (await masterSubs(env, v)).map((x) => x.dir);
@@ -959,7 +960,7 @@ async function api(req, env, path) {
     if (!env.PIKPAK) return json({ error: "Chưa gắn KV PIKPAK" }, 503);
     // ghi chú đi qua KV, không qua input của workflow: log của repo công khai ai cũng đọc được
     const remove = Array.isArray(body.remove) ? body.remove.filter((d) => typeof d === "string" && SUB_DIR.test(d)).slice(0, 30) : [];
-    await env.PIKPAK.put("draftreq:" + body.id, JSON.stringify({ note: String(body.note || "").trim().slice(0, 300), remove, auto: !!body.auto }), { expirationTtl: DRAFT_TTL });
+    await env.PIKPAK.put("draftreq:" + body.id, JSON.stringify({ note: String(body.note || "").trim().slice(0, 300), remove, auto: !body.raw && !!body.auto, raw: !!body.raw }), { expirationTtl: DRAFT_TTL });
     await gh(env, "workflows/autosub.yml/dispatches", { ref: env.GH_REF || "main", inputs: { video_id: body.id, title, model: ["helium", "flash", "lite", "groq"].includes(body.model) ? body.model : "auto" } });
     return json({ ok: true });
   }

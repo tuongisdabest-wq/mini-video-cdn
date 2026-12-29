@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tạo phụ đề cho MỘT video đã đăng: Whisper (Groq) NGHE, Gemini (nghe lại cả tiếng) DỊCH,
-Groq dịch dự phòng bằng chữ khi Helium lỗi. Câu nghi là máy bịa (không ai nói) được đánh dấu, không tự xóa.
+Groq dịch dự phòng bằng chữ khi mọi Gemini lỗi.
+Chế độ "chỉ lấy sub gốc" (draftreq.raw) chỉ nghe, không gọi model dịch. Câu nghi là máy bịa (không ai nói) được đánh dấu, không tự xóa.
 Kết quả lưu thành bản nháp ở dashboard (/api/draft) để duyệt trong app; bật "tự gắn" thì gắn luôn.
 Dịch lại dùng lại lời đã nghe của bản nháp trước.
 
@@ -14,7 +15,7 @@ CONTEXT = 8                 # số câu đứng trước gửi kèm để dịch
 MAX_AUDIO = 12_000_000      # đoạn tiếng gửi kèm lớn hơn mức này thì chỉ gửi chữ
 MIN_SPLIT = 10              # đợt lỗi được chia đôi tới cỡ này (cứu phần còn lại khi một đoạn bị chặn)
 MAX_FAIL = 0.3              # quá tỷ lệ câu không dịch được này thì gắn sub tiếng gốc
-MODELS = ["gemini-helium", "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+MODELS = ["gemini-helium", "gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-3.8-flash"]
 
 GROQ = "https://api.groq.com/openai/v1/"
 GROQ_MODEL = "openai/gpt-oss-120b"   # dịch dự phòng, chỉ đọc chữ
@@ -292,9 +293,9 @@ PICKS = {"helium": HELIUM, "flash": "gemini-3.8-flash", "lite": "gemini-3.5-flas
 
 def order(pick):
     """Thứ tự model theo lựa chọn trong app; model được chọn chỉ được thử TRƯỚC, lỗi vẫn chuyển tiếp.
-    Mặc định: Helium, rồi Groq, rồi các Gemini còn lại."""
+    Mặc định: Helium, rồi các Gemini khác, Groq cuối cùng (không nghe được tiếng)."""
     gem = [os.environ["GEMINI_MODEL"]] if os.environ.get("GEMINI_MODEL") else MODELS
-    default = gem[:1] + [GROQ_MODEL] + gem[1:]
+    default = gem + [GROQ_MODEL]
     first = PICKS.get(pick)
     return ([first] if first else []) + [m for m in default if m != first]
 
@@ -309,8 +310,8 @@ def engine(pick, key, note="", title="", script=(), audio=lambda lines: None, gr
         sound = audio(lines) if key else None
         for attempt in range(2):
             last, first = None, PICKS.get(pick)
-            # model được chọn luôn đứng đầu, kế đến là model Gemini vừa chạy được
-            for m in sorted(order(pick), key=lambda m: 0 if m == first else 1 if m == call.good else 2):
+            # model được chọn đứng đầu, rồi Helium (đợt nào cũng thử lại), rồi model Gemini vừa chạy được
+            for m in sorted(order(pick), key=lambda m: 0 if m == first else 1 if m == HELIUM else 2 if m == call.good else 3):
                 if m == GROQ_MODEL and (not groq_key or state.get("off")):
                     continue
                 if m != GROQ_MODEL and not key:
@@ -403,6 +404,10 @@ def main():
         raise Fail("Không tìm thấy video")
     want = dash.get(f"/api/draftreq?id={vid}")
     old = dash.get(f"/api/draft?id={vid}").get("draft") or {}
+    raw = bool(want.get("raw"))
+    if raw and old.get("rows"):
+        print("Đã có sẵn lời gốc trong bản nháp")
+        return
     master = video["master"]
     print(f"::add-mask::{master}")
     try:
@@ -419,6 +424,12 @@ def main():
     if not cues:
         raise Fail("Không nghe thấy lời nói nên không tạo phụ đề")
     print(f"Ngôn ngữ: {language}, {len(cues)} câu")
+    if raw:
+        doubt = unspoken(cues, speech_spans(wav))
+        dash.post("/api/draft", {"id": vid, "language": language, "raw": True,
+                                 "rows": [[round(a, 3), round(b, 3), src, src, int(i in doubt)] for i, (a, b, src) in enumerate(cues)]})
+        print(f"Sub gốc đã sẵn để tải trong app; nghi không ai nói: {len(doubt)}")
+        return
     title = "" if video.get("category") == "sensitive" else str(video.get("title") or "")
     script = [t for _, _, t in cues] if len(cues) > BATCH else []
     doubt, when = unspoken(cues, speech_spans(wav)), {}
