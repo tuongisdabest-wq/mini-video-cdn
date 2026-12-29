@@ -5,7 +5,7 @@ Dịch lỗi thì gắn sub tiếng gốc để còn tải về được.
 
 Repo công khai nên log ai cũng đọc được: KHÔNG in lời thoại, tên phim hay link video.
 """
-import base64, json, os, re, subprocess, sys, textwrap, time, urllib.error, urllib.request
+import base64, json, os, re, subprocess, sys, textwrap, time, urllib.error, urllib.request, wave
 from urllib.parse import urljoin
 
 BATCH = 60                  # số câu mỗi lần gọi Gemini
@@ -72,12 +72,19 @@ def extract_audio(url, out):
         raise Fail("Không tách được âm thanh từ video")
 
 
+def load_wav(path):
+    """Đọc WAV 16 kHz mono do extract_audio tạo ra. Tự đọc vì bộ giải mã của faster-whisper (PyAV bản mới) bị lỗi."""
+    import numpy as np
+    with wave.open(str(path), "rb") as w:
+        return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+
+
 def transcribe(path):
     """Trả (mã ngôn ngữ, [(bắt đầu, kết thúc, chữ)])."""
     from faster_whisper import WhisperModel
     model = WhisperModel(os.environ.get("WHISPER_MODEL") or "small", device="cpu", compute_type="int8",
                          cpu_threads=os.cpu_count() or 4)
-    segments, info = model.transcribe(str(path), vad_filter=True, condition_on_previous_text=False)
+    segments, info = model.transcribe(load_wav(path), vad_filter=True, condition_on_previous_text=False)
     cues, mark = [], 0
     for s in segments:
         text = " ".join(s.text.split())
