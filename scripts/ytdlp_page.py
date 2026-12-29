@@ -179,10 +179,10 @@ def download(url, referer, impersonate, fmt, subs, out_dir, max_bytes, threads, 
     return None, errors or "ERROR: incomplete, không có file kết quả"
 
 
-def fetch(url, referer, out, work, max_bytes, threads, progress=None):
+def fetch(url, referer, out, work, max_bytes, threads, progress=None, cookies=None):
     """Như _fetch, có kèm cookie YouTube; file cookie tạm luôn bị xóa sau khi tải."""
     global COOKIES
-    COOKIES = cookie_file(url)
+    COOKIES = cookies or cookie_file(url)
     try:
         return _fetch(url, referer, out, work, max_bytes, threads, progress)
     finally:

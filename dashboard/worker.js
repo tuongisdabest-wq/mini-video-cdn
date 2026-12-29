@@ -1,6 +1,7 @@
 // Dashboard CDN Mini: giữ token GitHub ở đây, trình duyệt không bao giờ thấy.
 import PAGE from "./app.html";
 
+const COOKIE_TTL = 12 * 3600;
 const CATS = ["long", "normal", "sensitive"];
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const enc = new TextEncoder();
@@ -542,6 +543,13 @@ async function api(req, env, path) {
       const data = SUB_KEY.test(k) && env.PIKPAK ? await env.PIKPAK.get("torrent:" + k) : null;
       return data ? json({ data }) : json({ error: "Không có file torrent (đã hết hạn 7 ngày?)" }, 404);
     }
+    if (path === "/api/runner/cookie") {
+      const q = new URL(req.url).searchParams, k = q.get("key") || "";
+      const raw = SUB_KEY.test(k) && env.PIKPAK ? await env.PIKPAK.get("cookie:" + k) : null;
+      if (!raw) return json({ error: "Không có cookie (đã dùng hoặc hết hạn)" }, 404);
+      if (q.get("done") === "1") await env.PIKPAK.delete("cookie:" + k);   // tải xong thì xóa ngay
+      return json(JSON.parse(raw));
+    }
     if (path !== "/api/runner/pikpak") return json({ error: "Không tìm thấy" }, 404);
     const id = new URL(req.url).searchParams.get("account") || "";
     const a = PK_ID.test(id) ? (await pkLoad(env))[id] : null;
@@ -738,6 +746,17 @@ async function api(req, env, path) {
     if (!env.PROGRESS) return json({});
     return json(await (await progress(env).fetch("https://do/?ids=" + ids.join(","))).json());
   }
+  if (path === "/api/srccookie" && method === "POST") {   // app gửi cookie tạm cho MỘT job; lệnh chạy chỉ mang mã
+    if (!env.PIKPAK) return json({ error: "Chưa gắn KV PIKPAK" }, 503);
+    const jar = (Array.isArray(body.jar) ? body.jar : []).slice(0, 6)
+      .map((e) => ({ host: String(e?.host || "").toLowerCase(), cookie: String(e?.cookie || "") }))
+      .filter((e) => /^[a-z0-9.-]{1,253}$/.test(e.host) && e.cookie && e.cookie.length <= 8000 && !/[\r\n]/.test(e.cookie));
+    if (!jar.length) return json({ error: "Không có cookie hợp lệ" }, 400);
+    const ua = String(body.ua || "").replace(/[^\x20-\x7e]/g, "").slice(0, 400);
+    const key = crypto.randomUUID().replace(/-/g, "");
+    await env.PIKPAK.put("cookie:" + key, JSON.stringify({ jar, ua }), { expirationTtl: COOKIE_TTL });
+    return json({ key });
+  }
   if (path === "/api/movies" && method === "POST") {
     const type = body.type || "single";
     const title = String(body.title || "").trim().slice(0, 150);
@@ -790,6 +809,8 @@ async function api(req, env, path) {
         return json({ error: `Link không được hỗ trợ: ${url.hostname}` }, 400);
       if (driveId(url) === "" && ["drive.google.com", "docs.google.com"].includes(url.hostname) && url.pathname.includes("/folders/")) return json({ error: "Dán link từng file, chưa hỗ trợ link thư mục" }, 400);
     }
+    const cookie_key = String(body.cookie_key || "");
+    if (cookie_key && (!SUB_KEY.test(cookie_key) || links.length !== 1 || !/^https?:/i.test(links[0]))) return json({ error: "Cookie chỉ dùng cho MỘT link http(s)" }, 400);
     if (["series", "album"].includes(type) && !slug(name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
     if (!CATS.includes(body.category) || !["auto", "b", "slice"].includes(body.mode))
       return json({ error: "Thiếu loại phim hoặc chế độ" }, 400);
@@ -825,7 +846,7 @@ async function api(req, env, path) {
       // loại sensitive (0001): ID ngẫu nhiên hoàn toàn, không chứa tên phim nên link không lộ tên và khó đoán
       const video_id = body.category === "sensitive" ? `x${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}` : `${slug(name || title) || "video"}-${crypto.randomUUID().slice(0, 6)}`;
       try {
-        await run(env, { action: "add", source_url: withRef(link), video_id, title: titleOf.get(link) || (jobs.length === 1 ? title : ""), category: body.category, on_reencode, mode: body.mode, album: info, ...keep, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
+        await run(env, { action: "add", source_url: cookie_key ? `${withRef(link)} ck:${cookie_key}` : withRef(link), video_id, title: titleOf.get(link) || (jobs.length === 1 ? title : ""), category: body.category, on_reencode, mode: body.mode, album: info, ...keep, ...(pikpak ? { pikpak_account: pikpak } : {}), ...(no_subs ? { no_subs: "true" } : {}), ...(sub_ops ? { sub_ops } : {}), ...(files ? { magnet_files: files } : {}) });
       } catch (e) {
         return json({ error: `Mới gửi được ${ids.length}/${jobs.length} job. ${e.message}`, sent: ids.length }, 502);
       }

@@ -4,7 +4,7 @@
 Chỉ dùng cho nội dung bạn sở hữu hoặc có quyền sao chép. Không xử lý DRM.
 Link và header không bao giờ được in ra log (chỉ in tên máy chủ).
 """
-import base64, functools, hashlib, http.client, ipaddress, json, os, re, shutil, socket, subprocess, sys, threading, time, traceback
+import base64, functools, hashlib, http.client, ipaddress, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, traceback
 import urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -16,6 +16,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like
       "Chrome/131.0.0.0 Safari/537.36")
 THREADS = max(1, min(32, int(os.environ.get("HLS_THREADS") or 16)))
 BASE_HEADERS = {}     # Referer/Origin kiểu trình duyệt, gửi cho MỌI tên miền (kể cả CDN của mảnh)
+COOKIE_JAR = {}       # tên máy chủ -> cookie do app gửi; chỉ gửi đúng tên máy chủ đó, chỉ qua https
 STAGE = "playlist"    # bước đang chạy, để báo lỗi 403 rõ ràng
 MAX_BYTES = int(os.environ.get("MAX_SOURCE_BYTES") or 30_000_000_000)
 RESERVE = 5_000_000_000
@@ -62,6 +63,70 @@ def auth_headers(url):
         raise Fail("Secret SOURCE_HEADERS không phải JSON đúng dạng")
 
 
+def bare(h):
+    return h[4:] if h.startswith("www.") else h
+
+
+def cookie_headers(url):
+    value = COOKIE_JAR.get(bare(host(url))) if urlsplit(url).scheme == "https" else None
+    return {"Cookie": value} if value else {}
+
+
+def cookie_key(raw):
+    m = re.search(r"(?<!\S)ck:([a-f0-9]{32})(?!\S)", raw or "")
+    return m.group(1) if m else None
+
+
+def cookie_call(key, done=False):
+    base, password = os.environ.get("DASH_URL") or "", os.environ.get("DASH_PASSWORD") or ""
+    if not password:
+        raise Fail("Thiếu secret DASH_PASSWORD để lấy cookie")
+    base = (base or dash_base()).rstrip("/")
+    req = urllib.request.Request(f"{base}/api/runner/cookie?key={key}" + ("&done=1" if done else ""),
+                                 headers={"authorization": f"Bearer {password}", "user-agent": "vcdn-runner"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def load_cookies(key):
+    """Lấy cookie từ dashboard. Che mọi giá trị trước khi làm gì khác. Lỗi thì tải không cookie."""
+    global UA
+    try:
+        data = cookie_call(key)
+    except Fail:
+        raise
+    except Exception as e:  # noqa: BLE001
+        print(f"Không lấy được cookie ({type(e).__name__}), tải không kèm cookie", flush=True)
+        return
+    for e in data.get("jar") or []:
+        value = e["cookie"]
+        print(f"::add-mask::{value}")
+        for part in value.split(";"):
+            v = part.partition("=")[2].strip()
+            if len(v) >= 6:
+                print(f"::add-mask::{v}")
+        COOKIE_JAR[bare(e["host"])] = value
+    UA = data.get("ua") or UA
+    print(f"Dùng cookie từ app cho {len(COOKIE_JAR)} tên miền", flush=True)
+
+
+def cookie_file():
+    """Cookie dạng cookies.txt cho yt-dlp (yt-dlp tự chỉ gửi đúng tên miền). Không có cookie thì None."""
+    if not COOKIE_JAR:
+        return None
+    rows = ["# Netscape HTTP Cookie File"]
+    for h, value in COOKIE_JAR.items():
+        for name in (h, "www." + h):
+            for part in value.split(";"):
+                k, eq, v = part.strip().partition("=")
+                if eq and k and "\t" not in part:
+                    rows.append("\t".join([name, "FALSE", "/", "TRUE", "2147483647", k, v]))
+    fd, path = tempfile.mkstemp(suffix=".txt")
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(rows) + "\n")
+    return path
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a):
         return None
@@ -75,7 +140,7 @@ def open_url(url, extra=None):
         check_url(url)
         req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*",
                                                    "Accept-Language": "en-US,en;q=0.9", **BASE_HEADERS,
-                                                   **auth_headers(url), **(extra or {})})
+                                                   **auth_headers(url), **cookie_headers(url), **(extra or {})})
         try:
             r = OPENER.open(req, timeout=60)
             r.final_url = url
@@ -407,6 +472,9 @@ def run_ytdlp(url, referer, meter):
         for k, v in {**BASE_HEADERS, **auth_headers(url)}.items():
             if k.lower() != "user-agent":
                 cmd += ["--add-header", f"{k}:{v}"]
+        jar = cookie_file()
+        if jar:
+            cmd += ["--cookies", jar]
         if use_imp:
             cmd += ["--impersonate", "chrome"]
         cmd.append(url)
@@ -420,6 +488,8 @@ def run_ytdlp(url, referer, meter):
                 last = time.time()
                 print("  " + line[:200], flush=True)
         proc.wait()
+        if jar:
+            os.unlink(jar)
         files = sorted((p for p in out_dir.iterdir() if p.is_file() and not p.name.endswith((".part", ".ytdl"))),
                        key=lambda p: p.stat().st_size, reverse=True)
         if proc.returncode == 0 and files:
@@ -843,7 +913,7 @@ def fetch_page(url, referer, meter):
     import ytdlp_page
     check_url(url)
     try:
-        name = ytdlp_page.fetch(url, referer, OUT, WORK, MAX_BYTES, THREADS, push_progress_ytdlp)
+        name = ytdlp_page.fetch(url, referer, OUT, WORK, MAX_BYTES, THREADS, push_progress_ytdlp, cookie_file())
     except ytdlp_page.PageFail as e:
         raise Fail(f"{host(url)}: {e}")
     meter.bytes = OUT.stat().st_size
@@ -892,6 +962,9 @@ def main():
     for x in (url, referer, password, raw if "\n" not in raw else None):
         if x:
             print(f"::add-mask::{x}")
+    key = cookie_key(raw)
+    if key:
+        load_cookies(key)
     provider, meter = detect(url), Meter()
     if provider not in ("magnet", "torrent", "upload"):
         meter.provider = provider
@@ -930,6 +1003,11 @@ def main():
 
     if not OUT.exists() or not OUT.stat().st_size:
         raise Fail("File tải về rỗng")
+    if key and COOKIE_JAR:
+        try:
+            cookie_call(key, done=True)
+        except Exception:  # noqa: BLE001
+            pass   # KV tự xóa sau 12 giờ
     name = (name or os.environ.get("TITLE") or f"video-{os.environ.get('GITHUB_RUN_ID', '0')}.mp4")
     name = re.sub(r"[\x00-\x1f/\\]", " ", name).strip()[:200]
     seconds = time.time() - meter.start
