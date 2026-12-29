@@ -14,6 +14,8 @@ MIN_SPLIT = 10              # đợt lỗi được chia đôi tới cỡ này (
 MAX_FAIL = 0.3              # quá tỷ lệ câu không dịch được này thì gắn sub tiếng gốc
 MODELS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
 
+GOOD = {}                   # model trả lời được gần nhất
+
 
 class Fail(Exception):
     pass
@@ -126,14 +128,16 @@ def gemini(key, lines, context=()):
     body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}
     models = [os.environ["GEMINI_MODEL"]] if os.environ.get("GEMINI_MODEL") else MODELS
     last = "không gọi được"
-    for model in models:
+    for model in sorted(models, key=lambda m: m != GOOD.get("model")):   # model vừa chạy được thì gọi trước
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        for attempt in range(3):
+        for attempt in range(2):
+            began = time.monotonic()
             try:
-                reply = json.loads(http(url, body, {"x-goog-api-key": key}, timeout=300)[1])
+                reply = json.loads(http(url, body, {"x-goog-api-key": key}, timeout=90)[1])
             except urllib.error.HTTPError as e:
                 detail = e.read().decode("utf-8", "replace")
                 last = f"HTTP {e.code}"
+                print(f"Gemini {model}: {last} sau {time.monotonic() - began:.0f}s", flush=True)
                 if e.code in (401, 403) or "API_KEY_INVALID" in detail:
                     raise NoKey(f"GEMINI_API_KEY không dùng được (HTTP {e.code})") from None
                 if e.code == 404:
@@ -141,7 +145,9 @@ def gemini(key, lines, context=()):
                 if e.code != 429 and e.code < 500:
                     raise Fail(last) from None
             except (urllib.error.URLError, TimeoutError, OSError):
-                last = "lỗi mạng"
+                last = "lỗi mạng hoặc quá giờ"
+                print(f"Gemini {model}: {last} sau {time.monotonic() - began:.0f}s", flush=True)
+                break   # treo thì chờ lại cũng vậy: thử model kế
             else:
                 try:
                     text = "".join(p.get("text", "") for p in reply["candidates"][0]["content"]["parts"])
@@ -150,9 +156,11 @@ def gemini(key, lines, context=()):
                     raise Fail("Gemini từ chối hoặc trả sai định dạng") from None
                 if set(got) != {i for i, _ in lines} or not all(got.values()):
                     raise Fail("Gemini trả thiếu câu")
+                GOOD["model"] = model
+                print(f"Gemini {model}: dịch xong sau {time.monotonic() - began:.0f}s", flush=True)
                 return got
-            if attempt < 2:
-                time.sleep(30 * (attempt + 1))
+            if attempt < 1:
+                time.sleep(15)
     raise Fail(last)
 
 
