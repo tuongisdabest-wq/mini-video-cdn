@@ -12,7 +12,7 @@ BATCH = 60                  # số câu mỗi lần gọi Gemini
 CONTEXT = 8                 # số câu đứng trước gửi kèm để dịch đúng mạch, đúng xưng hô
 MIN_SPLIT = 10              # đợt lỗi được chia đôi tới cỡ này (cứu phần còn lại khi một đoạn bị chặn)
 MAX_FAIL = 0.3              # quá tỷ lệ câu không dịch được này thì gắn sub tiếng gốc
-MODELS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+MODELS = ["gemini-helium", "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
 
 GOOD = {}                   # model trả lời được gần nhất
 
@@ -129,6 +129,10 @@ def gemini(key, lines, context=()):
     models = [os.environ["GEMINI_MODEL"]] if os.environ.get("GEMINI_MODEL") else MODELS
     last = "không gọi được"
     for model in sorted(models, key=lambda m: m != GOOD.get("model")):   # model vừa chạy được thì gọi trước
+        if model == "gemini-helium":   # mặc định suy luận "high", dịch phụ đề không cần: hạ xuống cho nhanh
+            body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "low"}
+        else:
+            body["generationConfig"].pop("thinkingConfig", None)
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         for attempt in range(2):
             began = time.monotonic()
@@ -140,8 +144,8 @@ def gemini(key, lines, context=()):
                 print(f"Gemini {model}: {last} sau {time.monotonic() - began:.0f}s", flush=True)
                 if e.code in (401, 403) or "API_KEY_INVALID" in detail:
                     raise NoKey(f"GEMINI_API_KEY không dùng được (HTTP {e.code})") from None
-                if e.code == 404:
-                    break   # tên model không còn: thử model kế
+                if e.code in (400, 404):   # model không có hoặc không nhận cấu hình: thử model kế
+                    break
                 if e.code != 429 and e.code < 500:
                     raise Fail(last) from None
             except (urllib.error.URLError, TimeoutError, OSError):
