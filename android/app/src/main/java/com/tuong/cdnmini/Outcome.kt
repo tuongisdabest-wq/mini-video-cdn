@@ -53,11 +53,11 @@ fun jobName(store: SharedPreferences, job: Job): String {
 }
 
 fun action(kind: String) = when (kind) {
-    "add" -> "Tải phim"; "sub" -> "Sửa phụ đề"; "delete" -> "Xóa phim"; else -> "Cập nhật"
+    "add" -> "Tải phim"; "sub" -> "Sửa phụ đề"; "autosub" -> "Tạo phụ đề"; "delete" -> "Xóa phim"; else -> "Cập nhật"
 }
 
 fun running(kind: String) = when (kind) {
-    "add" -> "Đang tải"; "sub" -> "Đang sửa phụ đề"; "delete" -> "Đang xóa phim"; else -> "Đang cập nhật"
+    "add" -> "Đang tải"; "sub" -> "Đang sửa phụ đề"; "autosub" -> "Đang tạo phụ đề"; "delete" -> "Đang xóa phim"; else -> "Đang cập nhật"
 }
 
 /** Một dòng trạng thái đúng với loại job và kết quả thật. */
@@ -69,5 +69,5 @@ fun statusText(job: Job) = when {
     job.state == "wait" -> "${action(job.kind)}: đang chờ"
     job.state == "cancel" -> "${action(job.kind)}: đã hủy"
     job.state == "bad" -> "${action(job.kind)} không thành công"
-    else -> when (job.kind) { "add" -> "Đã tải xong"; "sub" -> "Đã sửa phụ đề"; "delete" -> "Đã xóa"; else -> "Đã cập nhật" }
+    else -> when (job.kind) { "add" -> "Đã tải xong"; "sub" -> "Đã sửa phụ đề"; "autosub" -> "Đã tạo phụ đề, đang gắn vào video"; "delete" -> "Đã xóa"; else -> "Đã cập nhật" }
 }

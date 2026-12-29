@@ -178,7 +178,8 @@ private val publish = Stage("Đăng", Icons.upload, stages[2].match)
 private val subStages = listOf(Stage("Sửa sub", Icons.sub, Regex("Liệt kê phim|Đóng gói lại|Kiểm tra bản mới|đẩy lên kho tạm|Cài FFmpeg")), publish, stages[3])
 private val deleteStages = listOf(Stage("Xóa", Icons.trash, Regex("Nhận lô|Giành khóa|Dọn đĩa|quá tải|Dựng site")), Stage("Đăng", Icons.upload, Regex("Deploy|Cập nhật kho|Lưu tên|trang chính")), stages[3])
 private val otherStages = listOf(Stage("Cập nhật", Icons.tag, Regex("Liệt kê|Đóng gói|Nhận lô|Giành khóa|quá tải|Dựng site|Lưu tên|Chụp bù")), Stage("Đăng", Icons.upload, Regex("Deploy|Cập nhật kho|trang chính")), stages[3])
-private fun stagesOf(kind: String) = when (kind) { "add", "" -> stages; "sub" -> subStages; "delete" -> deleteStages; else -> otherStages }
+private val autosubStages = listOf(Stage("Chuẩn bị", Icons.down, Regex("Cài công cụ|checkout|setup-python|cache")), Stage("Nghe và dịch", Icons.sub, Regex("Nghe, dịch")))
+private fun stagesOf(kind: String) = when (kind) { "add", "" -> stages; "sub" -> subStages; "autosub" -> autosubStages; "delete" -> deleteStages; else -> otherStages }
 private fun stageOf(list: List<Stage>, name: String) = list.indices.reversed().firstOrNull { list[it].match.containsMatchIn(name) } ?: -1
 
 private class Step(val name: String, val status: String, val conclusion: String, val seconds: Long?) {

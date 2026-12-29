@@ -102,6 +102,20 @@ fun SubsScreen(state: AppState, id: String) {
                     if (film != null) key(dir) { SubDownload(state, film.master, dir, "${film.title} - ${s.text("lang").ifEmpty { "sub" }}") }
                 }
             }
+            val canAuto = film != null && (film.category == "normal" || film.category == "sensitive") && film.group?.type != "series"
+            if (canAuto && subs?.isEmpty() == true) {
+                val working = state.pending[id]?.first == "autosub" || state.jobs.any { it.videoId == id && it.kind == "autosub" && it.active }
+                Block("Phụ đề tự động") {
+                    Muted("Nghe lời thoại, dịch sang tiếng Việt rồi gắn vào video. Dịch lỗi thì gắn sub tiếng gốc để bạn tải về.")
+                    Button({
+                        state.act("Đã gửi lệnh tạo phụ đề. Xem Hàng đợi.") {
+                            state.api.post("/api/autosub", obj("id" to id))
+                            state.sent(id, "autosub")
+                            state.back()
+                        }
+                    }, Modifier.fillMaxWidth(), enabled = !state.busy && !working) { Text(if (working) "Đang tạo phụ đề..." else "Tạo phụ đề tự động") }
+                }
+            }
             Block("Thêm sub mới") {
                 OutlinedButton({ Lock.pickStart(); pick.launch(arrayOf("*/*")) }) { Text(file?.name ?: "Chọn file .srt .vtt .ass .ssa") }
                 if (file != null) SubForm(options)
