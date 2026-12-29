@@ -10,8 +10,13 @@ EXTRA_LANGS = ("vi", "en")   # ngoài tiếng gốc, giữ thêm lồng tiếng 
 COOKIES = None   # file cookie tạm, chỉ có khi tải YouTube và có secret YT_COOKIES
 
 
+HEADERS = []   # header lấy từ trình duyệt, chỉ có khi tải link vừa dò được
+
+
 class PageFail(Exception):
-    pass
+    def __init__(self, message, kind=None):
+        super().__init__(message)
+        self.kind = kind
 
 
 # (loại, mẫu nhận diện trong lỗi yt-dlp, thông báo). Thứ tự quan trọng: cái cụ thể đứng trước.
@@ -103,6 +108,8 @@ def base_cmd(referer, impersonate):
         cmd += ["--referer", referer]
     if impersonate:
         cmd += ["--impersonate", "chrome"]
+    for h in HEADERS:
+        cmd += ["--add-header", h]
     return cmd
 
 
@@ -184,11 +191,88 @@ def fetch(url, referer, out, work, max_bytes, threads, progress=None, cookies=No
     global COOKIES
     COOKIES = cookies or cookie_file(url)
     try:
-        return _fetch(url, referer, out, work, max_bytes, threads, progress)
+        try:
+            return _fetch(url, referer, out, work, max_bytes, threads, progress)
+        except PageFail as e:
+            if e.kind not in ("unsupported", "extractor"):   # DRM, đăng nhập, chặn bot...: dừng
+                raise
+            print(f"yt-dlp không đọc được trang ({e}); mở bằng trình duyệt", flush=True)
+            return _via_browser(url, out, work, max_bytes, threads, progress)
     finally:
         if COOKIES:
             os.unlink(COOKIES)
             COOKIES = None
+
+
+def _probe(page_url):
+    """Cài Playwright khi cần rồi chạy browser_probe.py với env tối thiểu (không đưa secret cho trình duyệt)."""
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "FETCH_ALLOW_PRIVATE", "PLAYWRIGHT_BROWSERS_PATH")
+           if k in os.environ}
+    env["PIP_BREAK_SYSTEM_PACKAGES"] = "1"
+    cookies = {}
+    if COOKIES:
+        with open(COOKIES) as f:
+            for row in f:
+                c = row.rstrip("\n").split("\t")
+                if len(c) == 7:
+                    h = c[0].replace("#HttpOnly_", "").lstrip(".").removeprefix("www.")
+                    pair = f"{c[5]}={c[6]}"
+                    if pair not in cookies.setdefault(h, []):
+                        cookies[h].append(pair)
+    data = {"url": page_url, "cookies": {h: "; ".join(v) for h, v in cookies.items()}}
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "browser_probe.py")
+    try:
+        for args in (["pip", "install", "--quiet", "playwright==1.63.0"],
+                     ["playwright", "install", "--with-deps", "--only-shell", "chromium"]):
+            if subprocess.run([sys.executable, "-m", *args], env=env, capture_output=True, timeout=600).returncode:
+                raise PageFail("Không cài được Playwright trên runner")
+        p = subprocess.run([sys.executable, script], input=json.dumps(data), env=env,
+                           capture_output=True, text=True, timeout=180)
+        if "sandbox" in p.stderr:
+            print("Không bật được sandbox Chromium, chạy không sandbox", flush=True)
+        hit = json.loads(p.stdout.strip().splitlines()[-1])
+    except subprocess.TimeoutExpired:
+        raise PageFail("Trình duyệt chạy quá lâu")
+    except (ValueError, IndexError):
+        raise PageFail("Trình duyệt bị lỗi khi mở trang")
+    if hit.get("error"):
+        messages = {"challenge": "Trang đòi xác minh (Cloudflare), dừng",
+                    "no_media": "Trình duyệt không thấy link video nào"}
+        raise PageFail(messages.get(hit["error"], f"Trình duyệt lỗi ({hit['error']})"))
+    return hit
+
+
+def _via_browser(page_url, out, work, max_bytes, threads, progress):
+    """Lấy link mới từ trang xem rồi tải ngay, kèm đúng Referer, Origin, User-Agent và cookie."""
+    global COOKIES
+    hit = _probe(page_url)
+    url, headers = hit["url"], hit["headers"]
+    print(f"::add-mask::{url}")
+    print(f"Trình duyệt thấy {hit['kind']}", flush=True)
+    HEADERS[:] = [f"{k.title()}:{v}" for k, v in headers.items() if k != "referer"]
+    jar, old = None, COOKIES
+    if hit["cookie"]:
+        print(f"::add-mask::{hit['cookie']}")
+        rows = ["# Netscape HTTP Cookie File"]
+        for part in hit["cookie"].split(";"):
+            k, eq, v = part.strip().partition("=")
+            if eq and k:
+                if len(v) >= 6:
+                    print(f"::add-mask::{v}")
+                rows.append("\t".join([urlsplit(url).hostname, "FALSE", "/", "FALSE", "2147483647", k, v]))
+        fd, jar = tempfile.mkstemp(suffix=".txt")
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(rows) + "\n")
+        COOKIES = jar
+    try:
+        name = _fetch(url, headers.get("referer") or page_url, out, work, max_bytes, threads, progress)
+    finally:
+        HEADERS.clear()
+        COOKIES = old
+        if jar:
+            os.unlink(jar)
+    title = re.sub(r"[\x00-\x1f/\\.]", " ", hit.get("title") or "").strip()[:150]
+    return f"{title}.mp4" if title else name
 
 
 def _fetch(url, referer, out, work, max_bytes, threads, progress):
@@ -238,4 +322,4 @@ def _fetch(url, referer, out, work, max_bytes, threads, progress):
             versions()
         else:
             shutil.rmtree(out_dir, ignore_errors=True)
-            raise PageFail(message)
+            raise PageFail(message, kind)
