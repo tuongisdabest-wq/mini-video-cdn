@@ -4,22 +4,39 @@ permissions: {contents: read}
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
-      - name: Thử dịch 60 câu
+      - name: So sánh Groq và Gemini
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
           cd scripts
           python3 -u - <<'PY'
-          import os, time, autosub
-          src = ["Dude, what the hell are you doing?", "Relax, I'm just fixing my bike.", "You broke it again, didn't you?", "Shut up and hand me that wrench."]
-          cues = [(i * 2.0, i * 2.0 + 1.5, src[i % 4]) for i in range(60)]
-          t = time.time()
-          out, lang, name = autosub.choose("en", cues, os.environ["GEMINI_API_KEY"].strip())
-          print("DICH:", lang, f"{time.time() - t:.0f}s")
-          for c in out[:4]:
-              print("CAU:", c[2])
-          assert lang == "vi"
+          import os, re, json, time, urllib.error, autosub
+          lines = list(enumerate(["Dude, what the hell are you doing?", "Relax, I'm just fixing my bike.", "You broke it again, didn't you?",
+                                  "Shut up and hand me that wrench.", "No way. Get it yourself, you lazy ass.", "Fine, but you're buying dinner tonight."]))
+          def show(name, fn):
+              t = time.time()
+              try:
+                  got = fn()
+                  print(f"KQ {name}: {time.time() - t:.1f}s")
+                  for i, _ in lines:
+                      print(f"KQ   {got.get(i)}")
+              except urllib.error.HTTPError as e:
+                  print(f"KQ {name}: HTTP {e.code} {e.read().decode()[:160]}")
+              except Exception as e:
+                  print(f"KQ {name}: {type(e).__name__} {str(e)[:120]}")
+          def groq(model):
+              key = os.environ.get("GROQ_API_KEY", "").strip()
+              if not key:
+                  raise RuntimeError("CHUA CO secret GROQ_API_KEY")
+              body = {"model": model, "messages": [{"role": "user", "content": autosub.build_prompt(lines)}]}
+              reply = json.loads(autosub.http("https://api.groq.com/openai/v1/chat/completions", body, {"authorization": "Bearer " + key}, timeout=60)[1])
+              text = re.sub(r"(?s)<think>.*?</think>", "", reply["choices"][0]["message"]["content"])
+              return {int(x["id"]): x["vi"] for x in json.loads(text[text.index("["):text.rindex("]") + 1])}
+          for m in ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]:
+              show(m, lambda: groq(m))
+          show("gemini", lambda: autosub.gemini(os.environ["GEMINI_API_KEY"].strip(), lines))
           PY
