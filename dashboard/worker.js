@@ -65,6 +65,46 @@ async function subFileOk(env, ops) {   // file sub phải còn trong KV (hết h
   if (!env.PIKPAK) throw new Error("Chưa gắn KV PIKPAK. Thêm quyền Workers KV Storage: Edit cho API token Cloudflare rồi chạy lại workflow Deploy dashboard");
   for (const a of ops.add || []) if (!(await env.PIKPAK.get("subfile:" + a.key))) throw new Error("File sub đã hết hạn hoặc chưa tải lên, hãy chọn lại file");
 }
+// ---- bản dịch chờ duyệt: draft:<mã video> = lời gốc + bản dịch; draftreq:<mã> = ghi chú, sub cũ cần xóa, tự gắn
+const DRAFT_TTL = 7 * 86400;
+const srtTime = (t) => { const ms = Math.max(0, Math.round(t * 1000)); const p = (n, w = 2) => String(n).padStart(w, "0"); return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`; };
+const wrap = (s) => s.split(" ").reduce((l, w) => { const last = l[l.length - 1]; if (last && (last + " " + w).length <= 42) l[l.length - 1] = last + " " + w; else l.push(w); return l; }, []).join("\n");
+export const draftSrt = (rows) => rows.map(([a, b, , vi], i) => `${i + 1}\n${srtTime(a)} --> ${srtTime(b)}\n${wrap(String(vi))}\n`).join("\n");
+export const b64utf8 = (s) => { let out = ""; for (const c of new TextEncoder().encode(s)) out += String.fromCharCode(c); return btoa(out); };
+async function draftApi(req, env, path, body) {
+  if (!env.PIKPAK) return json({ error: "Chưa gắn KV PIKPAK" }, 503);
+  const id = req.method === "GET" ? new URL(req.url).searchParams.get("id") || "" : String(body.id || "");
+  if (path === "/api/drafts" && req.method === "GET") {
+    const { keys } = await env.PIKPAK.list({ prefix: "draft:" });
+    return json({ drafts: keys.map((k) => ({ id: k.name.slice(6), ...(k.metadata || {}) })) });
+  }
+  if (!ID.test(id)) return json({ error: "Mã phim không hợp lệ" }, 400);
+  if (path === "/api/draftreq" && req.method === "GET") return json(JSON.parse((await env.PIKPAK.get("draftreq:" + id)) || "{}"));
+  if (path === "/api/draft" && req.method === "GET") return json({ draft: JSON.parse((await env.PIKPAK.get("draft:" + id)) || "null") });
+  if (req.method !== "POST") return json({ error: "Không hỗ trợ" }, 405);
+  if (path === "/api/draft") {
+    const rows = body.rows;
+    if (!Array.isArray(rows) || !rows.length || rows.length > 8000 || !rows.every((r) => Array.isArray(r) && Number.isFinite(r[0]) && Number.isFinite(r[1]))) return json({ error: "Bản nháp không hợp lệ" }, 400);
+    const meta = { count: rows.length, language: String(body.language || "und").slice(0, 8), model: String(body.model || "").slice(0, 40), round: +body.round || 1, failed: +body.failed || 0, at: new Date().toISOString() };
+    await env.PIKPAK.put("draft:" + id, JSON.stringify({ ...meta, rows }), { expirationTtl: DRAFT_TTL, metadata: meta });
+    return json({ ok: true });
+  }
+  if (path === "/api/draft/discard") { await env.PIKPAK.delete("draft:" + id); return json({ ok: true }); }
+  if (path !== "/api/draft/apply") return json({ error: "Không hỗ trợ" }, 404);
+  const draft = JSON.parse((await env.PIKPAK.get("draft:" + id)) || "null");
+  if (!draft) return json({ error: "Bản dịch không còn (đã gắn, đã bỏ hoặc quá 7 ngày)" }, 404);
+  const v = (await fullVideos(env))[id];
+  if (!v || !v.master || !Number.isInteger(+v.site)) return json({ error: "Không tìm thấy phim" }, 404);
+  const have = (await masterSubs(env, v)).map((x) => x.dir);
+  const remove = Array.isArray(body.remove) ? body.remove.filter((d) => have.includes(d)) : [];
+  const key = crypto.randomUUID().replace(/-/g, "");
+  await env.PIKPAK.put("subfile:" + key, JSON.stringify({ name: "autosub.srt", data: b64utf8(draftSrt(draft.rows)) }), { expirationTtl: DRAFT_TTL });
+  const tag = [draft.model, draft.round > 1 ? `lần ${draft.round}` : ""].filter(Boolean).join(", ");
+  const ops = subOps({ ...(remove.length ? { remove } : {}), add: [{ key, lang: "vi", name: "Tiếng Việt" + (tag ? ` (${tag})` : ""), default: true }] });
+  await run(env, { action: "repack", sub_ops: JSON.stringify(ops), site: String(v.site), video_id: id });
+  await env.PIKPAK.delete("draft:" + id);
+  return json({ ok: true });
+}
 async function masterSubs(env, v) {   // đọc master công khai của phim: danh sách sub hiện có
   const m = await fetch(v.master);
   if (!m.ok) throw new Error(`Không đọc được master: HTTP ${m.status}`);
@@ -903,17 +943,21 @@ async function api(req, env, path) {
     await run(env, { action: "repack", sub_ops: JSON.stringify(ops), site: String(v.site), video_id: body.id });
     return json({ ok: true });
   }
-  if (path === "/api/autosub" && method === "POST") {   // tạo phụ đề cho một video chưa có sub
+  if (path === "/api/drafts" || path === "/api/draftreq" || path === "/api/draft" || path.startsWith("/api/draft/")) return draftApi(req, env, path, body);
+  if (path === "/api/autosub" && method === "POST") {   // tạo (hoặc tạo lại) bản dịch phụ đề cho một video
     if (!ID.test(body.id)) return json({ error: "Mã phim không hợp lệ" }, 400);
     const v = (await fullVideos(env))[body.id];
     if (!v || !v.master || !Number.isInteger(+v.site)) return json({ error: "Không tìm thấy phim" }, 404);
     const category = v.category || "normal";
     if (!["normal", "sensitive"].includes(category) || v.group?.type === "series") return json({ error: "Chỉ tạo phụ đề cho video Thường hoặc 0001, không áp dụng phim dài và phim bộ" }, 400);
-    if ((await masterSubs(env, v)).length) return json({ error: "Video này đã có phụ đề" }, 400);
     if ((await autosubRuns(env)).some((r) => r.status !== "completed" && (r.display_title || "").endsWith(`[${body.id}]`)))
       return json({ error: "Video này đang được tạo phụ đề" }, 409);
     const title = category === "sensitive" ? "" : String(v.title || "").replace(/[\r\n\[\]]+/g, " ").trim().slice(0, 100);
-    await gh(env, "workflows/autosub.yml/dispatches", { ref: env.GH_REF || "main", inputs: { video_id: body.id, title, model: ["helium", "flash", "groq"].includes(body.model) ? body.model : "auto" } });
+    if (!env.PIKPAK) return json({ error: "Chưa gắn KV PIKPAK" }, 503);
+    // ghi chú đi qua KV, không qua input của workflow: log của repo công khai ai cũng đọc được
+    const remove = Array.isArray(body.remove) ? body.remove.filter((d) => typeof d === "string" && SUB_DIR.test(d)).slice(0, 30) : [];
+    await env.PIKPAK.put("draftreq:" + body.id, JSON.stringify({ note: String(body.note || "").trim().slice(0, 300), remove, auto: !!body.auto }), { expirationTtl: DRAFT_TTL });
+    await gh(env, "workflows/autosub.yml/dispatches", { ref: env.GH_REF || "main", inputs: { video_id: body.id, title, model: ["helium", "flash"].includes(body.model) ? body.model : "auto" } });
     return json({ ok: true });
   }
   if (path === "/api/nosub" && method === "POST") {   // xóa toàn bộ sub của nhiều phim; báo phim nào không có sub

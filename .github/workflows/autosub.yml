@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       video_id: {description: "Mã video", required: true, type: string}
-      model: {description: "Model dịch: auto, helium, flash, groq", required: false, default: "auto", type: string}
+      model: {description: "Model dịch: auto, helium, flash", required: false, default: "auto", type: string}
       title: {description: "Tên hiển thị (để trống với 0001)", required: false, type: string}
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
         with:
           path: ~/.cache/huggingface
           key: whisper-small
-      - name: Nghe, dịch và gắn phụ đề
+      - name: Nghe, dịch phụ đề
         env:
           VIDEO_ID: ${{ inputs.video_id }}
           DASH_URL: ${{ vars.DASH_URL }}
