@@ -213,23 +213,15 @@ def retime(cues, starts):
 
 
 def no_overlap(cues):
-    """cues: [[đầu, cuối, chữ, người]] đã gắn nhãn. Hai người nói chồng lâu thì gộp hai dòng, còn lại cắt đuôi câu trước."""
+    """Không chồng giờ, không gộp hai người: câu trước tắt ngay trước khi câu sau hiện."""
     out = []
     for c in sorted(cues, key=lambda c: c[0]):
-        p = out[-1] if out else None
+        c, p = list(c), out[-1] if out else None
         if p and c[0] < p[1]:
-            both = min(p[1], c[1]) - c[0]
-            if p[3] != c[3] and both > 0.5 and "\n" not in p[2]:
-                p[2], p[1] = f"- {p[2]}\n- {c[2]}", max(p[1], c[1])
-                continue
-            if c[0] - 0.02 >= p[0] + 0.3:
-                p[1] = c[0] - 0.02
-            else:   # hai câu gần như cùng lúc bắt đầu: nối lại
-                p[2], p[1] = f"{p[2]}\n{c[2]}", max(p[1], c[1])
-                continue
-        out.append(list(c))
-    for c in out:
+            cut = max(c[0], p[0] + 0.3)
+            p[1], c[0] = cut - 0.02, cut
         c[1] = max(c[1], c[0] + 0.1)
+        out.append(c)
     return out
 
 

@@ -3,11 +3,11 @@ import speakers as s
 
 
 class T(unittest.TestCase):
-    def test_overlap_trimmed_or_merged(self):
-        a = s.no_overlap([[0, 4.48, "a", 1], [4.44, 6, "b", 2]])
-        self.assertLess(a[0][1], a[1][0])
-        b = s.no_overlap([[0, 3, "a", 1], [1, 4, "b", 2]])
-        self.assertEqual((len(b), b[0][2]), (1, "- a\n- b"))
+    def test_overlap_never_merged(self):
+        for cues in ([[0, 4.48, "a", 1], [4.44, 6, "b", 2]], [[0, 3, "a", 1], [0.1, 9, "b", 2]]):
+            out = s.no_overlap(cues)
+            self.assertEqual([c[2] for c in out], ["a", "b"])
+            self.assertLess(out[0][1], out[1][0])
 
     def test_japanese_phrase_not_cut(self):
         words = [(i * 0.2, i * 0.2 + 0.2, c) for i, c in enumerate("バッグが買いたくて")]
