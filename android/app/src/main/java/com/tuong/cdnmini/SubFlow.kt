@@ -63,6 +63,7 @@ fun TranslateScreen(state: AppState, id: String) {
     var model by remember { mutableStateOf("auto") }
     var note by remember { mutableStateOf("") }
     var auto by remember { mutableStateOf(false) }
+    var speakers by remember { mutableStateOf("0") }
     LaunchedEffect(id) {
         runCatching { state.api.get("/api/subs/$id").optJSONArray("subs").objects() }
             .onSuccess { list -> subs = list; remove.clear(); remove.addAll(list.filter(::isAuto).map { it.text("dir") }) }
@@ -93,6 +94,10 @@ fun TranslateScreen(state: AppState, id: String) {
                     Switch(auto, { auto = it })
                 }
             }
+            if (id !in state.drafts) {
+                Choice("Số người (khi lấy sub gốc)", linkedMapOf("0" to "Tự đoán", "1" to "1", "2" to "2", "3" to "3", "4" to "4", "5" to "5", "6" to "6"), speakers) { speakers = it }
+                Muted("Biết trước thì chọn để tách giọng đúng hơn. Muốn dịch có tách người: lấy sub gốc trước, rồi dịch.")
+            }
         }
         Button({
             state.act("Đã gửi lệnh dịch. Xem Hàng đợi.") {
@@ -107,7 +112,7 @@ fun TranslateScreen(state: AppState, id: String) {
             // đã có bản nháp thì lời gốc nằm sẵn trong đó, khỏi nghe lại
             if (id in state.drafts) state.open(Screen.Review(id))
             else state.act("Đã gửi lệnh lấy sub gốc. Xem Hàng đợi.") {
-                state.api.post("/api/autosub", obj("id" to id, "raw" to true))
+                state.api.post("/api/autosub", obj("id" to id, "raw" to true, "speakers" to speakers.toInt()))
                 state.sent(id, "autosub")
                 state.back()
             }
