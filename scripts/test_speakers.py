@@ -39,6 +39,8 @@ class T(unittest.TestCase):
 
     def test_parts_cut_in_silence(self):
         self.assertEqual(parsub.cut_points([(0, 40), (44, 100)], 100, 2), [0.0, 42.0, 100])
+        # 20 giây nói ở đầu, còn lại thưa: cắt theo lượng tiếng nói chứ không theo đồng hồ
+        self.assertEqual(parsub.cut_points([(0, 10), (11, 21), (500, 510), (900, 910)], 1000, 2), [0.0, 260.5, 1000])
 
     def test_tiny_speaker_merged_into_similar_voice(self):
         turns = [(0, 5, 0), (5, 10, 1), (10, 11, 2)]

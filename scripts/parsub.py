@@ -10,7 +10,7 @@ from autosub import Fail
 
 RATE = 16000
 PART = 450          # mỗi job khoảng 7,5 phút tiếng
-MAX_JOBS = 16       # gói miễn phí chạy tối đa 20 job cùng lúc, chừa chỗ cho việc khác
+MAX_JOBS = 18       # gói miễn phí chạy tối đa 20 job cùng lúc, chừa chỗ cho việc khác
 ANCHOR = 5.0        # giọng nói ít hơn mức này (giây) trong một đoạn thì không được lập "người" mới
 SAME = 0.7          # khoảng cách cosine tối đa để coi là cùng một người
 MAX_AUTO = 8        # tự đoán thì tối đa chừng này người
@@ -48,13 +48,17 @@ def plan():
 
 
 def cut_points(spans, total, n):
-    """Mốc cắt (giây): gần các vị trí chia đều, đặt giữa khoảng lặng để không cắt ngang câu."""
-    gaps = [(a[1] + b[0]) / 2 for a, b in zip(spans, spans[1:]) if b[0] - a[1] >= 0.3]
+    """Mốc cắt (giây): mỗi đoạn chứa lượng TIẾNG NÓI gần bằng nhau (im lặng nghe rất nhanh), chỉ cắt giữa khoảng lặng."""
+    gaps, spoken = [], 0.0   # (mốc giữa khoảng lặng, số giây nói trước mốc đó)
+    for x, y in zip(spans, spans[1:]):
+        spoken += x[1] - x[0]
+        if y[0] - x[1] >= 0.3:
+            gaps.append(((x[1] + y[0]) / 2, spoken))
+    said = sum(b - a for a, b in spans)
     cuts = [0.0]
     for i in range(1, n):
-        want = total * i / n
-        near = [g for g in gaps if abs(g - want) <= 60 and g > cuts[-1]]
-        cuts.append(max(cuts[-1], min(near, key=lambda g: abs(g - want)) if near else want))
+        left = [g for g in gaps if g[0] > cuts[-1]]
+        cuts.append(min(left, key=lambda g: abs(g[1] - said * i / n))[0] if left else total)
     return cuts + [total]
 
 
@@ -70,9 +74,11 @@ def listen(index, n):
     cuts = cut_points(spans, len(full) / RATE, n)
     start, end = cuts[index], cuts[index + 1]
     samples = full[int(start * RATE):int(end * RATE)]
+    said = sum(min(b, end) - max(a, start) for a, b in spans if b > start and a < end)
+    print(f"Đoạn {index + 1}/{n}: dài {end - start:.0f}s, có tiếng {said:.0f}s", flush=True)
     part = {"index": index, "n": n, "words": [], "turns": [], "voices": {}, "onsets": [], "language": "und",
             "spans": [[max(a, start), min(b, end)] for a, b in spans if b > start and a < end]}
-    if part["spans"]:
+    if part["spans"] and len(samples):
         model = WhisperModel("large-v3", device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 4)
         # mọi job đoán ngôn ngữ trên cùng một đoạn tiếng nên ra cùng một kết quả, không đoạn nào tự trôi sang tiếng khác
         head = np.concatenate([full[int(a * RATE):int(b * RATE)] for a, b in spans])[:120 * RATE]
@@ -103,7 +109,7 @@ def listen(index, n):
         json.dump(part, fh, ensure_ascii=False)
 
 
-def cluster(voices, count=0):
+def cluster(voices, count=0, same=SAME):
     """voices: {khóa: {seconds, vector}} của mọi đoạn -> {khóa: số người}. Gộp dần hai nhóm giống nhất."""
     known = {k: v for k, v in voices.items() if v["vector"] is not None}
     anchors = [k for k, v in known.items() if v["seconds"] >= ANCHOR] or list(known)
@@ -115,7 +121,7 @@ def cluster(voices, count=0):
         far = 1 - m @ m.T
         np.fill_diagonal(far, np.inf)
         i, j = sorted(divmod(int(far.argmin()), len(groups)))
-        if len(groups) <= limit and (count or far[i, j] > SAME):
+        if len(groups) <= limit and (count or far[i, j] > same):
             break
         groups[i] = (groups[i][0] + groups[j][0], groups[i][1] + groups[j][1])
         del groups[j]
@@ -174,7 +180,12 @@ def merge(folder):
     spans = [s for p in parts for s in p["spans"]]
     doubt = autosub.unspoken([tuple(c) for c in cues], spans)
     print(f"Ngôn ngữ: {language}; {len(cues)} câu; {people} người; nghi không ai nói: {len(doubt)}")
-    if os.environ.get("BENCH") == "1":
+    if os.environ.get("BENCH") == "1":   # số liệu để chỉnh ngưỡng tách người (chỉ con số)
+        voices = {k: v for p in parts for k, v in p["voices"].items()}
+        for same in (0.3, 0.4, 0.5, 0.6, 0.7):
+            person = cluster(voices, 0, same)
+            groups = [[k for k in person if person[k] == g] for g in sorted(set(person.values()))]
+            print(f"ngưỡng {same}: " + "; ".join(f"{sum(voices[k]['seconds'] for k in g):.0f}s {gender_of(voices, g)}" for g in groups))
         print("Chạy đo thử: không lưu bản nháp")
         return
     dash.post("/api/draft", {"id": vid, "language": language, "raw": True,
