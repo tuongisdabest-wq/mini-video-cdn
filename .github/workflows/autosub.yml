@@ -48,9 +48,15 @@ jobs:
       - uses: actions/setup-python@v6
         with: {python-version: "3.12"}
       - name: Cài công cụ
-        run: |
-          pip install -q faster-whisper
-          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+        timeout-minutes: 10
+        run: |   # thỉnh thoảng một máy treo khi tải gói: cắt sau 2-3 phút rồi thử lại
+          for i in 1 2 3; do timeout 150 pip install -q faster-whisper && break; done
+          for i in 1 2 3; do
+            command -v ffmpeg >/dev/null && break
+            timeout 180 sudo sh -c 'apt-get update -qq && apt-get install -y -qq ffmpeg' && break
+            sudo dpkg --configure -a || true
+          done
+          command -v ffmpeg >/dev/null
       - uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
