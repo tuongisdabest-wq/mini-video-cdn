@@ -50,7 +50,14 @@ def http(url, data=None, headers=None, timeout=120):
 class Dash:
     def __init__(self, base, password):
         self.base = base
-        headers, _ = self._send("/api/login", {"password": password})
+        for attempt in range(6):   # nhiều job đăng nhập cùng lúc có thể bị chặn tạm (5 lần mỗi phút)
+            try:
+                headers, _ = self._send("/api/login", {"password": password})
+                break
+            except Fail as e:
+                if "Thử quá nhiều" not in str(e) or attempt == 5:
+                    raise
+                time.sleep(20 + os.getpid() % 20)
         self.cookie = (headers.get("set-cookie") or "").split(";")[0]
 
     def _send(self, path, data=None):

@@ -1,5 +1,6 @@
 import unittest
 import autosub
+import parsub
 import speakers as s
 
 
@@ -24,6 +25,20 @@ class T(unittest.TestCase):
         self.assertEqual((len(cues), owner), (3, [0, 0, 1]))
         done = [(0, 2, "[Nam 1] x"), (0, 2, "y"), (3, 4, "z")]
         self.assertEqual([r[3] for r in autosub.join_rows(rows, owner, done, set())], ["- x\n- y", "z"])
+
+    def test_latin_words_keep_spaces_in_japanese(self):
+        self.assertEqual(s.join(["I'm", "sorry.", "です", "ね"], "ja"), "I'm sorry.ですね")
+
+    def test_same_voice_in_two_parts_is_one_person(self):
+        v = lambda x, y, t=30: {"seconds": t, "vector": [x, y], "probs": [0.9, 0.1], "heard": t}
+        voices = {"0:0": v(1, 0), "0:1": v(0, 1), "1:0": v(0.05, 1), "1:1": v(1, 0.05), "1:2": v(0.9, 0.3, 1)}
+        out = parsub.cluster(voices)
+        self.assertEqual(len(set(out.values())), 2)
+        self.assertEqual((out["0:0"], out["0:0"]), (out["1:1"], out["1:2"]))
+        self.assertEqual(len(set(parsub.cluster(voices, 1).values())), 1)
+
+    def test_parts_cut_in_silence(self):
+        self.assertEqual(parsub.cut_points([(0, 40), (44, 100)], 100, 2), [0.0, 42.0, 100])
 
     def test_tiny_speaker_merged_into_similar_voice(self):
         turns = [(0, 5, 0), (5, 10, 1), (10, 11, 2)]

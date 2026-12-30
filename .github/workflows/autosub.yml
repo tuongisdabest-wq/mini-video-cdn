@@ -6,14 +6,43 @@ on:
       video_id: {description: "Mã video", required: true, type: string}
       model: {description: "Model dịch: auto, helium, flash, lite, groq", required: false, default: "auto", type: string}
       title: {description: "Tên hiển thị (để trống với 0001)", required: false, type: string}
+      bench: {description: "Chỉ đo thời gian sub gốc, không lưu", required: false, default: false, type: boolean}
 permissions:
   contents: read
 concurrency:
   group: autosub-${{ inputs.video_id }}
 jobs:
-  autosub:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 15
+    outputs:
+      raw: ${{ steps.plan.outputs.raw }}
+      parts: ${{ steps.plan.outputs.parts }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Chia việc
+        id: plan
+        env:
+          VIDEO_ID: ${{ inputs.video_id }}
+          DASH_URL: ${{ vars.DASH_URL }}
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BENCH: ${{ inputs.bench && '1' || '' }}
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          python3 -c 'import numpy' 2>/dev/null || pip install -q numpy
+          python3 -u scripts/parsub.py plan
+
+  listen:   # chỉ chế độ sub gốc: mỗi job nghe và tách người một đoạn
+    needs: plan
+    if: needs.plan.outputs.raw == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -27,7 +56,6 @@ jobs:
           path: ~/.cache/huggingface
           key: speech-models-v2
       - name: Cài model tách người nói và đoán giọng
-        continue-on-error: true   # lỗi ở đây thì vẫn ra sub, chỉ thiếu nhãn
         run: |
           pip install -q sherpa-onnx budoux huggingface_hub safetensors
           pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
@@ -38,7 +66,66 @@ jobs:
           tar xjf seg.tar.bz2
           git clone -q https://github.com/JaesungHuh/voice-gender-classifier /tmp/gender
           git -C /tmp/gender checkout -q 49bcbecfd929ba5a043bde645fdff1a375eb79c7
+      - name: Nghe và tách người một đoạn
+        env:
+          VIDEO_ID: ${{ inputs.video_id }}
+          DASH_URL: ${{ vars.DASH_URL }}
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BENCH: ${{ inputs.bench && '1' || '' }}
+          PART_KEY: ${{ secrets.DASH_PASSWORD }}${{ secrets.CLOUDFLARE_API_TOKEN }}
+          MODELS: /tmp/models
+          GENDER_REPO: /tmp/gender
+          PART: ${{ matrix.part }}
+          COUNT: ${{ needs.plan.outputs.count }}
+        run: |
+          python -u scripts/parsub.py listen "$PART" "$COUNT"
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:PART_KEY -in "part-$PART.json" -out "part-$PART.enc"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part }}
+          path: part-${{ matrix.part }}.enc
+          retention-days: 1
+
+  autosub:   # sub gốc: ghép các đoạn; dịch: như cũ
+    needs: [plan, listen]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.listen.result == 'success' || needs.listen.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12"}
+      - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.raw == 'true'
+        with: {pattern: "part-*", path: /tmp/parts, merge-multiple: true}
+      - name: Ghép các đoạn
+        if: needs.plan.outputs.raw == 'true'
+        env:
+          VIDEO_ID: ${{ inputs.video_id }}
+          DASH_URL: ${{ vars.DASH_URL }}
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BENCH: ${{ inputs.bench && '1' || '' }}
+          PART_KEY: ${{ secrets.DASH_PASSWORD }}${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          pip install -q numpy budoux
+          for f in /tmp/parts/*.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PART_KEY -in "$f" -out "${f%.enc}.json"; done
+          python -u scripts/parsub.py merge /tmp/parts
+      - name: Cài công cụ
+        if: needs.plan.outputs.raw != 'true'
+        run: |
+          pip install -q faster-whisper
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+      - uses: actions/cache@v4
+        if: needs.plan.outputs.raw != 'true'
+        with:
+          path: ~/.cache/huggingface
+          key: speech-models-v2
       - name: Nghe, dịch phụ đề
+        if: needs.plan.outputs.raw != 'true'
         env:
           VIDEO_ID: ${{ inputs.video_id }}
           DASH_URL: ${{ vars.DASH_URL }}
@@ -47,8 +134,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          MODELS: /tmp/models
-          GENDER_REPO: /tmp/gender
           SUB_MODEL: ${{ inputs.model }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
         run: python -u scripts/autosub.py

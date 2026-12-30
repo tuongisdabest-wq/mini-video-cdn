@@ -154,8 +154,8 @@ def speaker_of(word, turns):
     return best
 
 
-def genders(samples, turns, repo):
-    """{người: (nhãn, điểm)}. Gộp tiếng sạch của từng người (tối đa 60 giây) rồi đoán theo từng khúc."""
+def gender_probs(samples, turns, repo):
+    """{người: ([xác suất nam, nữ], số giây đã nghe)}. Gộp tiếng sạch của từng người (tối đa 60 giây)."""
     import torch
     sys.path.insert(0, repo)
     from model import ECAPA_gender
@@ -167,16 +167,25 @@ def genders(samples, turns, repo):
             spans = [(a, b) for a, b, s in turns if s == who]
         mine = [samples[int(a * 16000):int(b * 16000)] for a, b in spans]
         voice = np.concatenate(mine)[:60 * 16000]
-        if len(voice) < MIN_VOICE * 16000:
-            out[who] = ("Không rõ", 0.0)
+        if len(voice) < 16000:
             continue
         chunks = [voice[i:i + 160000] for i in range(0, len(voice), 160000)]
         chunks = [c for c in chunks if len(c) >= 16000]
         with torch.no_grad():
             probs = [torch.softmax(model(torch.from_numpy(c.copy()).unsqueeze(0)), 1)[0] * len(c) for c in chunks]
         p = sum(probs) / sum(len(c) for c in chunks)
-        score, k = float(p.max()), int(p.argmax())
-        out[who] = (("Nam", "Nữ")[k] if score >= MIN_PROB else "Không rõ", score)
+        out[who] = (p.tolist(), len(voice) / 16000)
+    return out
+
+
+def genders(samples, turns, repo):
+    """{người: (nhãn, điểm)}."""
+    probs = gender_probs(samples, turns, repo)
+    out = {}
+    for who in {t[2] for t in turns}:
+        p, seconds = probs.get(who, ([0.0, 0.0], 0))
+        score = max(p)
+        out[who] = (("Nam", "Nữ")[p.index(score)] if seconds >= MIN_VOICE and score >= MIN_PROB else "Không rõ", score)
     return out
 
 
@@ -233,6 +242,18 @@ def split_long(run, sep):
     return split_long(run[:i], sep) + split_long(run[i:], sep)
 
 
+def join(texts, language):
+    """Nối các mẩu. Tiếng Nhật/Trung/Thái không chèn dấu cách, trừ giữa hai mẩu chữ Latin."""
+    if language not in NOSPACE:
+        return " ".join(texts)
+    out = ""
+    for t in texts:
+        if out and t and out[-1].isascii() and t[0].isascii() and t[0].isalnum():
+            out += " "
+        out += t
+    return out
+
+
 def build_cues(items, who, language):
     """Gộp thành câu, ngắt khi đổi người, ngừng lâu hoặc hết câu. -> [[đầu, cuối, chữ, người]]"""
     sep = "" if language in NOSPACE else " "
@@ -243,7 +264,7 @@ def build_cues(items, who, language):
             last[1].append(item)
         else:
             runs.append((s, [item]))
-    return [[part[0][0], max(x[1] for x in part), sep.join(x[2] for x in part), s]
+    return [[part[0][0], max(x[1] for x in part), join([x[2] for x in part], language), s]
             for s, run in runs for part in split_long(run, sep)]
 
 
