@@ -1,0 +1,37 @@
+name: Test phụ đề người nói
+on:
+  push:
+    branches: [claude/sub-speaker-test]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12"}
+      - name: Cài công cụ và model
+        run: |
+          pip install -q faster-whisper sherpa-onnx huggingface_hub safetensors
+          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          mkdir -p /tmp/models && cd /tmp/models
+          curl -sfL -o seg.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2
+          curl -sfL -o emb.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx
+          printf '%s  %s\n' 24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488 seg.tar.bz2 ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b emb.onnx | sha256sum -c
+          tar xjf seg.tar.bz2
+          git clone -q https://github.com/JaesungHuh/voice-gender-classifier /tmp/gender
+          git -C /tmp/gender checkout -q 49bcbecfd929ba5a043bde645fdff1a375eb79c7
+      - name: Tạo sub gốc có nhãn
+        env:
+          TARGET: ac37395ff666021dfa471277ed9e06d8b948902fe8099cc4dda8f17db1278a95
+          MODELS: /tmp/models
+          GENDER_REPO: /tmp/gender
+          DASH_URL: ${{ vars.DASH_URL }}
+          DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: python -u scripts/speaker_test.py
