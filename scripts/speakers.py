@@ -8,9 +8,9 @@ from autosub import Fail
 NOSPACE = {"ja", "zh", "th", "yue"}
 MAX_GAP, MAX_LEN, MAX_CHARS, TAIL, LEAD = 0.6, 6.0, 80, 0.15, 0.1
 MIN_VOICE, MIN_PROB = 3.0, 0.8   # ít tiếng hoặc điểm thấp hơn thì "Không rõ"
+TINY, CLEAN = 2.0, 1.0   # "người" nói ít hơn TINY giây thì gộp; đoán giọng ưu tiên đoạn sạch dài từ CLEAN giây
 ENDS = (".", "?", "!", "。", "？", "！", "…")
 GENDER_REV = "db1222153bd60337e900be22add7af180452adc0"
-TAG = re.compile(r"^(?:- )?\[(?:Nam|Nữ|Không rõ)[^\]]*\] ", re.M)
 
 
 def pieces(text, words):
@@ -79,17 +79,65 @@ def local_words(wav):
     return info.language, [w for w in out if w[2]]
 
 
-def diarize(samples, models):
+def diarize(samples, models, count=0):
+    """count > 0: người dùng cho biết số người; 0: tự đoán."""
     import sherpa_onnx as so
     config = so.OfflineSpeakerDiarizationConfig(
         segmentation=so.OfflineSpeakerSegmentationModelConfig(
             pyannote=so.OfflineSpeakerSegmentationPyannoteModelConfig(
                 model=f"{models}/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"), num_threads=4),
         embedding=so.SpeakerEmbeddingExtractorConfig(model=f"{models}/emb.onnx", num_threads=4),
-        clustering=so.FastClusteringConfig(num_clusters=-1, threshold=float(os.environ.get("THRESHOLD") or 0.7)),
+        clustering=so.FastClusteringConfig(num_clusters=count if count > 0 else -1, threshold=float(os.environ.get("THRESHOLD") or 0.7)),
         min_duration_on=0.3, min_duration_off=0.5)
     result = so.OfflineSpeakerDiarization(config).process(samples).sort_by_start_time()
     return [(r.start, r.end, r.speaker) for r in result]
+
+
+def embedder(samples, models):
+    """Hàm lấy đặc trưng giọng (vector dài 1) của một người từ các lượt nói."""
+    import sherpa_onnx as so
+    extractor = so.SpeakerEmbeddingExtractor(so.SpeakerEmbeddingExtractorConfig(model=f"{models}/emb.onnx", num_threads=4))
+
+    def embed(spans):
+        stream = extractor.create_stream()
+        stream.accept_waveform(16000, np.concatenate([samples[int(a * 16000):int(b * 16000)] for a, b in spans]))
+        stream.input_finished()
+        if not extractor.is_ready(stream):
+            return None
+        v = np.array(extractor.compute(stream))
+        return v / (np.linalg.norm(v) or 1)
+
+    return embed
+
+
+def merge_tiny(turns, embed):
+    """"Người" chỉ nói dưới TINY giây (thường là tiếng cười, nhiễu) được gộp vào giọng giống nhất."""
+    spans = {}
+    for a, b, who in turns:
+        spans.setdefault(who, []).append((a, b))
+    total = {who: sum(b - a for a, b in x) for who, x in spans.items()}
+    big = {who: v for who in spans if total[who] >= TINY and (v := embed(spans[who])) is not None}
+    if not big:
+        return turns
+    to = {}
+    for who in spans:
+        if total[who] < TINY:
+            v = embed(spans[who])
+            if v is None:   # ngắn quá không lấy được đặc trưng: theo người nói gần nhất về thời gian
+                a, b = spans[who][0]
+                to[who] = min((t for t in turns if t[2] in big), key=lambda t: max(t[0] - b, a - t[1], 0))[2]
+            else:
+                to[who] = max(big, key=lambda k: float(np.dot(big[k], v)))
+    return [(a, b, to.get(who, who)) for a, b, who in turns]
+
+
+def clean_spans(turns, who):
+    """Các đoạn chỉ có một mình người này nói (đã trừ chỗ chồng tiếng), đoạn dài trước."""
+    spans = [(a, b) for a, b, s in turns if s == who]
+    for x, y, s in turns:
+        if s != who:
+            spans = [p for a, b in spans for p in ((a, min(b, x)), (max(a, y), b)) if p[1] > p[0]]
+    return sorted((p for p in spans if p[1] - p[0] >= CLEAN), key=lambda p: p[0] - p[1])
 
 
 def speaker_of(word, turns):
@@ -107,14 +155,17 @@ def speaker_of(word, turns):
 
 
 def genders(samples, turns, repo):
-    """{người: (nhãn, điểm)}. Gộp tiếng của từng người (tối đa 60 giây) rồi đoán theo từng khúc."""
+    """{người: (nhãn, điểm)}. Gộp tiếng sạch của từng người (tối đa 60 giây) rồi đoán theo từng khúc."""
     import torch
     sys.path.insert(0, repo)
     from model import ECAPA_gender
     model = ECAPA_gender.from_pretrained("JaesungHuh/voice-gender-classifier", revision=GENDER_REV).eval()
     out = {}
     for who in sorted({t[2] for t in turns}):
-        mine = [samples[int(a * 16000):int(b * 16000)] for a, b, s in turns if s == who]
+        spans = clean_spans(turns, who)
+        if sum(b - a for a, b in spans) < MIN_VOICE:   # không đủ đoạn sạch thì dùng tất cả
+            spans = [(a, b) for a, b, s in turns if s == who]
+        mine = [samples[int(a * 16000):int(b * 16000)] for a, b in spans]
         voice = np.concatenate(mine)[:60 * 16000]
         if len(voice) < MIN_VOICE * 16000:
             out[who] = ("Không rõ", 0.0)
@@ -249,17 +300,22 @@ def words_of(wav):
     return language, words
 
 
-def raw_rows(wav):
+def raw_rows(wav, count=0):
     """(mã ngôn ngữ, [[đầu, cuối, chữ có nhãn]]). Tách giọng hoặc đoán nam/nữ lỗi thì vẫn ra sub."""
     language, words = words_of(wav)
     if not words:
         raise Fail("Không nghe thấy lời nói nên không tạo phụ đề")
     samples = autosub.load_wav(wav)
     try:
-        turns = diarize(samples, os.environ["MODELS"])
+        turns = diarize(samples, os.environ["MODELS"], count)
     except Exception as e:  # noqa: BLE001
         print(f"::warning::Không tách được người nói ({type(e).__name__})")
         turns = []
+    if turns and not count:
+        try:
+            turns = merge_tiny(turns, embedder(samples, os.environ["MODELS"]))
+        except Exception as e:  # noqa: BLE001
+            print(f"::warning::Không gộp được giọng ngắn ({type(e).__name__})")
     sex = {}
     if turns:
         try:

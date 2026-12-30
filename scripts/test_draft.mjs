@@ -75,4 +75,8 @@ assert.deepEqual([rawDraft.raw, rawDraft.round], [true, 0]);
 const before = dispatches.length;
 assert.equal((await post("/api/draft/apply", { id: "pub1" })).status, 400, "sub gốc không được gắn như bản dịch");
 assert.equal(dispatches.length, before);
+const { draftSrt } = await import(pathToFileURL(path.join(tmp, "w.mjs")));
+assert.ok(draftSrt([[0, 1, "", "- a\n- b"]]).includes("- a\n- b\n"), "hai người hai dòng");
+assert.equal((await post("/api/autosub", { id: "pub1", raw: true, speakers: 3 })).status, 200);
+assert.equal((await get("/api/draftreq?id=pub1")).speakers, 3);
 console.log("OK draft");

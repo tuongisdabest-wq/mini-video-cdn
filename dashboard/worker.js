@@ -68,7 +68,8 @@ async function subFileOk(env, ops) {   // file sub phải còn trong KV (hết h
 // ---- bản dịch chờ duyệt: draft:<mã video> = lời gốc + bản dịch; draftreq:<mã> = ghi chú, sub cũ cần xóa, tự gắn
 const DRAFT_TTL = 7 * 86400;
 const srtTime = (t) => { const ms = Math.max(0, Math.round(t * 1000)); const p = (n, w = 2) => String(n).padStart(w, "0"); return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`; };
-const wrap = (s) => s.split(" ").reduce((l, w) => { const last = l[l.length - 1]; if (last && (last + " " + w).length <= 42) l[l.length - 1] = last + " " + w; else l.push(w); return l; }, []).join("\n");
+const wrapLine = (s) => s.split(" ").reduce((l, w) => { const last = l[l.length - 1]; if (last && (last + " " + w).length <= 42) l[l.length - 1] = last + " " + w; else l.push(w); return l; }, []).join("\n");
+const wrap = (s) => s.split("\n").map((l) => l.trim()).filter(Boolean).map(wrapLine).join("\n");   // giữ dòng riêng của từng người
 export const draftSrt = (rows) => rows.map(([a, b, , vi], i) => `${i + 1}\n${srtTime(a)} --> ${srtTime(b)}\n${wrap(String(vi))}\n`).join("\n");
 export const b64utf8 = (s) => { let out = ""; for (const c of new TextEncoder().encode(s)) out += String.fromCharCode(c); return btoa(out); };
 async function draftApi(req, env, path, body) {
@@ -960,7 +961,7 @@ async function api(req, env, path) {
     if (!env.PIKPAK) return json({ error: "Chưa gắn KV PIKPAK" }, 503);
     // ghi chú đi qua KV, không qua input của workflow: log của repo công khai ai cũng đọc được
     const remove = Array.isArray(body.remove) ? body.remove.filter((d) => typeof d === "string" && SUB_DIR.test(d)).slice(0, 30) : [];
-    await env.PIKPAK.put("draftreq:" + body.id, JSON.stringify({ note: String(body.note || "").trim().slice(0, 300), remove, auto: !body.raw && !!body.auto, raw: !!body.raw }), { expirationTtl: DRAFT_TTL });
+    await env.PIKPAK.put("draftreq:" + body.id, JSON.stringify({ note: String(body.note || "").trim().slice(0, 300), remove, auto: !body.raw && !!body.auto, raw: !!body.raw, ...(body.raw && Number.isInteger(+body.speakers) && +body.speakers >= 1 && +body.speakers <= 10 ? { speakers: +body.speakers } : {}) }), { expirationTtl: DRAFT_TTL });
     await gh(env, "workflows/autosub.yml/dispatches", { ref: env.GH_REF || "main", inputs: { video_id: body.id, title, model: ["helium", "flash", "lite", "groq"].includes(body.model) ? body.model : "auto" } });
     return json({ ok: true });
   }

@@ -1,4 +1,5 @@
 import unittest
+import autosub
 import speakers as s
 
 
@@ -17,8 +18,20 @@ class T(unittest.TestCase):
     def test_start_only_moves_earlier(self):
         self.assertAlmostEqual(s.retime([[5.0, 6.0, "a", 1]], [4.8, 5.1])[0][0], 4.7)
 
-    def test_tags_stripped(self):
-        self.assertEqual(s.TAG.sub("", "- [Nữ 1] a\n- [Không rõ] b"), "a\nb")
+    def test_two_speakers_keep_two_lines_after_translation(self):
+        rows = [[0, 2, "- [Nam 1] a\n- [Nữ 2] b"], [3, 4, "[Nam 1] c"]]
+        cues, owner = autosub.split_rows(rows)
+        self.assertEqual((len(cues), owner), (3, [0, 0, 1]))
+        done = [(0, 2, "[Nam 1] x"), (0, 2, "y"), (3, 4, "z")]
+        self.assertEqual([r[3] for r in autosub.join_rows(rows, owner, done, set())], ["- x\n- y", "z"])
+
+    def test_tiny_speaker_merged_into_similar_voice(self):
+        turns = [(0, 5, 0), (5, 10, 1), (10, 11, 2)]
+        voice = {(0, 5): [1, 0], (5, 10): [0, 1], (10, 11): [0.1, 0.9]}
+        self.assertEqual(s.merge_tiny(turns, lambda x: voice[x[0]])[2], (10, 11, 1))
+
+    def test_clean_spans_exclude_overlap(self):
+        self.assertEqual(s.clean_spans([(0, 6, 1), (4, 9, 2)], 1), [(0, 4)])
 
 
 if __name__ == "__main__":
