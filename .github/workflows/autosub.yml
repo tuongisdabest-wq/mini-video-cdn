@@ -25,7 +25,19 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
-          key: whisper-small
+          key: speech-models-v2
+      - name: Cài model tách người nói và đoán giọng
+        continue-on-error: true   # lỗi ở đây thì vẫn ra sub, chỉ thiếu nhãn
+        run: |
+          pip install -q sherpa-onnx budoux huggingface_hub safetensors
+          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          mkdir -p /tmp/models && cd /tmp/models
+          curl -sfL -o seg.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2
+          curl -sfL -o emb.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx
+          printf '%s  %s\n' 24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488 seg.tar.bz2 ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b emb.onnx | sha256sum -c
+          tar xjf seg.tar.bz2
+          git clone -q https://github.com/JaesungHuh/voice-gender-classifier /tmp/gender
+          git -C /tmp/gender checkout -q 49bcbecfd929ba5a043bde645fdff1a375eb79c7
       - name: Nghe, dịch phụ đề
         env:
           VIDEO_ID: ${{ inputs.video_id }}
@@ -35,6 +47,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          MODELS: /tmp/models
+          GENDER_REPO: /tmp/gender
           SUB_MODEL: ${{ inputs.model }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
         run: python -u scripts/autosub.py

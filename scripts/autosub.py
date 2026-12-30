@@ -141,7 +141,7 @@ def transcribe(path):
 
 def local_transcribe(path):
     from faster_whisper import WhisperModel
-    model = WhisperModel(os.environ.get("WHISPER_MODEL") or "small", device="cpu", compute_type="int8",
+    model = WhisperModel(os.environ.get("WHISPER_MODEL") or "large-v3", device="cpu", compute_type="int8",
                          cpu_threads=os.cpu_count() or 4)
     segments, info = model.transcribe(load_wav(path), vad_filter=True, condition_on_previous_text=False)
     cues, mark = [], 0
@@ -390,6 +390,22 @@ def choose(language, cues, key, call=gemini):
     return translated, failed
 
 
+def raw_draft(dash, vid, wav):
+    """Sub gốc có nhãn người nói. Bước đó lỗi hẳn thì ra sub gốc thường như trước."""
+    try:
+        import speakers
+        language, cues = speakers.raw_rows(wav)
+    except Exception as e:  # noqa: BLE001 - không in chi tiết (có thể chứa lời thoại)
+        print(f"::warning::Không gắn được nhãn người nói ({type(e).__name__}), lấy sub gốc thường")
+        language, cues = transcribe(wav)
+    if not cues:
+        raise Fail("Không nghe thấy lời nói nên không tạo phụ đề")
+    doubt = unspoken([tuple(c) for c in cues], speech_spans(wav))
+    dash.post("/api/draft", {"id": vid, "language": language, "raw": True,
+                             "rows": [[round(a, 3), round(b, 3), t, t, int(i in doubt)] for i, (a, b, t) in enumerate(cues)]})
+    print(f"Sub gốc đã sẵn để tải trong app: {len(cues)} câu; nghi không ai nói: {len(doubt)}")
+
+
 def main():
     from fetch import dash_base
     vid = os.environ.get("VIDEO_ID", "")
@@ -405,7 +421,7 @@ def main():
     want = dash.get(f"/api/draftreq?id={vid}")
     old = dash.get(f"/api/draft?id={vid}").get("draft") or {}
     raw = bool(want.get("raw"))
-    if raw and old.get("rows"):
+    if raw and old.get("rows") and not old.get("raw"):
         print("Đã có sẵn lời gốc trong bản nháp")
         return
     master = video["master"]
@@ -416,20 +432,18 @@ def main():
         raise Fail("Không đọc được video trên CDN") from None
     wav = "/tmp/audio.wav"
     extract_audio(audio_url(master, playlist), wav)
+    if raw:
+        raw_draft(dash, vid, wav)
+        return
     if old.get("rows"):
-        language, cues = old["language"], [tuple(r[:3]) for r in old["rows"]]
+        import speakers   # bỏ nhãn người nói khỏi lời gốc trước khi dịch
+        language, cues = old["language"], [(r[0], r[1], " ".join(speakers.TAG.sub("", r[2]).split())) for r in old["rows"]]
         print("Dùng lại lời đã nghe")
     else:
         language, cues = transcribe(wav)
     if not cues:
         raise Fail("Không nghe thấy lời nói nên không tạo phụ đề")
     print(f"Ngôn ngữ: {language}, {len(cues)} câu")
-    if raw:
-        doubt = unspoken(cues, speech_spans(wav))
-        dash.post("/api/draft", {"id": vid, "language": language, "raw": True,
-                                 "rows": [[round(a, 3), round(b, 3), src, src, int(i in doubt)] for i, (a, b, src) in enumerate(cues)]})
-        print(f"Sub gốc đã sẵn để tải trong app; nghi không ai nói: {len(doubt)}")
-        return
     title = "" if video.get("category") == "sensitive" else str(video.get("title") or "")
     script = [t for _, _, t in cues] if len(cues) > BATCH else []
     doubt, when = unspoken(cues, speech_spans(wav)), {}
@@ -461,6 +475,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.modules["autosub"] = sys.modules[__name__]
     try:
         main()
     except Exception as e:  # noqa: BLE001 - không để traceback lộ link hay lời thoại
