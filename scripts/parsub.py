@@ -12,7 +12,8 @@ RATE = 16000
 PART = 450          # mỗi job khoảng 7,5 phút tiếng
 MAX_JOBS = 18       # gói miễn phí chạy tối đa 20 job cùng lúc, chừa chỗ cho việc khác
 ANCHOR = 5.0        # giọng nói ít hơn mức này (giây) trong một đoạn thì không được lập "người" mới
-SAME = 0.7          # khoảng cách cosine tối đa để coi là cùng một người
+SAME = 0.5          # khoảng cách cosine tối đa để coi là cùng một người
+MIN_PERSON = 20.0   # tự đoán: "người" nói tổng cộng ít hơn mức này được gộp vào giọng giống nhất
 MAX_AUTO = 8        # tự đoán thì tối đa chừng này người
 
 
@@ -93,20 +94,38 @@ def listen(index, n):
             part["words"] += [[a + start, b + start, t] for a, b, t in words if t]
         print(f"Đoạn {index + 1}/{n}: nghe xong {len(part['words'])} từ, {time.monotonic() - began:.0f}s", flush=True)
         part["onsets"] = [x + start for x in speakers.onsets(samples)]
-        turns = speakers.diarize(samples, os.environ["MODELS"])
+        # tách người chỉ trên phần có tiếng: đoạn im lặng dài không còn làm job chạy lâu
+        voice, back = speech_only(samples, [(max(a, start) - start, min(b, end) - start) for a, b in spans if b > start and a < end])
+        turns = speakers.diarize(voice, os.environ["MODELS"])
         if turns:
-            embed = speakers.embedder(samples, os.environ["MODELS"])
-            sex = speakers.gender_probs(samples, turns, os.environ["GENDER_REPO"])
+            embed = speakers.embedder(voice, os.environ["MODELS"])
+            sex = speakers.gender_probs(voice, turns, os.environ["GENDER_REPO"])
             for who in sorted({t[2] for t in turns}):
                 mine = [(a, b) for a, b, s in turns if s == who]
                 vector = embed(mine)
                 part["voices"][f"{index}:{who}"] = {
                     "seconds": sum(b - a for a, b in mine), "vector": None if vector is None else vector.tolist(),
                     "probs": sex.get(who, [None, 0])[0], "heard": sex.get(who, [None, 0])[1]}
-            part["turns"] = [[a + start, b + start, f"{index}:{who}"] for a, b, who in turns]
+            part["turns"] = [[a + start, b + start, f"{index}:{who}"] for a, b, who in back(turns)]
     print(f"Đoạn {index + 1}/{n}: xong sau {time.monotonic() - began:.0f}s", flush=True)
     with open(f"part-{index}.json", "w", encoding="utf-8") as fh:
         json.dump(part, fh, ensure_ascii=False)
+
+
+def speech_only(samples, spans, pad=0.3):
+    """Ghép riêng các khoảng có tiếng (spans theo giây trong samples) -> (tiếng đã ghép, hàm đổi lượt nói về mốc cũ)."""
+    gap, chunks, table, at = np.zeros(int(pad * RATE), dtype=np.float32), [], [], 0.0
+    for a, b in spans:
+        x = samples[int(a * RATE):int(b * RATE)]
+        chunks += [x, gap]
+        table.append((at, at + len(x) / RATE, a))
+        at += (len(x) + len(gap)) / RATE
+
+    def back(turns):
+        return [(a + max(x, s) - s, a + min(y, e) - s, who) for x, y, who in turns
+                for s, e, a in table if min(y, e) - max(x, s) > 0.05]
+
+    return np.concatenate(chunks) if chunks else samples[:0], back
 
 
 def cluster(voices, count=0, same=SAME):
@@ -125,6 +144,14 @@ def cluster(voices, count=0, same=SAME):
             break
         groups[i] = (groups[i][0] + groups[j][0], groups[i][1] + groups[j][1])
         del groups[j]
+    if not count:
+        seconds = lambda g: sum(voices[k]["seconds"] for k in g[0])
+        big = [g for g in groups if seconds(g) >= MIN_PERSON]
+        if big:
+            for keys, v in [g for g in groups if seconds(g) < MIN_PERSON]:
+                n = max(range(len(big)), key=lambda n: float(np.dot(unit(big[n][1]), unit(v))))
+                big[n] = (big[n][0] + keys, big[n][1])
+            groups = big
     out = {k: n for n, (keys, _) in enumerate(groups) for k in keys}
     for k in voices:
         if k not in out and groups:

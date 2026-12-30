@@ -37,6 +37,12 @@ class T(unittest.TestCase):
         self.assertEqual((out["0:0"], out["0:0"]), (out["1:1"], out["1:2"]))
         self.assertEqual(len(set(parsub.cluster(voices, 1).values())), 1)
 
+    def test_turn_times_mapped_back_from_speech_only(self):
+        voice, back = parsub.speech_only(parsub.np.zeros(16000 * 100, dtype="float32"), [(10, 12), (50, 53)])
+        self.assertAlmostEqual(len(voice) / 16000, 5.6)
+        got = back([(0.5, 4.0, 1)])
+        self.assertEqual([(round(a, 2), round(b, 2)) for a, b, _ in got], [(10.5, 12.0), (50.0, 51.7)])
+
     def test_parts_cut_in_silence(self):
         self.assertEqual(parsub.cut_points([(0, 40), (44, 100)], 100, 2), [0.0, 42.0, 100])
         # 20 giây nói ở đầu, còn lại thưa: cắt theo lượng tiếng nói chứ không theo đồng hồ
