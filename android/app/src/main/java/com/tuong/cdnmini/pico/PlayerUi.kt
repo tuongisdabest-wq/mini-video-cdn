@@ -376,7 +376,7 @@ fun PlayerScreen(state: AppState, startId: String) {
         val bars = WindowCompat.getInsetsController(window, window.decorView)
         val oldLight = bars.isAppearanceLightStatusBars
         val oldCutout = window.attributes.layoutInDisplayCutoutMode
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT   // không tự xoay ngang: muốn ngang thì bấm nút xoay
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         immerse(window)

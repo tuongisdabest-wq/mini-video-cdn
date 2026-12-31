@@ -68,6 +68,9 @@ fun parseJob(o: JSONObject) = Job(
 val vi: Locale = Locale.forLanguageTag("vi-VN")
 const val TOTAL = 2_000_000_000_000L   // giống hằng TOTAL của dashboard web
 val CATEGORIES = linkedMapOf("long" to "Phim dài", "normal" to "Thường", "sensitive" to "0001")
+
+/** Các loại được phép hiện: 0001 chỉ có khi đang mở. */
+fun categories(): Map<String, String> = if (Lock.open) CATEGORIES else CATEGORIES.filterKeys { it != "sensitive" }
 val STATE_NAMES = mapOf("run" to "Đang chạy", "wait" to "Đang chờ", "ask" to "Cần quyết định", "ok" to "Hoàn tất", "bad" to "Lỗi", "cancel" to "Đã hủy")
 
 fun size(bytes: Long) =

@@ -97,7 +97,7 @@ private fun JobList(state: AppState, secret: Boolean) {
     val index = remember(state.films) { HashMap<String, Film>().apply { state.films.forEach { put(it.title, it); put(it.id, it) } } }
     fun filmOf(job: Job) = index[job.videoId] ?: index[job.title]
     Page(if (secret) "Lịch sử 0001" else "Tải", if (secret) state::back else null, {
-        if (!secret) Pill("🔒 0001", false) { state.open(Screen.HiddenHistory) }
+        if (!secret && Lock.open) Pill("0001", false) { state.open(Screen.HiddenHistory) }
     }) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
             items(active, key = { it.id }, contentType = { "job" }) { job -> JobCard(state, job, filmOf(job)) }

@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -43,6 +45,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import kotlinx.coroutines.flow.drop
 import android.content.Intent
+import androidx.compose.ui.draw.shadow
 import android.os.Build
 import androidx.core.app.PictureInPictureModeChangedInfo
 import com.tuong.cdnmini.pico.AppIsland
@@ -59,7 +62,8 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         AudioFx.setForeground(false)
-        if (!isChangingConfigurations && !Lock.picking) Lock.open = false   // rời app là khóa lại 0001
+        Lock.unwatch(this)
+        if (!isChangingConfigurations && !Lock.picking) Lock.close()   // rời app là khóa lại 0001
     }
 
     private var openJob by mutableLongStateOf(0L)   // job được chạm từ thông báo
@@ -73,6 +77,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        Lock.watch(this)
         AudioFx.setForeground(true)
     }
 
@@ -97,7 +102,7 @@ class MainActivity : FragmentActivity() {
         val api = Api(applicationContext)
         val prefs = getSharedPreferences("ui", Context.MODE_PRIVATE)
         setContent {
-            var theme by remember { mutableStateOf(prefs.getString("theme", "dark") ?: "dark") }
+            var theme by remember { mutableStateOf(prefs.getString("theme", "auto") ?: "auto") }
             val dark = theme == "dark" || (theme == "auto" && isSystemInDarkTheme())
             LaunchedEffect(dark) {
                 val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
@@ -112,6 +117,7 @@ class MainActivity : FragmentActivity() {
                     // vẽ trên mọi màn, kể cả trình phát
                     FxIsland(inPlayer = false, inPip = inPip)
                     AppIsland(inPip)
+                    if (Lock.unlocking && !inPip) UnlockAnimation()
                 }
             }
         }
@@ -249,28 +255,28 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
 
 @Composable
 private fun BottomBar(tab: Int, select: (Int) -> Unit, add: () -> Unit) {
-    Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainer).navigationBarsPadding()) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(Modifier.fillMaxWidth().height(70.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(64.dp).shadow(10.dp, RoundedCornerShape(32.dp)).clip(RoundedCornerShape(32.dp))
+                .background(colors.surfaceContainer).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             @Composable
-            fun item(index: Int, name: String, icon: ImageVector) {
-                val on = tab == index
-                val color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                Column(Modifier.weight(1f).fillMaxHeight().clickable { select(index) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Box(
-                        Modifier.size(52.dp, 30.dp).clip(RoundedCornerShape(15.dp)).background(if (on) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(icon, null, Modifier.size(22.dp), color) }
-                    Text(name, Modifier.padding(top = 3.dp), color = color, fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+            fun item(index: Int, name: String, icon: ImageVector, on: Boolean = tab == index, tap: () -> Unit = { select(index) }) {
+                Row(
+                    Modifier.height(48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+                        .background(if (on) colors.primary else Color.Transparent).clickable(onClick = tap)
+                        .animateContentSize(spring(dampingRatio = 0.6f, stiffness = 420f)).padding(horizontal = if (on) 18.dp else 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(icon, name, Modifier.size(23.dp), if (on) colors.onPrimary else colors.onSurfaceVariant)
+                    if (on) Text(name, Modifier.padding(start = 8.dp), color = colors.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
             item(0, "Trang chủ", Icons.home)
             item(1, "Phim", Icons.film)
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.primary).clickable(onClick = add), contentAlignment = Alignment.Center) {
-                    Icon(Icons.plus, "Thêm phim", Modifier.size(26.dp), MaterialTheme.colorScheme.onPrimary)
-                }
-            }
+            item(-1, "Thêm phim", Icons.plus, false, add)
             item(2, "Tải", Icons.down)
             item(3, "Kho", Icons.box)
         }

@@ -21,7 +21,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.fragment.app.FragmentActivity
 
 fun copyText(context: Context, text: String) {
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("link", text))
@@ -41,9 +40,8 @@ fun Library(state: AppState, site: Int = 0) {
     selected.removeAll { id -> state.films.none { it.id == id } }
 
     // "Tất cả" không gồm 0001
-    val activity = LocalContext.current as FragmentActivity
     val locked = category == "sensitive" && !Lock.open
-    if (locked) selected.clear()
+    if (locked) { selected.clear(); category = "" }
     val base = state.films.filter { !locked }.filter { site == 0 || it.site == site }.filter { if (category == "sensitive") it.category == "sensitive" else it.category != "sensitive" && (category.isEmpty() || it.category == category) }
     if (group.isNotEmpty() && base.none { it.group?.id == group }) group = ""
     val q = query.trim()
@@ -71,11 +69,10 @@ fun Library(state: AppState, site: Int = 0) {
 
     Page(current?.name ?: if (site > 0) state.sites.firstOrNull { it.site == site }?.project ?: "Kho" else "Tất cả phim", onBack = { if (group.isNotEmpty()) group = "" else state.back() }) {
         Field(query, { query = it }, "Tìm theo tên hoặc mã")
-        Chips(linkedMapOf("" to "Tất cả") + CATEGORIES, category) {
+        Chips(LinkedHashMap(mapOf("" to "Tất cả") + categories()), category) {
             selected.clear()
-            if (it == "sensitive") Lock.ask(activity, { m -> state.message = m }) { category = it } else category = it
+            category = it
         }
-        if (locked) Button({ Lock.ask(activity, { state.message = it }) }, Modifier.fillMaxWidth()) { Text("🔒 Mở khóa 0001") }
         Chips(linkedMapOf("" to "Mọi loại", "movie" to "Điện ảnh", "tv" to "TV series", "video" to "Video thường"), section) { section = it }
         Chips(linkedMapOf("new" to "Mới thêm", "old" to "Cũ nhất", "name" to "Tên A-Z", "size" to "Lớn nhất"), sort) { sort = it }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -171,7 +168,7 @@ private fun SelectionBar(state: AppState, selected: MutableList<String>, shown: 
                 }
             }
             DropdownMenu(menu == "cat", { menu = "" }) {
-                CATEGORIES.forEach { (key, name) ->
+                categories().forEach { (key, name) ->
                     DropdownMenuItem({ Text(name) }, {
                         menu = ""
                         val ids = films.map { it.id }

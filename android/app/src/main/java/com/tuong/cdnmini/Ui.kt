@@ -23,7 +23,7 @@ val AppFont = FontFamily(
     Font(R.font.bvp_extrabold, FontWeight.ExtraBold),
 )
 
-val Orange = Color(0xFF8B7BFF)   // màu nhấn (tím) của giao diện mới
+val Orange = Color(0xFF1877F8)   // màu nhấn (xanh) của giao diện mới
 val OnOrange = Color(0xFFFFFFFF)
 val Teal = Color(0xFF2EE6C5)
 
@@ -34,22 +34,22 @@ fun AppTheme(dark: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = if (dark) darkColorScheme(
             primary = Orange, onPrimary = OnOrange, tertiary = Teal,
-            secondaryContainer = Color(0xFF241F45), onSecondaryContainer = Color(0xFFD8D2FF),
-            background = Color(0xFF000000), onBackground = Color(0xFFF2F2F7),
-            surface = Color(0xFF000000), onSurface = Color(0xFFF2F2F7), onSurfaceVariant = Color(0xFF8B8B9C),
-            surfaceVariant = Color(0xFF24242F), surfaceContainerLowest = Color(0xFF000000),
-            surfaceContainerLow = Color(0xFF121218), surfaceContainer = Color(0xFF121218),
-            surfaceContainerHigh = Color(0xFF1B1B24), surfaceContainerHighest = Color(0xFF1B1B24),
-            outline = Color(0xFF4A4A5C), outlineVariant = Color(0xFF22222C),
+            secondaryContainer = Color(0xFF1C2A45), onSecondaryContainer = Color(0xFFBBD8FF),
+            background = Color(0xFF0C111C), onBackground = Color(0xFFEEF3FF),
+            surface = Color(0xFF0C111C), onSurface = Color(0xFFEEF3FF), onSurfaceVariant = Color(0xFF8D9AB5),
+            surfaceVariant = Color(0xFF26324A), surfaceContainerLowest = Color(0xFF0C111C),
+            surfaceContainerLow = Color(0xFF161D2C), surfaceContainer = Color(0xFF161D2C),
+            surfaceContainerHigh = Color(0xFF1D2638), surfaceContainerHighest = Color(0xFF1D2638),
+            outline = Color(0xFF45536F), outlineVariant = Color(0xFF263149),
         ) else lightColorScheme(
-            primary = Color(0xFF5B48D9), onPrimary = Color.White, tertiary = Color(0xFF087F6F),
-            secondaryContainer = Color(0xFFE6E2FF), onSecondaryContainer = Color(0xFF231A66),
-            background = Color(0xFFF7F5F1), onBackground = Color(0xFF1A1A20),
-            surface = Color(0xFFF7F5F1), onSurface = Color(0xFF1A1A20), onSurfaceVariant = Color(0xFF65646E),
-            surfaceVariant = Color(0xFFEAE7E1), surfaceContainerLowest = Color.White,
+            primary = Color(0xFF0A62E8), onPrimary = Color.White, tertiary = Color(0xFF087F6F),
+            secondaryContainer = Color(0xFFE2EEFD), onSecondaryContainer = Color(0xFF0A3D8F),
+            background = Color(0xFFF0F5FE), onBackground = Color(0xFF0D1B3D),
+            surface = Color(0xFFF0F5FE), onSurface = Color(0xFF0D1B3D), onSurfaceVariant = Color(0xFF66728C),
+            surfaceVariant = Color(0xFFE0E8F7), surfaceContainerLowest = Color.White,
             surfaceContainerLow = Color.White, surfaceContainer = Color.White,
             surfaceContainerHigh = Color.White, surfaceContainerHighest = Color.White,
-            outline = Color(0xFFB9B5AC), outlineVariant = Color(0xFFDFDBD3),
+            outline = Color(0xFFB4C2DC), outlineVariant = Color(0xFFD5E2F7),
         ),
         typography = Typography(
             t.displayLarge.f(), t.displayMedium.f(), t.displaySmall.f(),

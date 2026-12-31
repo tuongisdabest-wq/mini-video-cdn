@@ -12,6 +12,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.runtime.mutableFloatStateOf
@@ -366,6 +370,17 @@ fun AppIsland(inPip: Boolean) {
         }
     }
 
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val neon = when {
+        shownMsg?.shake == true -> Color(0xFFFF4A40)
+        shownMsg?.right == 1 -> Color(0xFF34D058)
+        else -> Color(0xFF2F9BFF)
+    }
+    // bùng sáng khi có sự kiện mới rồi dịu xuống
+    val pulse = remember { Animatable(0.35f) }
+    LaunchedEffect(m?.id) { if (m != null) { pulse.snapTo(1f); pulse.animateTo(0.35f, tween(1400)) } }
+    val glow = pulse.value
+
     Box(Modifier.fillMaxSize()) {
         val s = shownMsg
         if (s != null && shown > 0.01f) {
@@ -378,9 +393,18 @@ fun AppIsland(inPip: Boolean) {
                     .offset { IntOffset(0, drag.roundToInt()) }
                     .alpha(shown)
                     .size(w, h)
+                    .drawBehind {   // quầng neon: xanh dương thường, đỏ khi lỗi (rung), xanh lá khi xong
+                        if (dark) for (i in 6 downTo 1) {
+                            val o = i * 2.dp.toPx()
+                            drawRoundRect(
+                                neon.copy(alpha = 0.05f * (7 - i) * glow), Offset(-o, -o), Size(size.width + o * 2, size.height + o * 2),
+                                CornerRadius(r.toPx() + o),
+                            )
+                        }
+                    }
                     .clip(RoundedCornerShape(r))
                     .background(Color.Black)
-                    .border(1.dp, wa(if (s.xt) 0.55f else 0.16f), RoundedCornerShape(r))
+                    .border(if (dark) 1.5.dp else 1.dp, if (dark) neon else wa(if (s.xt) 0.55f else 0.16f), RoundedCornerShape(r))
                     // Chạm: island sóng âm mở bảng chỉnh đầy đủ
                     .pointerInput(s.id) {
                         detectTapGestures { if (s.right == 2) Island.openPanel() }

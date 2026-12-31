@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     paths: ["android/**", ".github/workflows/android.yml"]
-    branches: ["claude/android-app", "claude/android-1.8", "claude/android-1.11", "claude/android-1.12", "claude/android-1.13", "claude/android-1.14"]
+    branches: ["claude/android-app", "claude/android-1.8", "claude/android-1.11", "claude/android-1.12", "claude/android-1.13", "claude/android-1.14", "claude/android-1.15"]
 permissions:
   contents: write
 jobs:
@@ -34,28 +34,28 @@ jobs:
             grep -E "^e: |^ERROR|error:|What went wrong" -A2 build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           }
-          cp android/app/build/outputs/apk/release/app-release.apk minicdn-1.14.apk
+          cp android/app/build/outputs/apk/release/app-release.apk minicdn-1.15.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: minicdn-1.14
-          path: minicdn-1.14.apk
+          name: minicdn-1.15
+          path: minicdn-1.15.apk
       - name: Chưa có khóa ký, đăng bản tạm để ký ở ngoài
-        if: env.HAS_KEY != 'true' && github.ref_name != 'claude/android-1.14'
+        if: env.HAS_KEY != 'true' && github.ref_name != 'claude/android-1.15'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp minicdn-1.14.apk minicdn-1.14-tam.apk
-          gh release view android-v1.14-tam >/dev/null 2>&1 \
-            && gh release upload android-v1.14-tam minicdn-1.14-tam.apk --clobber \
-            || gh release create android-v1.14-tam minicdn-1.14-tam.apk --target "$GITHUB_SHA" --prerelease --title "minicdn 1.14 (ban tam)" --notes "Ban ky khoa tam, khong dung de cai."
+          cp minicdn-1.15.apk minicdn-1.15-tam.apk
+          gh release view android-v1.15-tam >/dev/null 2>&1 \
+            && gh release upload android-v1.15-tam minicdn-1.15-tam.apk --clobber \
+            || gh release create android-v1.15-tam minicdn-1.15-tam.apk --target "$GITHUB_SHA" --prerelease --title "minicdn 1.15 (ban tam)" --notes "Ban ky khoa tam, khong dung de cai."
       - name: Đăng bản release
-        if: env.HAS_KEY == 'true' && github.ref_name != 'claude/android-1.14'
+        if: env.HAS_KEY == 'true' && github.ref_name != 'claude/android-1.15'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view android-v1.14 >/dev/null 2>&1; then
-            gh release upload android-v1.14 minicdn-1.14.apk --clobber
+          if gh release view android-v1.15 >/dev/null 2>&1; then
+            gh release upload android-v1.15 minicdn-1.15.apk --clobber
           else
-            gh release create android-v1.14 minicdn-1.14.apk --target "$GITHUB_SHA" --title "minicdn Android 1.14" \
+            gh release create android-v1.15 minicdn-1.15.apk --target "$GITHUB_SHA" --title "minicdn Android 1.15" \
               --notes "Lay sub goc de tu dich, tai .srt; Groq xep cuoi. Can Android 13 va dashboard moi."
           fi

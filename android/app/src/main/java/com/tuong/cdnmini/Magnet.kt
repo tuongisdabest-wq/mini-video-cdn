@@ -161,7 +161,7 @@ fun TorrentCard(state: AppState, m: MagnetState, t: Torrent, retry: () -> Unit) 
         Chips(linkedMapOf("single" to "Phim lẻ", "series" to "Phim bộ"), if (t.series) "series" else "single") { t.series = it == "series" }
         if (t.series) Field(t.seriesName, { t.seriesName = it }, "Tên bộ phim")
         else if (t.selected.size == 1) Field(t.title, { t.title = it }, "Tên phim")
-        Chips(CATEGORIES, t.category) { t.category = it }
+        Chips(LinkedHashMap(categories()), t.category) { t.category = it }
         Row {
             TextButton({ open = !open }) { Text(if (open) "Ẩn file" else "Hiện file") }
             TextButton({ t.selected.clear(); t.selected.addAll(t.videos.filter { it.i !in t.sent }.take(30).map { it.i }) }) { Text("Chọn 30") }

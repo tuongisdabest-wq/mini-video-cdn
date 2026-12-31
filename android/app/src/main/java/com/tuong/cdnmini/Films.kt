@@ -27,7 +27,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.fragment.app.FragmentActivity
 import coil.compose.AsyncImage
 import java.time.Instant
 import java.time.LocalDate
@@ -134,7 +133,7 @@ fun FilmsTab(state: AppState) {
     val filter = state.filmFilter
     // chỉ lọc và gom lại khi thư viện hoặc bộ lọc đổi
     val locked = filter == "sensitive" && !Lock.open
-    val activity = context as FragmentActivity
+    LaunchedEffect(locked) { if (locked) state.filmFilter = "" }
     val films = remember(state.films, filter, locked) {
         if (locked) emptyList() else state.films.filter {
             when (filter) {
@@ -163,10 +162,9 @@ fun FilmsTab(state: AppState) {
         Spacer(Modifier.width(8.dp))
         CircleButton(Icons.list, "Quản lý phim") { state.open(Screen.Manage()) }
     }) {
-        Chips(linkedMapOf("" to "Tất cả", "long" to "Phim dài", "series" to "Phim bộ", "normal" to "Thường", "sensitive" to "0001"), filter) {
-            if (it == "sensitive") Lock.ask(activity, { m -> state.message = m }) { state.filmFilter = it } else state.filmFilter = it
-        }
-        if (locked) Button({ Lock.ask(activity, { state.message = it }) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("🔒 Mở khóa 0001") }
+        val tabs = linkedMapOf("" to "Tất cả", "long" to "Phim dài", "series" to "Phim bộ", "normal" to "Thường")
+        if (Lock.open) tabs["sensitive"] = "0001"
+        Chips(tabs, filter) { state.filmFilter = it }
         if (filter == "sensitive" && !locked) OutlinedButton({ state.open(Screen.HiddenHistory) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Lịch sử tải 0001") }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
             if (all.isEmpty() && !locked) item { Muted(if (state.loaded) "Chưa có phim nào ở mục này." else "Đang tải thư viện…", Modifier.padding(vertical = 20.dp)) }

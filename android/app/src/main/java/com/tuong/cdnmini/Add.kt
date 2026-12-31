@@ -145,7 +145,7 @@ fun AddScreen(state: AppState, m: MagnetState) {
                 state.accounts.forEach { accounts[it.id] = it.label }
                 Choice("Tài khoản PikPak", accounts, pikpak) { pikpak = it }
             }
-            Segments(CATEGORIES, category) { category = it }
+            Segments(LinkedHashMap(categories()), category) { category = it }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ModeTile(Icons.bolt, "Nhanh", mode == "auto", Modifier.weight(1f)) { mode = "auto" }
                 ModeTile(Icons.parallel, "Song song", mode == "slice", Modifier.weight(1f)) { mode = "slice" }
