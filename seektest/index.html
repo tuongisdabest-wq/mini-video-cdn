@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>seek test</title>
+<style>video{width:320px;height:180px}</style>
+<video id="main" muted playsinline></video><video id="proxy" muted playsinline></video>
+<script src="/hls.min.js"></script>
+<script>
+const q = new URLSearchParams(location.search), main = document.getElementById('main'), proxy = document.getElementById('proxy');
+function load(video, url, cfg) { const h = new Hls(cfg); h.loadSource(url); h.attachMedia(video); return h; }
+// cấu hình bộ đệm giống web/index.html hiện tại
+load(main, q.get('main') + '/index.m3u8', {maxBufferLength: 90, maxMaxBufferLength: 180, maxBufferSize: 150e6, backBufferLength: 8});
+main.play();
+const t0 = performance.now(); window.proxyReadyMs = null;
+if (q.has('proxy')) {
+  load(proxy, 'proxy/index.m3u8', {maxBufferLength: 600, maxMaxBufferLength: 600, maxBufferSize: 100e6, backBufferLength: Infinity});
+  const tick = setInterval(() => {
+    const b = proxy.buffered;
+    if (b.length && b.start(0) < 1 && b.end(0) > proxy.duration - 1) { window.proxyReadyMs = Math.round(performance.now() - t0); clearInterval(tick); }
+  }, 100);
+}
+const has = (v, t) => [...Array(v.buffered.length).keys()].some(i => t >= v.buffered.start(i) && t < v.buffered.end(i) - 0.2);
+// ms từ lúc đặt currentTime đến lúc trình duyệt có khung hình ở chỗ mới ('seeked')
+const seeked = (v, t, start) => new Promise(ok => { v.addEventListener('seeked', () => ok(performance.now() - start), {once: true}); v.currentTime = t; });
+window.seek = async t => {
+  const buffered = has(main, t), start = performance.now();
+  const p = q.has('proxy') ? seeked(proxy, t, start) : null, m = seeked(main, t, start);
+  const sharp = await m, first = p ? Math.min(await p, sharp) : sharp;
+  return {t, buffered, first: Math.round(first), sharp: Math.round(sharp)};
+};
+</script>
