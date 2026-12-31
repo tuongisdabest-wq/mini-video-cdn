@@ -21,27 +21,46 @@ pre{white-space:pre-wrap}
 <script src="hls.min.js"></script>
 <script>
 const $ = id => document.getElementById(id), main = $('main'), proxy = $('proxy'), bar = $('bar');
-let useProxy = true, seg = 'main6', hm, hp, dragging = false, turn = 0;
+let useProxy = true, seg = 'main6', hm, dragging = false, turn = 0;
 const stats = {};
 function load(video, dir, cfg) { const h = new Hls(cfg); h.loadSource(dir + '/index.m3u8'); h.attachMedia(video); return h; }
+// Bản mờ: tự tải vào RAM, 6 mảnh một lúc; rải thưa khắp phim trước, chỗ đang tua được ưu tiên
+const blur = {todo: [], done: 0, total: 0, buf: null, chain: Promise.resolve()};
+const put = data => (blur.chain = blur.chain.then(() => new Promise(ok => { blur.buf.addEventListener('updateend', ok, {once: true}); blur.buf.appendBuffer(data); })));
+const get = async u => { const r = await fetch('proxy/' + u); if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); };
+async function loadBlur() {
+  const list = (await (await fetch('proxy/index.m3u8')).text()).split('\n').filter(l => l && !l.startsWith('#'));
+  const init = new Uint8Array(await get('init.mp4'));
+  let i = 0; while (!(init[i] === 97 && init[i + 1] === 118 && init[i + 2] === 99 && init[i + 3] === 67)) i++;   // hộp avcC: lấy profile/level
+  const codec = [...init.slice(i + 5, i + 8)].map(x => x.toString(16).padStart(2, '0')).join('');
+  const MS = window.ManagedMediaSource || window.MediaSource, ms = new MS();
+  proxy.disableRemotePlayback = true; proxy.src = URL.createObjectURL(ms);
+  await new Promise(ok => ms.addEventListener('sourceopen', ok, {once: true}));
+  blur.buf = ms.addSourceBuffer(`video/mp4; codecs="avc1.${codec}"`); ms.duration = 300;
+  await put(init);
+  const all = list.map((name, n) => ({name, n}));
+  blur.total = all.length; blur.todo = [...all.filter(x => x.n % 10 === 0), ...all.filter(x => x.n % 10)];
+  const worker = async () => { while (blur.todo.length) { const x = blur.todo.shift(); try { await put(await get(x.name)); blur.done++; } catch { blur.todo.push(x); await new Promise(ok => setTimeout(ok, 500)); } } };
+  for (let k = 0; k < 6; k++) worker();
+}
+const want = t => blur.todo.sort((a, b) => (Math.abs(a.n - t) > 3) - (Math.abs(b.n - t) > 3));
 function open() {
   const at = main.currentTime || 0, playing = !main.paused;
-  hm?.destroy(); hp?.destroy(); hp = null; turn++; proxy.style.visibility = 'hidden';
+  hm?.destroy(); turn++; proxy.style.visibility = 'hidden';
   // cấu hình bộ đệm giống trang đang dùng
   hm = load(main, seg, {maxBufferLength: 90, maxMaxBufferLength: 180, maxBufferSize: 150e6, backBufferLength: 8, startPosition: at});
-  if (useProxy) hp = load(proxy, 'proxy', {maxBufferLength: 600, maxMaxBufferLength: 600, maxBufferSize: 100e6, backBufferLength: Infinity});
   if (playing) main.play().catch(() => {});
 }
 const seeked = (v, t) => new Promise(ok => { v.addEventListener('seeked', () => ok(performance.now()), {once: true}); v.currentTime = t; });
 bar.addEventListener('input', () => {             // đang kéo: bản mờ chạy theo ngón tay
   dragging = true;
-  if (useProxy) { proxy.style.visibility = 'visible'; proxy.currentTime = +bar.value; }
+  if (useProxy) { want(+bar.value); proxy.style.visibility = 'visible'; proxy.currentTime = +bar.value; }
 });
 bar.addEventListener('change', async () => {      // thả tay: đo
   dragging = false;
   const t = +bar.value, start = performance.now(), mine = ++turn, on = useProxy, s = seg;
   let first = null;
-  if (on) { proxy.style.visibility = 'visible'; seeked(proxy, t).then(now => { if (mine === turn) first = now - start; }); }
+  if (on) { want(t); proxy.style.visibility = 'visible'; seeked(proxy, t).then(now => { if (mine === turn) first = now - start; }); }
   const end = await seeked(main, t);
   if (mine !== turn) return;
   proxy.style.visibility = 'hidden';
@@ -56,10 +75,7 @@ const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(
 setInterval(() => {
   if (!dragging && !main.seeking) bar.value = main.currentTime;
   $('time').textContent = clock(+bar.value) + ' / 5:00';
-  if (!useProxy) { $('load').textContent = ''; return; }
-  let sum = 0;
-  for (let i = 0; i < proxy.buffered.length; i++) sum += proxy.buffered.end(i) - proxy.buffered.start(i);
-  $('load').textContent = `Bản mờ đã tải: ${Math.min(100, Math.round(sum / 3))}%`;
+  $('load').textContent = useProxy && blur.total ? `Bản mờ đã tải: ${Math.round(100 * blur.done / blur.total)}%` : '';
 }, 250);
 $('play').onclick = () => main.paused ? main.play() : main.pause();
 for (const b of document.querySelectorAll('[data-p],[data-m]')) b.onclick = () => {
@@ -68,4 +84,5 @@ for (const b of document.querySelectorAll('[data-p],[data-m]')) b.onclick = () =
   open();
 };
 open();
+loadBlur().catch(e => $('load').textContent = 'Lỗi bản mờ: ' + e.message);
 </script>
