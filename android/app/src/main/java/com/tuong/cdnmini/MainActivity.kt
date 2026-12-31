@@ -77,16 +77,12 @@ class MainActivity : FragmentActivity() {
         openJob = intent.getLongExtra("job", 0L)
     }
 
-    override fun onStart() {
-        super.onStart()
-        Lock.visible = !isInPictureInPictureMode
-    }
-
     private var inPip by mutableStateOf(false)
 
     override fun onStart() {
         super.onStart()
         AudioFx.setForeground(true)
+        Lock.visible = !isInPictureInPictureMode
     }
 
     override fun onDestroy() {
