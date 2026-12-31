@@ -9,7 +9,7 @@ ném Skip: phim cũ được giữ nguyên.
 
   repack.py <thư mục hls cũ> <thư mục hls mới> [độ dài mảnh cũ]   mã thoát: 0 = xong, 10 = bỏ qua (Skip)
 """
-import json, re, shutil, subprocess, sys
+import json, os, re, shutil, subprocess, sys
 from pathlib import Path
 from hls import MUX_AUDIO, NO_EDITLIST, first_is_keyframe, first_pts, fix_inits, pick_seg, read_playlist, run, stats
 
@@ -50,25 +50,30 @@ def repack(old, out, old_seg=6):
         raise Skip("MUX_AUDIO=0: đang tắt gộp tiếng")
     master = (old / "master.m3u8").read_text()
     audio, variants, rest = parse_master(master)
-    if not audio and variants:
+    force = int(os.environ.get("HLS_SEG") or 0)   # 0001: ép mảnh ngắn, kể cả phim đã gộp tiếng
+    muxed = not audio and len(variants) == 1
+    if not audio and variants and not (force and muxed):
         raise Skip("phim đã gộp tiếng, không cần đóng gói lại")
-    if len(audio) != 1 or len(variants) != 1:
+    if force and int(old_seg or 6) <= force and len(audio) != 1:
+        raise Skip(f"mảnh đã là {old_seg}s, không cần cắt lại")
+    if not muxed and (len(audio) != 1 or len(variants) != 1):
         raise Skip(f"{len(audio)} luồng tiếng, {len(variants)} mức hình: chỉ gộp được phim 1 hình + 1 tiếng")
     vline, vuri = variants[0]
-    vdir, adir = Path(vuri).parent, Path(attr(audio[0], "URI")).parent
+    vdir = Path(vuri).parent
+    adir = vdir if muxed else Path(attr(audio[0], "URI")).parent
     for d in (vdir, adir):
         if not (old / d / "index.m3u8").exists():
             raise Skip(f"thiếu {d}/index.m3u8")
     vinit, vsegs = read_playlist(old / vdir)
-    ainit, asegs = read_playlist(old / adir)
-    if not vsegs or not asegs or not all(s[0].endswith(".m4s") for s in vsegs + asegs):
+    ainit, asegs = (None, []) if muxed else read_playlist(old / adir)
+    if not vsegs or not (asegs or muxed) or not all(s[0].endswith(".m4s") for s in vsegs + asegs):
         raise Skip("không phải HLS fMP4 (.m4s)")
-    vdur, adur = sum(s[1] for s in vsegs), sum(s[1] for s in asegs)
+    vdur = sum(s[1] for s in vsegs)
     total = sum(s[2] for s in vsegs + asegs)
     avg = total / max(vdur, 1)
-    seg = min(pick_seg(avg), int(old_seg or 6))   # chỉ rút ngắn, không kéo dài hơn mảnh cũ
+    seg = min(force or pick_seg(avg), int(old_seg or 6))   # chỉ rút ngắn, không kéo dài hơn mảnh cũ
     print(f"Phim cũ: {len(vsegs)} mảnh hình + {len(asegs)} mảnh tiếng, mảnh cũ {old_seg}s, "
-          f"{avg * 8 / 1e6:.1f} Mbps -> mảnh mới {seg}s, gộp tiếng", flush=True)
+          f"{avg * 8 / 1e6:.1f} Mbps -> mảnh mới {seg}s", flush=True)
 
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
@@ -78,8 +83,8 @@ def repack(old, out, old_seg=6):
     # hls_time trừ 0,1 s: keyframe cách nhau đúng 3,000 s hay bị tính 2,999 s do làm tròn mốc thời gian,
     # lỡ nhịp cắt và cả mảnh dài gấp đôi.
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-copyts",
-           "-i", str(old / vdir / "index.m3u8"), "-i", str(old / adir / "index.m3u8"),
-           "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", *(["-tag:v", "hvc1"] if hevc else []),
+           "-i", str(old / vdir / "index.m3u8"), *([] if muxed else ["-i", str(old / adir / "index.m3u8")]),
+           "-map", "0:v:0", "-map", "0:a:0" if muxed else "1:a:0", "-c", "copy", *(["-tag:v", "hvc1"] if hevc else []),
            "-map_metadata", "-1", "-map_chapters", "-1",
            "-f", "hls", "-hls_time", f"{seg - 0.1:.1f}", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4", *NO_EDITLIST,
            "-hls_flags", "independent_segments", "-hls_fmp4_init_filename", "init.mp4",
@@ -97,6 +102,9 @@ def repack(old, out, old_seg=6):
     if not nsegs:
         shutil.rmtree(out, ignore_errors=True)
         raise Skip("không cắt ra được mảnh nào")
+    if muxed and len(nsegs) <= len(vsegs):
+        shutil.rmtree(out, ignore_errors=True)
+        raise Skip("keyframe quá thưa, cắt lại không ngắn hơn được")
     ndur = sum(s[1] for s in nsegs)
     if abs(ndur - vdur) > max(1.0, vdur * MAX_DUR_DIFF):
         shutil.rmtree(out, ignore_errors=True)

@@ -1209,7 +1209,7 @@ def plan_repack():
     for vid, v in catalog().items():
         if v["site"] != site or (only and vid != only):
             continue
-        if SUB_OPS:   # sửa sub: worker đã kiểm tra phim, nhận thẳng phim được chọn
+        if SUB_OPS or (only and os.environ.get("HLS_SEG")):   # sửa sub, hoặc 0001 chỉ định một phim để cắt mảnh ngắn
             ids.append(vid)
             continue
         try:

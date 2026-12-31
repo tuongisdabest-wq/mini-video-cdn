@@ -109,7 +109,7 @@ env:
   SMART_FLASH_MIN: ${{ vars.SMART_FLASH_MIN }}    # Smart route: H.264 từ mức này (phút) trở lên chia song song, mặc định 40
   SMART_FLASH_HEVC: ${{ vars.SMART_FLASH_HEVC }}  # Smart route: đặt 0 để HEVC luôn một job; để trống = HEVC được chia song song
   SMART_FLASH_HEVC_MIN: ${{ vars.SMART_FLASH_HEVC_MIN }}   # Smart route: HEVC từ mức này (phút) trở lên chia song song, mặc định = SMART_FLASH_MIN
-  FLASH_SEG: ${{ vars.FLASH_SEG }}                # đường chia đoạn: độ dài mảnh HLS (giây), mặc định 2. Đặt 4 hoặc 6 thì số file giảm ~2-3 lần (nhớ thử player trước)
+  FLASH_SEG: ${{ inputs.category == 'sensitive' && '2' || vars.FLASH_SEG }}   # đường chia đoạn: độ dài mảnh HLS (giây), mặc định 2. Đặt 4 hoặc 6 thì số file giảm ~2-3 lần (nhớ thử player trước)
   CHUNK_PUSH_WORKERS: ${{ vars.CHUNK_PUSH_WORKERS }}   # số luồng đẩy đoạn/tệp lên kho enc-work, mặc định 8 (đo: 8 luồng ~177 MB/s, 16 luồng ~294 MB/s)
   FETCH_GROUPS: ${{ vars.FETCH_GROUPS }}          # số nhóm tải kho enc-work cùng lúc, mặc định 2 (tải xuống >8 luồng thì chậm đi)
 

@@ -207,7 +207,7 @@ def _split(src, max_height, slice_mb, max_slices, min_sec):
     plan = {"n": n, "T": T, "off": off, "vpk": vpk, "duration": pl.duration, "fps": pl.fps,
             "audio": [dataclasses.asdict(t) for t in pl.audio], "subs": [dataclasses.asdict(t) for t in subs],
             "skipped": pl.skipped, "muxed": bool(hls.MUX_AUDIO and len(pl.audio) == 1), "vcodec": pl.vcodec,
-            "seg": hls.pick_seg(size / max(pl.duration, 1)), "has_subs": bool(subs),
+            "seg": int(os.environ.get("HLS_SEG") or 0) or hls.pick_seg(size / max(pl.duration, 1)), "has_subs": bool(subs),
             "v_start": float(v.get("start_time") or 0), "fmt_start": float(info["format"].get("start_time") or 0)}
     (SL / "plan.json").write_text(json.dumps(plan))
     hls.describe(pl.audio, pl.subs, pl.skipped)
