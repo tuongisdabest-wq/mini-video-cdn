@@ -22,6 +22,12 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <service android:name=".UnlockTile" android:exported="true" android:label="Đồng bộ" android:icon="@drawable/ic_tile_mask"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <service android:name=".WatchService" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

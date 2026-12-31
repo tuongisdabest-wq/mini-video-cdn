@@ -1,10 +1,5 @@
 package com.tuong.cdnmini
 
-import android.content.Context
-import android.database.ContentObserver
-import android.os.Handler
-import android.os.Looper
-import android.provider.Settings
 import android.view.WindowManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -17,7 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 
-/** Mục 0001 ẩn hoàn toàn. Chỉ hiện khi Bluetooth vừa được BẬT trong lúc app đang hiện. */
+/** Mục 0001 ẩn hoàn toàn. Chỉ hiện khi bấm ô cài đặt nhanh "Đồng bộ". */
 object Lock {
     var open by mutableStateOf(false)
     var unlocking by mutableStateOf(false)   // đang chạy hoạt ảnh phá khoá
@@ -32,32 +27,8 @@ object Lock {
     }
     fun close() { open = false; unlocking = false }
 
-    /*
-     * Theo dõi công tắc Bluetooth qua cài đặt hệ thống: không phải xin quyền "Thiết bị ở gần".
-     * Chỉ tính lúc chuyển từ tắt sang bật khi app đang hiện; bật sẵn từ trước thì không.
-     */
-    private var wasOn = false
-    private var observer: ContentObserver? = null
-    private fun isOn(c: Context) = Settings.Global.getInt(c.contentResolver, Settings.Global.BLUETOOTH_ON, 0) != 0
-
-    fun watch(context: Context) {
-        unwatch(context)
-        wasOn = isOn(context)
-        if (!wasOn) close()
-        observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                val on = isOn(context)
-                if (on && !wasOn && !open) unlocking = true
-                if (!on) close()
-                wasOn = on
-            }
-        }.also { context.contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.BLUETOOTH_ON), false, it) }
-    }
-
-    fun unwatch(context: Context) {
-        observer?.let(context.contentResolver::unregisterContentObserver)
-        observer = null
-    }
+    /** App đang hiện trên màn hình (không tính cửa sổ nhỏ PiP); ô cài đặt nhanh chỉ có tác dụng khi đó. */
+    var visible = false
 }
 
 /** Đang mở khóa thì chặn chụp màn hình và che ở đa nhiệm. */

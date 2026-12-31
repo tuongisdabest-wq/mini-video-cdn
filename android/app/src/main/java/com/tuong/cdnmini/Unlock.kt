@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -52,7 +53,7 @@ private fun seg(t: Float, a: Float, b: Float) = ((t - a) / (b - a)).coerceIn(0f,
 private fun spring(k: Float) = if (k >= 1f) 1f else (1.0 - exp(-6.0 * k) * cos(10.0 * k)).toFloat()
 private fun mix(a: Float, b: Float, k: Float) = a + (b - a) * k
 
-/** "Bluetooth phá khoá": đảo nở ra, logo Bluetooth lao vào ổ khoá, quai gãy, khoá xanh, đảo thu lại. Chạm để bỏ qua. */
+/** "Mặt nạ phá khoá": đảo nở ra, mặt nạ lao vào ổ khoá, quai gãy, khoá xanh, đảo thu lại. Chạm để bỏ qua. */
 @Composable
 fun UnlockAnimation() {
     val context = LocalContext.current
@@ -61,7 +62,7 @@ fun UnlockAnimation() {
         if (!Lock.unlocking) return
         Lock.open = true
         Lock.unlocking = false
-        Island.flashAsync(IslandMsg(I.unlock, "Đã mở 0001", "Bluetooth", right = 1), 2200)
+        Island.flashAsync(IslandMsg(I.unlock, "Đã mở 0001", "Đồng bộ", right = 1), 2200)
     }
     LaunchedEffect(Unit) {
         time.animateTo(END, tween((END * 1000).toInt(), easing = LinearEasing))
@@ -80,7 +81,7 @@ fun UnlockAnimation() {
         t >= GREEN -> "Đã mở 0001"
         hit -> "BÙM!"
         t >= 0.95f -> "Đang phá khoá…"
-        else -> "Phát hiện Bluetooth"
+        else -> "Đang kết nối…"
     }
     Box(
         Modifier.fillMaxSize().background(Color(0xFF0B1A3A).copy(alpha = 0.34f * g.coerceIn(0f, 1f)))
@@ -134,8 +135,9 @@ private fun DrawScope.art(t: Float) {
         if (t >= 0.55f && t < HIT) {
             val k = seg(t, 0.55f, HIT)
             val bx = mix(-30f, 118f, k.pow(2.6f))
-            for (y in listOf(96f, 112f, 128f)) drawLine(blue.copy(alpha = 0.2f + 0.6f * k), Offset(bx - 44 - 30 * k, y), Offset(bx - 22, y), 5f, StrokeCap.Round)
-            translate(bx - 28, 84f) { scale(2.4f, 2.4f, Offset.Zero) { drawPath(path("M7 8l10 8-5 4V4l5 4-10 8"), blue, style = Stroke(2.6f, cap = StrokeCap.Round)) } }
+            for (y in listOf(96f, 112f, 128f)) drawLine(blue.copy(alpha = 0.2f + 0.6f * k), Offset(bx - 44 - 30 * k, y), Offset(bx - 50, y), 5f, StrokeCap.Round)
+            drawCircle(Color(0xFF4A6CFF), 34f, Offset(bx - 12, 112f))
+            translate(bx - 38.4f, 85.6f) { scale(2.2f, 2.2f, Offset.Zero) { drawPath(path("M12,1L21.2,4.8 20,15.5 12,23 4,15.5 2.8,4.8ZM11.4,3h1.2v5.4l-0.6,1.3 -0.6,-1.3ZM5.1,9.4L10.7,11.3 9.6,14 5.6,12.5ZM18.9,9.4L13.3,11.3 14.4,14 18.4,12.5ZM9.4,17.3h5.2L12,20Z").apply { fillType = PathFillType.EvenOdd }, Color.White) } }
         }
         if (t >= HIT && t < 1.85f) {
             val k = seg(t, HIT, 1.85f)

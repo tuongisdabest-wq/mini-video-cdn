@@ -9,7 +9,6 @@ import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.content.Context
-import android.media.AudioManager
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
@@ -37,9 +36,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -189,18 +188,6 @@ private fun immerse(window: Window) {
     }
 }
 
-/** Thanh mức dọc hiện khi vuốt chỉnh sáng hoặc âm lượng. */
-@Composable
-private fun Level(value: Float, icon: List<String>, modifier: Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(6.dp, 140.dp).clip(RoundedCornerShape(3.dp)).background(wa(0.25f))) {
-            Box(Modifier.fillMaxWidth().fillMaxHeight(value.coerceIn(0f, 1f)).align(Alignment.BottomCenter).background(Color.White))
-        }
-        Spacer(Modifier.height(8.dp))
-        Ico(icon, 22.dp)
-    }
-}
-
 @Composable
 fun PlayerScreen(state: AppState, startId: String) {
     val ctx = LocalContext.current
@@ -268,10 +255,6 @@ fun PlayerScreen(state: AppState, startId: String) {
     var local by remember(url) { mutableStateOf<LocalSub?>(null) }
     var localText by remember(url) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    val audio = remember { ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    var bright by remember { mutableFloatStateOf(0.6f) }
-    var volume by remember { mutableFloatStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) }
-    var level by remember { mutableStateOf("") }
     var inPip by remember { mutableStateOf(activity.isInPictureInPictureMode) }
     var seekShow by remember { mutableStateOf(false) }
     var seekRight by remember { mutableStateOf(true) }
@@ -279,6 +262,7 @@ fun PlayerScreen(state: AppState, startId: String) {
     var seekTick by remember { mutableIntStateOf(0) }
     var drag by remember { mutableStateOf<Float?>(null) }
     var cues by remember(url) { mutableStateOf(emptyList<Cue>()) }
+    var seeking by remember(player) { mutableStateOf(false) }   // đang chờ hình sau khi tua
 
     // giữ đúng mã phim của trình phát này, kể cả khi vừa bấm sang tập khác
     val playerId = remember(player) { id }
@@ -327,6 +311,7 @@ fun PlayerScreen(state: AppState, startId: String) {
 
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY || state == Player.STATE_ENDED) seeking = false
                 if (state == Player.STATE_ENDED) {
                     controls = true
                     save()
@@ -334,6 +319,10 @@ fun PlayerScreen(state: AppState, startId: String) {
                     // Phim bộ: hết tập thì tự sang tập kế
                     latestNext?.let { id = it.id }
                 }
+            }
+
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) seeking = true
             }
 
             override fun onTracksChanged(t: Tracks) {
@@ -413,39 +402,37 @@ fun PlayerScreen(state: AppState, startId: String) {
         }
     }
 
-    // 0001: đang kéo thanh tua thì hiện luôn hình tại chỗ ngón tay (tạm dừng tiếng, thả ra phát tiếp)
-    if (secret) {
-        val dragging = drag != null
-        LaunchedEffect(player, dragging) {
-            if (!dragging) return@LaunchedEffect
-            val resume = player.playWhenReady
-            player.pause()
-            var last = -1f
-            var shownAt = -1f
-            try {
-                while (true) {
-                    val f = drag ?: break
-                    val d = player.duration
-                    if (d > 0 && f != shownAt) {
-                        val t = (f * d).toLong()
-                        // đã có trong bộ đệm thì hiện ngay; chưa có thì đợi ngón tay dừng rồi mới tải
-                        val cached = t in (player.currentPosition - 30_000L)..player.bufferedPosition
-                        if (cached || f == last) {
-                            player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-                            player.seekTo(t)
-                            shownAt = f
-                        }
+    // Đang kéo thanh tua thì hiện luôn hình tại chỗ ngón tay (tạm dừng tiếng, thả ra phát tiếp)
+    val dragging = drag != null
+    LaunchedEffect(player, dragging) {
+        if (!dragging) return@LaunchedEffect
+        val resume = player.playWhenReady
+        player.pause()
+        var last = -1f
+        var shownAt = -1f
+        try {
+            while (true) {
+                val f = drag ?: break
+                val d = player.duration
+                if (d > 0 && f != shownAt) {
+                    val t = (f * d).toLong()
+                    // đã có trong bộ đệm thì hiện ngay; chưa có thì đợi ngón tay dừng rồi mới tải
+                    val cached = NetCache.progress?.complete == true || t in (player.currentPosition - 30_000L)..player.bufferedPosition
+                    if (cached || f == last) {
+                        player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                        player.seekTo(t)
+                        shownAt = f
                     }
-                    last = f
-                    delay(120)
                 }
-            } finally {
-                if (resume) player.play()
+                last = f
+                delay(120)
             }
+        } finally {
+            if (resume) player.play()
         }
     }
 
-    // 0001: tua ngắn thì không chớp vòng xoay, chỉ hiện khi phải chờ hơn 0,35 giây
+    // 0001: tua thì không hiện vòng xoay; mạng nghẽn khi đang xem thì chờ hơn 0,35 giây mới hiện
     var spinner by remember { mutableStateOf(true) }
     LaunchedEffect(buffering) {
         if (buffering && secret) delay(350)
@@ -472,8 +459,6 @@ fun PlayerScreen(state: AppState, startId: String) {
         val sub = local ?: return@LaunchedEffect
         while (true) { localText = sub.textAt(player.currentPosition); delay(100) }
     }
-    LaunchedEffect(level, bright, volume) { if (level.isNotEmpty()) { delay(900); level = "" } }
-
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     // xoay máy hoặc chạm có thể làm thanh hệ thống hiện lại, nên ẩn lại
     LaunchedEffect(portrait, controls, panel, inPip) {
@@ -493,7 +478,7 @@ fun PlayerScreen(state: AppState, startId: String) {
 
     val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
     val dblEnabled = store.doubleTap
-    val subBottom = if (controls && !inPip) bottom + 0.17f else bottom
+    val subBottom = if (controls && !inPip) bottom + (if (NetCache.progress != null) 0.36f else 0.17f) else bottom
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // Video
@@ -539,24 +524,6 @@ fun PlayerScreen(state: AppState, startId: String) {
         Box(
             Modifier
                 .fillMaxSize()
-                // vuốt dọc nửa trái chỉnh sáng, nửa phải chỉnh âm lượng
-                .pointerInput(Unit) {
-                    var left = true
-                    detectVerticalDragGestures(onDragStart = { left = it.x < size.width / 2 }) { change, dy ->
-                        change.consume()
-                        val step = -dy / size.height
-                        if (left) {
-                            bright = (bright + step).coerceIn(0.02f, 1f)
-                            level = "bright"
-                            activity.window.attributes = activity.window.attributes.apply { screenBrightness = bright }
-                        } else {
-                            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                            volume = (volume + step).coerceIn(0f, 1f)
-                            level = "volume"
-                            audio.setStreamVolume(AudioManager.STREAM_MUSIC, (volume * max).toInt(), 0)
-                        }
-                    }
-                }
                 .pointerInput(dblEnabled, player) {
                     detectTapGestures(
                         onTap = { o ->
@@ -578,9 +545,6 @@ fun PlayerScreen(state: AppState, startId: String) {
         )
 
         if (!inPip) {
-            if (level == "bright") Level(bright, I.sliders, Modifier.align(Alignment.CenterStart).padding(start = 36.dp))
-            if (level == "volume") Level(volume, I.audio, Modifier.align(Alignment.CenterEnd).padding(end = 36.dp))
-
             // Chỉ báo tua
             if (seekShow) {
                 Box(
@@ -607,7 +571,7 @@ fun PlayerScreen(state: AppState, startId: String) {
             }
 
             // Đang tải
-            if (spinner && error == null) {
+            if (spinner && !(secret && seeking) && error == null) {
                 val tr = rememberInfiniteTransition(label = "spin")
                 val a by tr.animateFloat(
                     initialValue = 0f,
@@ -687,6 +651,14 @@ fun PlayerScreen(state: AppState, startId: String) {
                             T("10", 11, FontWeight.Bold, modifier = Modifier.padding(top = 1.dp))
                         }
                     }
+                    NetCache.progress?.let {
+                        DownloadCard(
+                            it,
+                            Modifier.align(Alignment.BottomCenter)
+                                .windowInsetsPadding(WindowInsets.displayCutout)
+                                .padding(bottom = 108.dp),
+                        )
+                    }
                     // Dưới
                     Column(
                         Modifier
@@ -705,10 +677,10 @@ fun PlayerScreen(state: AppState, startId: String) {
                                 onChange = { drag = it; poke++ },
                                 onFinish = { f ->
                                     if (dur > 0) {
-                                        // 0001: kéo thanh tua thì nhảy tới điểm cắt gần nhất để hiện hình nhanh
-                                        if (secret) player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                                        // kéo thanh tua thì nhảy tới điểm cắt gần nhất để hiện hình nhanh
+                                        player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                                         player.seekTo((f * dur).toLong())
-                                        if (secret) pos = (f * dur).toLong() // nút tròn đứng yên tại chỗ thả
+                                        pos = (f * dur).toLong() // nút tròn đứng yên tại chỗ thả
                                     }
                                     drag = null
                                 },
@@ -933,6 +905,50 @@ fun PlayerScreen(state: AppState, startId: String) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Thẻ trong suốt: % đã tải, thời gian còn lại, tốc độ; tải xong chuyển xanh. */
+@Composable
+private fun DownloadCard(p: NetCache.Progress, modifier: Modifier) {
+    val green = Color(0xFF4CD97B)
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier
+            .clip(shape)
+            .background(Color.Black.copy(alpha = 0.42f))
+            .border(1.dp, wa(0.22f), shape)
+            .padding(start = 12.dp, top = 8.dp, end = 20.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val ring = Stroke(width = 3.5f * density, cap = StrokeCap.Round)
+                drawArc(Color.White.copy(alpha = 0.25f), 0f, 360f, false, style = ring)
+                drawArc(if (p.complete) green else Color(0xFFFF8A3D), -90f, 3.6f * p.percent, false, style = ring)
+                if (!p.complete) {
+                    val x = size.width / 2
+                    val y = size.height / 2
+                    val u = 6f * density
+                    val w = 2.5f * density
+                    drawLine(Color.White, Offset(x, y - u), Offset(x, y + u), w, StrokeCap.Round)
+                    drawLine(Color.White, Offset(x - u * 0.7f, y + u * 0.3f), Offset(x, y + u), w, StrokeCap.Round)
+                    drawLine(Color.White, Offset(x + u * 0.7f, y + u * 0.3f), Offset(x, y + u), w, StrokeCap.Round)
+                }
+            }
+            if (p.complete) Ico(I.check, 20.dp, green, stroke = 2.6f)
+        }
+        Spacer(Modifier.width(12.dp))
+        if (p.complete) {
+            T("Đã tải đủ", 15, FontWeight.Bold, green)
+        } else {
+            Column {
+                T("Đã tải ${p.percent}%", 15, FontWeight.Bold)
+                val left = p.secondsLeft?.let { if (it < 60) "Còn dưới 1 phút" else "Còn khoảng ${(it + 30) / 60} phút" } ?: "Đang tính"
+                val speed = String.format(Locale("vi"), "%.1f MB/s", p.bytesPerSec / 1_000_000.0)
+                T("$left · $speed", 12, color = wa(0.85f))
             }
         }
     }

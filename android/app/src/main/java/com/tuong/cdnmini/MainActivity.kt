@@ -65,8 +65,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
+        Lock.visible = false
         AudioFx.setForeground(false)
-        Lock.unwatch(this)
         if (!isChangingConfigurations && !Lock.picking) Lock.close()   // rời app là khóa lại 0001
     }
 
@@ -77,11 +77,15 @@ class MainActivity : FragmentActivity() {
         openJob = intent.getLongExtra("job", 0L)
     }
 
+    override fun onStart() {
+        super.onStart()
+        Lock.visible = !isInPictureInPictureMode
+    }
+
     private var inPip by mutableStateOf(false)
 
     override fun onStart() {
         super.onStart()
-        Lock.watch(this)
         AudioFx.setForeground(true)
     }
 
@@ -102,7 +106,7 @@ class MainActivity : FragmentActivity() {
         AudioFx.init(store)
         PicoOpt.init(store)
         AudioFx.start(this)
-        addOnPictureInPictureModeChangedListener { info: PictureInPictureModeChangedInfo -> inPip = info.isInPictureInPictureMode }
+        addOnPictureInPictureModeChangedListener { info: PictureInPictureModeChangedInfo -> inPip = info.isInPictureInPictureMode; Lock.visible = !info.isInPictureInPictureMode }
         val api = Api(applicationContext)
         Cache.init(applicationContext)
         val prefs = getSharedPreferences("ui", Context.MODE_PRIVATE)

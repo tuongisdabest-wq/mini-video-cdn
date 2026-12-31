@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Đệm đĩa cho phim CDN, làm giống bộ điều phối sw.js ở web:
@@ -43,6 +44,12 @@ object NetCache {
 
     private var cache: SimpleCache? = null
     private var limit = 0L
+
+    /** Tiến độ tải cả phim cho thẻ trên trình phát; null khi chỉ tải trước một đoạn. */
+    data class Progress(val percent: Int, val secondsLeft: Long?, val bytesPerSec: Long, val complete: Boolean)
+
+    var progress by mutableStateOf<Progress?>(null)
+        private set
 
     /** Các độ phân giải (chiều cao) của phim đang phát, cao đến thấp; rỗng khi chỉ có một mức. Dùng cho nút chọn chất lượng. */
     var levels by mutableStateOf<List<Int>>(emptyList())
@@ -143,7 +150,7 @@ object NetCache {
 
     private class Variant(val w: Int, val h: Int, val bw: Long, val url: String)
 
-    private class Seg(val at: Long, val url: String)
+    private class Seg(val at: Long, val url: String, val dur: Long)
 
     /** Một lượt tải nền đang chạy; huỷ không mất gì vì phần đã ghi vẫn nằm trong cache. */
     private class Dl(val idx: Int, val url: String) {
@@ -191,7 +198,7 @@ object NetCache {
             if (l.startsWith("#EXTINF:")) {
                 dur = (l.removePrefix("#EXTINF:").substringBefore(',').trim().toDoubleOrNull() ?: 0.0).times(1000).toLong()
             } else if (l.isNotBlank() && !l.startsWith("#")) {
-                out.add(Seg(at, resolve(variant, l.trim())))
+                out.add(Seg(at, resolve(variant, l.trim()), dur))
                 at += dur
             }
         }
@@ -217,9 +224,10 @@ object NetCache {
     /**
      * Chạy trên luồng chính suốt lúc phát; tự huỷ khi thoát trình phát.
      * - Tải trước 3 phút (5 phút nếu mạng từ 15 Mbps và không tính phí), nhân theo tốc độ phát.
-     *   Trên 20 Mbps, không tính phí, còn chỗ: tải cả phim.
-     * - Tối đa 2 luồng; vừa tua thì chỉ 1 luồng cho đến khi có đệm.
-     * - Tua: huỷ ngay các đoạn ngoài cửa sổ mới (trừ đoạn đã tải trên 70%).
+ * - Chế độ Tự động, mạng không tính phí và đủ chỗ: tải cả phim (mọi phim), 3 luồng.
+ * - 0001 dưới 20 phút: khi tải cả phim thì 5 luồng, không tạm dừng.
+ * - Còn lại tối đa 2 luồng; vừa tua thì chỉ 1 luồng cho đến khi có đệm.
+ * - Tua: huỷ ngay các đoạn ngoài cửa sổ mới (trừ đoạn đã tải trên 70%).
      * - Bộ đệm của trình phát dưới 12 giây thì tạm dừng tải nền (và huỷ phần xa), trên 20 giây mới chạy lại.
      */
     suspend fun prefetch(ctx: Context, player: ExoPlayer, url: String, upstream: DataSource.Factory, fast: Boolean = false) {
@@ -239,6 +247,14 @@ object NetCache {
             var paused = false
             var applied = manual
             loadOpts(ctx)
+            val got = AtomicLong()   // số byte tải nền đã ghi, để tính tốc độ
+            var lastGot = 0L
+            var lastAt = SystemClock.elapsedRealtime()
+            var rate = 0.0
+            var complete = false
+            progress = null
+            // 0001 dưới 20 phút: tải cả phim dồn dập hơn
+            fun short() = fast && player.duration in 1 until 20 * 60_000L
 
             val listener = object : Player.Listener {
                 override fun onPositionDiscontinuity(
@@ -264,7 +280,8 @@ object NetCache {
                     source.createDataSource(),
                     DataSpec(Uri.parse(s.url)),
                     null,
-                    CacheWriter.ProgressListener { requestLength, bytesCached, _ ->
+                    CacheWriter.ProgressListener { requestLength, bytesCached, newBytes ->
+                        got.addAndGet(newBytes)
                         if (requestLength > 0) d.frac = bytesCached.toFloat() / requestLength
                     },
                 )
@@ -290,7 +307,7 @@ object NetCache {
                 if (variants.size > 1) levels = variants.map { it.h }.filter { it > 0 }.distinct().sortedDescending()
                 // chờ có số đo tốc độ và đủ đệm đầu; chọn chất lượng tay thì áp dụng ngay
                 var waited = 0
-                while (waited < 6_000 && manual == applied) {
+                while (waited < 6_000 && manual == applied && !(short() && waited >= 2_000)) {
                     delay(500)
                     waited += 500
                 }
@@ -319,13 +336,15 @@ object NetCache {
                         lock(player, 0, 0)
                         locked = null
                         cur = null
+                        complete = false
+                        progress = null
                         active.values.forEach { it.stop() }
                         active.clear()
                     }
 
                     // mạng tụt dưới mức đang khoá: trả lại chế độ tự chọn chất lượng
                     val lk = locked
-                    if (lk != null && applied == 0 && bps < lk.bw * 0.9) {
+                    if (lk != null && applied == 0 && !complete && bps < lk.bw * 0.9) {
                         lock(player, 0, 0)
                         locked = null
                         cur = null
@@ -356,6 +375,8 @@ object NetCache {
                             continue
                         }
                         cur = pick
+                        complete = false
+                        segs.forEach { if (full(cache, it.url)) done.add(it.url) }
                         if (variants.size > 1 && pick.w > 0) {
                             lock(player, pick.w, pick.h) // giữ một mức để không phí phần đã tải
                             locked = pick
@@ -366,13 +387,50 @@ object NetCache {
                     val pos = player.currentPosition
                     val buffered = player.totalBufferedDuration
                     val speed = player.playbackParameters.speed.coerceAtLeast(1f)
-                    val whole = minutes == 0 && mbps > 20 && !metered && cache.cacheSpace < limit * 0.9
                     val mins = if (minutes != 0) minutes else if (mbps >= 15 && !metered) 5 else 3
                     val ahead = ((mins * 60_000L) * speed).toLong()
                     val allowed = !(wifiOnly && metered)
-                    val end = if (whole) Long.MAX_VALUE else pos + ahead
+                    // ước lượng cỡ cả phim: theo các đoạn đã tải, chưa có thì theo BANDWIDTH của mức đang chọn
+                    var total = 0L
+                    var doneDur = 0L
+                    var doneBytes = 0L
+                    var doneCount = 0
+                    for (s in segs) {
+                        total += s.dur
+                        if (s.url in done) {
+                            doneCount++
+                            doneDur += s.dur
+                            doneBytes += maxOf(0L, ContentMetadata.getContentLength(cache.getContentMetadata(s.url)))
+                        }
+                    }
+                    complete = doneCount == segs.size
+                    val size = if (doneDur > 0) (doneBytes.toDouble() / doneDur * total).toLong()
+                    else (cur?.bw ?: 0L) / 8 * total / 1000
+                    // tải cả phim: chế độ Tự động, không tính phí (Wi-Fi) và đủ chỗ (tối đa 2 GB)
+                    val all = minutes == 0 && !metered && size > 0 && size <= limit * 0.95
+                    val rush = all && short()
+                    val end = if (all) Long.MAX_VALUE else pos + ahead
 
-                    if (paused) {
+                    // tốc độ và thời gian còn lại, cập nhật mỗi giây
+                    if (now - lastAt >= 1_000) {
+                        val bytes = got.get()
+                        val inst = (bytes - lastGot) * 1000.0 / (now - lastAt)
+                        rate = if (rate <= 0) inst else rate * 0.6 + inst * 0.4
+                        lastGot = bytes
+                        lastAt = now
+                    }
+                    progress = if ((all || complete) && total > 0) {
+                        val part = active.values.sumOf { d -> (segs.getOrNull(d.idx)?.dur ?: 0L) * d.frac.toDouble() }
+                        val frac = ((doneDur + part) / total).coerceIn(0.0, 1.0)
+                        val left = if (rate > 10_000 && size > 0) (size * (1 - frac) / rate).toLong() else null
+                        Progress(if (complete) 100 else (frac * 100).toInt().coerceAtMost(99), left, rate.toLong(), complete)
+                    } else {
+                        null
+                    }
+
+                    if (rush) {
+                        paused = false
+                    } else if (paused) {
                         if (buffered > 20_000) paused = false
                     } else if (buffered < 12_000) {
                         paused = true
@@ -384,19 +442,23 @@ object NetCache {
 
                     // tua / đệm cạn: huỷ đoạn nằm ngoài cửa sổ, dồn mạng cho đoạn trình phát đang cần
                     for (d in active.values.toList()) {
-                        val outside = d.idx < posIdx || d.idx > lastIdx
-                        val tooFar = paused && d.idx > firstIdx + 1
+                        val outside = !all && (d.idx < posIdx || d.idx > lastIdx)
+                        val tooFar = paused && (d.idx > firstIdx + 1 || d.idx < posIdx)
                         if (!allowed || ((outside || tooFar) && d.frac < 0.7f)) {
                             d.stop()
                             active.remove(d.url)
                         }
                     }
 
-                    if (allowed && !paused && lastIdx >= firstIdx && limit >= 100_000_000L) {
-                        val slots = (if (now - seekAt < 6_000 && buffered < 15_000) 1 else 2) - active.size
-                        var left = slots
-                        var i = firstIdx
-                        while (left > 0 && i <= lastIdx) {
+                    if (allowed && !paused && (all || lastIdx >= firstIdx) && limit >= 100_000_000L) {
+                        val max = if (rush) {
+                            if (now - seekAt < 3_000 && buffered < 4_000) 2 else 5
+                        } else if (now - seekAt < 6_000 && buffered < 15_000) 1 else if (all) 3 else 2
+                        // trước hết từ chỗ đang xem tới cuối; tải cả phim thì sau đó lùi dần về đầu
+                        val order = (firstIdx..lastIdx).toList() + if (all) (firstIdx - 1 downTo 0).toList() else emptyList()
+                        var left = max - active.size
+                        for (i in order) {
+                            if (left <= 0) break
                             val s = segs[i]
                             val failed = failAt[s.url]?.let { now - it < 5_000 } == true
                             if (s.url !in done && s.url !in active && !failed) {
@@ -407,13 +469,13 @@ object NetCache {
                                     left--
                                 }
                             }
-                            i++
                         }
                     }
-                    delay(500)
+                    delay(if (rush) 100 else 500)
                 }
             } finally {
                 levels = emptyList()
+                progress = null
                 player.removeListener(listener)
                 active.values.forEach { it.stop() }
                 active.clear()
