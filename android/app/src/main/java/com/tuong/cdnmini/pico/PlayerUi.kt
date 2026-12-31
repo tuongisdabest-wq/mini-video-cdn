@@ -413,6 +413,45 @@ fun PlayerScreen(state: AppState, startId: String) {
         }
     }
 
+    // 0001: đang kéo thanh tua thì hiện luôn hình tại chỗ ngón tay (tạm dừng tiếng, thả ra phát tiếp)
+    if (secret) {
+        val dragging = drag != null
+        LaunchedEffect(player, dragging) {
+            if (!dragging) return@LaunchedEffect
+            val resume = player.playWhenReady
+            player.pause()
+            var last = -1f
+            var shownAt = -1f
+            try {
+                while (true) {
+                    val f = drag ?: break
+                    val d = player.duration
+                    if (d > 0 && f != shownAt) {
+                        val t = (f * d).toLong()
+                        // đã có trong bộ đệm thì hiện ngay; chưa có thì đợi ngón tay dừng rồi mới tải
+                        val cached = t in (player.currentPosition - 30_000L)..player.bufferedPosition
+                        if (cached || f == last) {
+                            player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                            player.seekTo(t)
+                            shownAt = f
+                        }
+                    }
+                    last = f
+                    delay(120)
+                }
+            } finally {
+                if (resume) player.play()
+            }
+        }
+    }
+
+    // 0001: tua ngắn thì không chớp vòng xoay, chỉ hiện khi phải chờ hơn 0,35 giây
+    var spinner by remember { mutableStateOf(true) }
+    LaunchedEffect(buffering) {
+        if (buffering && secret) delay(350)
+        spinner = buffering
+    }
+
     LaunchedEffect(controls, playing, panel, poke) {
         if (controls && playing && panel == 0) {
             delay(3500)
@@ -568,7 +607,7 @@ fun PlayerScreen(state: AppState, startId: String) {
             }
 
             // Đang tải
-            if (buffering && error == null) {
+            if (spinner && error == null) {
                 val tr = rememberInfiniteTransition(label = "spin")
                 val a by tr.animateFloat(
                     initialValue = 0f,
@@ -669,6 +708,7 @@ fun PlayerScreen(state: AppState, startId: String) {
                                         // 0001: kéo thanh tua thì nhảy tới điểm cắt gần nhất để hiện hình nhanh
                                         if (secret) player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                                         player.seekTo((f * dur).toLong())
+                                        if (secret) pos = (f * dur).toLong() // nút tròn đứng yên tại chỗ thả
                                     }
                                     drag = null
                                 },
