@@ -104,6 +104,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -232,7 +233,7 @@ fun PlayerScreen(state: AppState, startId: String) {
         val net = DefaultDataSource.Factory(ctx, http)
         NetCache.touch(ctx, url)
         cdnUpstream = net
-        newPlayer(ctx, NetCache.factory(ctx, net), local = false, cdn = true)
+        newPlayer(ctx, NetCache.factory(ctx, net), local = false, cdn = true, fast = secret)
             .apply {
                 trackSelectionParameters = trackSelectionParameters.buildUpon()
                     .setPreferredTextLanguages("vi", "vie")
@@ -247,7 +248,7 @@ fun PlayerScreen(state: AppState, startId: String) {
 
     LaunchedEffect(player) {
         val up = cdnUpstream ?: return@LaunchedEffect
-        NetCache.prefetch(ctx, player, url, up)
+        NetCache.prefetch(ctx, player, url, up, fast = secret)
     }
 
     var playing by remember { mutableStateOf(true) }
@@ -299,6 +300,7 @@ fun PlayerScreen(state: AppState, startId: String) {
     fun doSeek(right: Boolean) {
         val d = if (right) 10_000L else -10_000L
         val max = if (player.duration > 0) player.duration else Long.MAX_VALUE
+        player.setSeekParameters(SeekParameters.DEFAULT) // nút ±10 giây: tua đúng giây
         player.seekTo((player.currentPosition + d).coerceIn(0L, max))
         seekAcc = if (seekShow && seekRight == right) seekAcc + 10 else 10
         seekRight = right
@@ -663,7 +665,11 @@ fun PlayerScreen(state: AppState, startId: String) {
                                 knob = 16.dp,
                                 onChange = { drag = it; poke++ },
                                 onFinish = { f ->
-                                    if (dur > 0) player.seekTo((f * dur).toLong())
+                                    if (dur > 0) {
+                                        // 0001: kéo thanh tua thì nhảy tới điểm cắt gần nhất để hiện hình nhanh
+                                        if (secret) player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                                        player.seekTo((f * dur).toLong())
+                                    }
                                     drag = null
                                 },
                             )

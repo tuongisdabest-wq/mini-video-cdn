@@ -222,7 +222,7 @@ object NetCache {
      * - Tua: huỷ ngay các đoạn ngoài cửa sổ mới (trừ đoạn đã tải trên 70%).
      * - Bộ đệm của trình phát dưới 12 giây thì tạm dừng tải nền (và huỷ phần xa), trên 20 giây mới chạy lại.
      */
-    suspend fun prefetch(ctx: Context, player: ExoPlayer, url: String, upstream: DataSource.Factory) {
+    suspend fun prefetch(ctx: Context, player: ExoPlayer, url: String, upstream: DataSource.Factory, fast: Boolean = false) {
         coroutineScope {
             val meter = DefaultBandwidthMeter.getSingletonInstance(ctx)
             val net = ctx.getSystemService(ConnectivityManager::class.java)
@@ -246,7 +246,14 @@ object NetCache {
                     newPosition: Player.PositionInfo,
                     reason: Int,
                 ) {
-                    if (reason == Player.DISCONTINUITY_REASON_SEEK) seekAt = SystemClock.elapsedRealtime()
+                    if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                        seekAt = SystemClock.elapsedRealtime()
+                        // 0001: dừng tải nền ngay, dồn mạng cho chỗ vừa tua tới (không chờ vòng lặp 0,5 giây)
+                        if (fast) {
+                            active.values.forEach { it.stop() }
+                            active.clear()
+                        }
+                    }
                 }
             }
             player.addListener(listener)

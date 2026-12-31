@@ -65,7 +65,7 @@ object PerfListener : AnalyticsListener {
  * Tạo ExoPlayer. Phát từ gói trên máy (nguồn đọc rất nhanh) thì bắt đầu phát sau ~0,3 giây dữ liệu
  * và giữ bộ đệm ngắn (tối đa 48 MB) để đỡ tốn RAM; phát mạng giữ mặc định.
  */
-fun newPlayer(ctx: Context, dsf: DataSource.Factory, local: Boolean, cdn: Boolean = false): ExoPlayer {
+fun newPlayer(ctx: Context, dsf: DataSource.Factory, local: Boolean, cdn: Boolean = false, fast: Boolean = false): ExoPlayer {
     val b = ExoPlayer.Builder(ctx)
         .setRenderersFactory(FxRenderersFactory(ctx))
         .setMediaSourceFactory(DefaultMediaSourceFactory(dsf))
@@ -82,7 +82,8 @@ fun newPlayer(ctx: Context, dsf: DataSource.Factory, local: Boolean, cdn: Boolea
         // phim CDN (khớp hls.js ở web): đệm RAM 90 giây, tối đa 150 MB, giữ lại phía sau 30 giây để tua lùi không tải lại
         b.setLoadControl(
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(45_000, 90_000, 1_500, 3_000)
+                // 0001 (fast): đủ 0,7 giây là phát, kể cả ngay sau khi tua
+                .setBufferDurationsMs(45_000, 90_000, if (fast) 700 else 1_500, 3_000)
                 .setTargetBufferBytes(150 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .setBackBuffer(30_000, true)
