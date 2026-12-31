@@ -149,7 +149,8 @@ def main():
     ap.add_argument("input")
     ap.add_argument("outdir")
     ap.add_argument("--max-height", type=height_arg, default=1080, help="số hoặc 'native' (không giới hạn chiều cao)")
-    ap.add_argument("--seg", type=int, choices=SEG_TRY, help="ép độ dài mảnh (giây) thay vì tự chọn theo bitrate")
+    ap.add_argument("--seg", type=int, choices=SEG_TRY, default=int(os.environ.get("HLS_SEG") or 0) or None,
+                    help="ép độ dài mảnh (giây) thay vì tự chọn theo bitrate; mặc định lấy HLS_SEG")
     a = ap.parse_args()
     src, out = Path(a.input), Path(a.outdir)
     info = None
