@@ -70,8 +70,8 @@ fun rememberNames(store: SharedPreferences, films: List<Film>) {
 }
 
 fun jobName(store: SharedPreferences, job: Job): String {
-    if (job.videoId.isNotEmpty() && job.title != job.videoId) return job.title
-    return store.getString("n:${job.videoId}", null) ?: if (job.secretId) "Video 0001" else job.title
+    if (job.videoId.isNotEmpty() && job.title != job.videoId) return pretty(job.title)
+    return store.getString("n:${job.videoId}", null) ?: if (job.secretId) "Video 0001" else pretty(job.title)
 }
 
 fun action(kind: String) = when (kind) {

@@ -15,6 +15,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -51,6 +53,20 @@ private fun within(time: String, seconds: Long) = runCatching { Instant.parse(ti
 private fun usedBytes(state: AppState) = if (state.sites.isNotEmpty()) state.sites.sumOf { it.bytes } else state.films.sumOf { it.bytes }
 
 @Composable
+private fun LiveCard(state: AppState, job: Job, now: Long) {
+    val l = live(state, job, now)
+    val color = if (l.stale) Color(0xFFE0A23B) else MaterialTheme.colorScheme.primary
+    Panel(Modifier.fillMaxWidth(), { state.open(Screen.JobDetail(job.id)) }, 14.dp) {
+        Row {
+            Text(state.name(job), Modifier.weight(1f), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text("${l.percent}%", fontWeight = FontWeight.ExtraBold)
+        }
+        LinearProgressIndicator({ l.percent / 100f }, Modifier.fillMaxWidth().padding(vertical = 8.dp).height(6.dp), color = color, gapSize = 0.dp, drawStopIndicator = {})
+        Row { Muted(l.line, Modifier.weight(1f)); Muted(l.left) }
+    }
+}
+
+@Composable
 private fun Stat(icon: ImageVector, color: Color, value: Int, name: String, modifier: Modifier, onClick: () -> Unit) {
     Panel(modifier, onClick, 13.dp) {
         Icon(icon, null, Modifier.size(19.dp), color)
@@ -69,7 +85,6 @@ fun Report(state: AppState) {
     val jobs = state.jobs.filter { !state.hidden(it) }
     val running = jobs.count { it.state == "run" }
     val failed = jobs.count { it.state == "bad" && within(it.at, 86400) }
-    val today = LocalDate.now()
     val shelves = remember(films) { entries(films) }
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -77,6 +92,13 @@ fun Report(state: AppState) {
                 Text("mini", fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
                 Text("cdn", fontSize = 27.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
             }
+            val part = (used.toFloat() / TOTAL).coerceIn(0f, 1f)
+            Box(Modifier.size(42.dp).clip(CircleShape).clickable(onClickLabel = "Mở Kho") { state.tab = 3 }, contentAlignment = Alignment.Center) {
+                CircularProgressIndicator({ part }, Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.tertiary, strokeWidth = 4.dp,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant, gapSize = 0.dp)
+                Text("${(part * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Spacer(Modifier.width(8.dp))
             CircleButton(Icons.search, "Tìm phim") { state.open(Screen.Manage()) }
             Spacer(Modifier.width(8.dp))
             CircleButton(Icons.more, "Công cụ") { state.open(Screen.Tools) }
@@ -85,39 +107,23 @@ fun Report(state: AppState) {
             if (state.error.isNotEmpty()) "● Mất kết nối dashboard" else "● Đang tải…",
             color = if (state.error.isNotEmpty()) Bad else Good, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
         )
-        shelves.firstOrNull()?.let { Hero(state, it) }
-        Panel(Modifier.fillMaxWidth(), { state.tab = 3 }, 14.dp) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(size(used), fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                Muted(" trên 2 TB", Modifier.weight(1f).padding(bottom = 3.dp))
-                Muted("Còn ${size((TOTAL - used).coerceAtLeast(0))}")
-            }
-            FilmStrip(used.toFloat() / TOTAL, Modifier.padding(top = 10.dp), 20, false)
-            Muted("Thêm ${size(week)} trong 7 ngày", Modifier.padding(top = 8.dp))
-        }
-        Bleed { Shelf(state, "Phim bộ", shelves.filter { it.group?.type == "series" }) }
+        val now = rememberNow()
+        val active = jobs.filter { it.state == "run" }
+        LaunchedEffect(active.isNotEmpty()) { while (active.isNotEmpty()) { state.refreshProgress(); delay(5000) } }
+        H2(if (active.isEmpty()) "Không có job đang chạy" else "Đang chạy")
+        active.take(3).forEach { job -> LiveCard(state, job, now) }
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Stat(Icons.film, MaterialTheme.colorScheme.onSurface, films.size, "phim", Modifier.weight(1f)) { state.tab = 1 }
-            Stat(Icons.down, MaterialTheme.colorScheme.tertiary, running, "đang chạy", Modifier.weight(1f)) { state.tab = 2 }
+            Stat(Icons.down, MaterialTheme.colorScheme.primary, running, "đang chạy", Modifier.weight(1f)) { state.tab = 2 }
+            Stat(Icons.list, MaterialTheme.colorScheme.onSurface, jobs.count { it.state == "wait" }, "đang chờ", Modifier.weight(1f)) { state.tab = 2 }
             Stat(Icons.list, Bad, failed, "lỗi 24 giờ", Modifier.weight(1f)) { state.tab = 2 }
         }
-        val days = (13 downTo 0).map { today.minusDays(it.toLong()) }
-        val counts = days.map { d -> films.count { dayOf(it.addedAt) == d } }
-        val max = (counts.maxOrNull() ?: 0).coerceAtLeast(1)
-        Panel(Modifier.fillMaxWidth(), padding = 16.dp) {
-            Row { Text("Phim mới 14 ngày", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 14.sp); Muted("${counts.sum()} phim") }
-            val primary = MaterialTheme.colorScheme.primary
-            val grow = remember { Animatable(0f) }
-            LaunchedEffect(Unit) { grow.animateTo(1f, tween(700, easing = FastOutSlowInEasing)) }
-            Canvas(Modifier.fillMaxWidth().padding(top = 12.dp).height(78.dp)) {
-                val w = size.width / counts.size
-                counts.forEachIndexed { i, n ->
-                    val h = (size.height * n / max * grow.value).coerceAtLeast(3.dp.toPx())
-                    drawRoundRect(primary.copy(alpha = if (i == counts.lastIndex) 1f else .35f), Offset(i * w + w * .15f, size.height - h), Size(w * .7f, h), CornerRadius(4.dp.toPx()))
-                }
+        Panel(Modifier.fillMaxWidth(), { state.tab = 3 }, 14.dp) {
+            Row {
+                Column(Modifier.weight(1f)) { Muted("Thêm trong 7 ngày"); Text(size(week), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold) }
+                Column(horizontalAlignment = Alignment.End) { Muted("Còn trống"); Text(size((TOTAL - used).coerceAtLeast(0)), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold) }
             }
-            Row { Muted("${days.first().dayOfMonth}/${days.first().monthValue}", Modifier.weight(1f)); Muted("Hôm nay: ${counts.last()}") }
         }
+        Bleed { Shelf(state, "Phim bộ", shelves.filter { it.group?.type == "series" }) }
         val attention = jobs.filter { it.state == "ask" || (it.state == "bad" && within(it.at, 86400)) }.take(4)
         if (attention.isNotEmpty()) {
             H2("Cần để ý", Modifier.padding(top = 8.dp))

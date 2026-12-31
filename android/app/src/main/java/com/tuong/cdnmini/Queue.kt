@@ -41,30 +41,6 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Phần trăm và dòng mô tả của một job đang chạy, lấy từ tiến độ thật. */
-private fun percent(job: Job, p: JSONObject?): Int {
-    val total = p?.optDouble("total", 0.0) ?: 0.0
-    val done = p?.optDouble("done", 0.0) ?: 0.0
-    return when {
-        p?.text("stage") == "download" && total > 0 && done <= total -> (100 * done / total).roundToInt()
-        job.total > 0 -> (100.0 * job.done / job.total).roundToInt()
-        else -> 0
-    }.coerceIn(0, 100)
-}
-
-private fun detailLine(job: Job, p: JSONObject?): String {
-    if (p?.text("stage") != "download") return job.step.ifEmpty { "Chuẩn bị" }
-    val done = p.optLong("done")
-    val total = p.optLong("total")
-    val speed = p.optDouble("speed", 0.0)
-    val eta = p.optDouble("eta", 0.0).takeIf { it > 0 } ?: if (speed > 0 && total > done) (total - done) / speed else 0.0
-    return listOfNotNull(
-        if (total > 0 && done <= total) "${size(done)} / ${size(total)}" else if (done > 0) "đã tải ${size(done)}" else null,
-        if (speed > 0) String.format(vi, "%.1f MB/s", speed / 1e6) else null,
-        if (eta > 0) "còn ${duration(eta)}" else null,
-    ).joinToString(" · ")
-}
-
 private fun sourceKind(p: JSONObject?) = when {
     p == null -> ""
     p.text("src") != "fetch" -> "magnet"
@@ -128,7 +104,7 @@ private fun Tab(text: String, count: Int, on: Boolean, color: Color, modifier: M
 
 @Composable
 private fun JobCard(state: AppState, job: Job, film: Film?) {
-    val p = state.progress[job.videoId]?.takeIf { job.kind == "add" }
+    val l = live(state, job, rememberNow())
     Panel(Modifier.fillMaxWidth(), { state.open(if (job.real == "review") Screen.Review(job.videoId) else Screen.JobDetail(job.id)) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Thumb(state, film, state.name(job), Modifier.size(46.dp, 62.dp))
@@ -136,12 +112,12 @@ private fun JobCard(state: AppState, job: Job, film: Film?) {
             Column(Modifier.weight(1f)) {
                 Text(state.name(job), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2)
                 Text(statusText(job), color = MaterialTheme.colorScheme.primary, fontSize = 12.5.sp)
-                if (job.state == "run") Muted(detailLine(job, p)) else if (job.state == "wait") Muted(ago(job.at))
+                if (job.state == "run") Muted(listOf(l.line, l.left).filter { it.isNotEmpty() }.joinToString(" · ")) else if (job.state == "wait") Muted(ago(job.at))
             }
-            if (job.state == "run") Text("${percent(job, p)}%", Modifier.padding(start = 8.dp), color = MaterialTheme.colorScheme.tertiary, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+            if (job.state == "run") Text("${l.percent}%", Modifier.padding(start = 8.dp), color = MaterialTheme.colorScheme.tertiary, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
             else Icon(Icons.right, null, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (job.state == "run") FilmStrip(percent(job, p) / 100f, Modifier.padding(top = 12.dp))
+        if (job.state == "run") FilmStrip(l.percent / 100f, Modifier.padding(top = 12.dp))
         val decision = job.decision
         if (decision != null && decision.text("error").isEmpty() && decision.optBoolean("keep")) {
             Button({ state.act("Đã gửi chạy tiếp từ file đã lưu") { state.api.post("/api/jobs/${job.id}/keep") } }, Modifier.fillMaxWidth().padding(top = 10.dp)) { Text("Giữ nguyên") }
@@ -246,13 +222,16 @@ fun JobScreen(state: AppState, id: Long) {
             job?.decision?.let { Decision(state, job, it) }
             if (job != null && running && kind != "autosub" && !job.auto) {
                 val p = state.progress[job.videoId]?.takeIf { kind == "add" }
-                val pc = percent(job, p)
+                val now = rememberNow()
+                val l = live(state, job, now)
+                val pc = l.percent
                 if (sourceKind(p) == "magnet" && p?.text("stage") != "done") {
                     MagnetAnimation()
                     Text("$pc%", Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.ExtraBold)
                 } else if (kind == "add") RingAnimation(pc, Modifier.align(Alignment.CenterHorizontally))
                 else CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 30.dp).size(110.dp), strokeWidth = 8.dp)
-                Muted(detailLine(job, p), Modifier.align(Alignment.CenterHorizontally))
+                Text(l.left, Modifier.align(Alignment.CenterHorizontally), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = if (l.stale) Color(0xFFE0A23B) else MaterialTheme.colorScheme.onSurface)
+                Muted(l.line, Modifier.align(Alignment.CenterHorizontally))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     stages.forEachIndexed { i, s -> Dot(s, if (i < current) "ok" else if (i == current) "run" else "wait") }
                 }

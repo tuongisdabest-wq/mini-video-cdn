@@ -49,6 +49,10 @@ import androidx.compose.ui.draw.shadow
 import android.os.Build
 import androidx.core.app.PictureInPictureModeChangedInfo
 import com.tuong.cdnmini.pico.AppIsland
+import com.tuong.cdnmini.pico.I
+import com.tuong.cdnmini.pico.Island
+import com.tuong.cdnmini.pico.IslandMsg
+import androidx.compose.ui.text.style.TextOverflow
 import com.tuong.cdnmini.pico.AudioFx
 import com.tuong.cdnmini.pico.PlayerScreen
 import com.tuong.cdnmini.pico.FxIsland
@@ -100,6 +104,7 @@ class MainActivity : FragmentActivity() {
         AudioFx.start(this)
         addOnPictureInPictureModeChangedListener { info: PictureInPictureModeChangedInfo -> inPip = info.isInPictureInPictureMode }
         val api = Api(applicationContext)
+        Cache.init(applicationContext)
         val prefs = getSharedPreferences("ui", Context.MODE_PRIVATE)
         setContent {
             var theme by remember { mutableStateOf(prefs.getString("theme", "auto") ?: "auto") }
@@ -190,15 +195,30 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
         if (state.message.isNotEmpty()) { snackbar.showSnackbar(state.message); state.message = "" }
     }
     SecureWindow()
+    LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { listenProgress(state) } }
+    LaunchedEffect(Lock.open) {   // mở khóa là vào thẳng mục 0001
+        if (Lock.open) { state.stack.clear(); state.tab = 1; state.filmFilter = "sensitive" }
+    }
+    val seen = remember { HashMap<Long, String>() }
+    LaunchedEffect(state.jobs) {   // báo xong hoặc lỗi trên đảo
+        state.jobs.forEach { job ->
+            val before = seen.put(job.id, job.state)
+            if (before == "run" && (job.state == "ok" || job.state == "bad") && !state.hidden(job)) {
+                val bad = job.state == "bad"
+                Island.flashAsync(IslandMsg(if (bad) I.bolt else I.film, statusText(job), state.name(job), right = if (bad) 0 else 1, shake = bad), 3200)
+            }
+        }
+    }
     BackHandler(state.stack.isNotEmpty() || state.tab != 0) { state.back() }
     val screen = state.stack.lastOrNull()
     val pager = rememberPagerState(initialPage = state.tab) { 4 }
     val pages = rememberSaveableStateHolder()
     LaunchedEffect(state.tab) { if (pager.targetPage != state.tab) pager.animateScrollToPage(state.tab) }
     LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.drop(1).collect { state.tab = it } }
+    val running = if (screen == null && Island.msg == null) state.jobs.firstOrNull { it.state == "run" && !state.hidden(it) } else null
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).then(if (screen != null) Modifier.navigationBarsPadding().imePadding() else Modifier)) {
+            Box(Modifier.weight(1f).padding(top = if (running != null) 34.dp else 0.dp).then(if (screen != null) Modifier.navigationBarsPadding().imePadding() else Modifier)) {
                 AnimatedContent(
                     screen,
                     transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
@@ -249,6 +269,7 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
                 color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
             )
         }
+        if (running != null) LiveIsland(state, running, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 12.dp, vertical = 2.dp))
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (screen == null) 84.dp else 0.dp))
     }
 }
@@ -265,13 +286,13 @@ private fun BottomBar(tab: Int, select: (Int) -> Unit, add: () -> Unit) {
             @Composable
             fun item(index: Int, name: String, icon: ImageVector, on: Boolean = tab == index, tap: () -> Unit = { select(index) }) {
                 Row(
-                    Modifier.height(48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+                    (if (on) Modifier.weight(1f, fill = false) else Modifier.width(48.dp)).height(48.dp).clip(RoundedCornerShape(24.dp))
                         .background(if (on) colors.primary else Color.Transparent).clickable(onClick = tap)
-                        .animateContentSize(spring(dampingRatio = 0.6f, stiffness = 420f)).padding(horizontal = if (on) 18.dp else 12.dp),
+                        .animateContentSize(spring(dampingRatio = 0.6f, stiffness = 420f)).padding(horizontal = if (on) 13.dp else 0.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
                 ) {
                     Icon(icon, name, Modifier.size(23.dp), if (on) colors.onPrimary else colors.onSurfaceVariant)
-                    if (on) Text(name, Modifier.padding(start = 8.dp), color = colors.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    if (on) Text(name, Modifier.padding(start = 6.dp), color = colors.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             item(0, "Trang chủ", Icons.home)

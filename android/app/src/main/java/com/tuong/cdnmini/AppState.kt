@@ -30,7 +30,7 @@ sealed interface Screen {
 }
 
 /** Dữ liệu dùng chung và các thao tác của toàn ứng dụng. */
-class AppState(val api: Api, private val scope: CoroutineScope, private val onLogout: () -> Unit) {
+class AppState(val api: Api, val scope: CoroutineScope, private val onLogout: () -> Unit) {
     var films by mutableStateOf<List<Film>>(emptyList())
     var sites by mutableStateOf<List<Site>>(emptyList())
     var jobs by mutableStateOf<List<Job>>(emptyList())
@@ -44,6 +44,22 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
     var tab by mutableIntStateOf(0)
     val stack = mutableStateListOf<Screen>()
     var filmFilter by mutableStateOf("")
+    val progressAt = mutableStateMapOf<String, Long>()   // lúc nhận số gần nhất của mỗi video
+
+    init {   // hiện ngay bản đã lưu, lát sau dữ liệu mới đè lên
+        Cache.read("library")?.let { films = parseLibrary(it); loaded = films.isNotEmpty() }
+        Cache.read("sites")?.let { sites = parseSites(it) }
+    }
+
+    private fun parseLibrary(o: JSONObject) = o.optJSONObject("videos").entries().map { (id, v) -> parseFilm(id, v) }.sortedByDescending { it.addedAt }
+    private fun parseSites(o: JSONObject) = o.optJSONArray("sites").objects().map(::parseSite).sortedByDescending { s -> s.site }
+
+    fun applyProgress(next: Map<String, JSONObject>) {
+        val changed = next.filter { (id, p) -> progress[id]?.toString() != p.toString() }
+        if (changed.isEmpty()) return
+        changed.keys.forEach { progressAt[it] = System.currentTimeMillis() }
+        progress = progress + changed
+    }
     var serverFocus by mutableStateOf("")       // phim được mở thẳng hộp thoại ở màn Server app
 
     /** Job của phim 0001: chỉ hiện trong mục 0001, không thông báo. */
@@ -105,7 +121,7 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
 
     fun open(screen: Screen) { stack.add(screen) }
     fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else tab = 0 }
-    fun logout() { api.logout(); onLogout() }
+    fun logout() { api.logout(); Cache.clear(); onLogout() }
 
     fun film(job: Job) = films.firstOrNull { it.id == job.title || it.title == job.title || (job.videoId.isNotEmpty() && it.id == job.videoId) }
 
@@ -117,17 +133,17 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
                 val siteList = async { runCatching { api.get("/api/sites") } }
                 val pk = async { runCatching { api.get("/api/pikpak") } }
                 val draftList = async { runCatching { draftIds(api) } }
-                val results = listOf(library.await(), jobList.await(), siteList.await(), pk.await())
-                results.firstNotNullOfOrNull { it.exceptionOrNull() as? Unauthorized }?.let { throw it }
                 library.await().onSuccess { o ->
-                    films = withContext(Dispatchers.Default) { o.optJSONObject("videos").entries().map { (id, v) -> parseFilm(id, v) }.sortedByDescending { it.addedAt } }
+                    films = withContext(Dispatchers.Default) { parseLibrary(o).also { Cache.library(o) } }
                     loaded = true
                     rememberNames(api.store, films)
                 }
                 draftList.await().onSuccess { drafts = it }
                 jobList.await().onSuccess { a -> jobs = withContext(Dispatchers.Default) { link(a.objects().map { parseJob(it).cached(api.store) }, drafts) } }
-                siteList.await().onSuccess { sites = it.optJSONArray("sites").objects().map(::parseSite).sortedByDescending { s -> s.site } }
+                siteList.await().onSuccess { sites = parseSites(it); Cache.write("sites", it) }
                 pk.await().onSuccess { accounts = it.optJSONArray("accounts").objects().map { a -> PikPak(a.text("id"), a.text("label"), a.text("hint"), a.text("exp")) } }
+                val results = listOf(library.await(), jobList.await(), siteList.await(), pk.await())
+                results.firstNotNullOfOrNull { it.exceptionOrNull() as? Unauthorized }?.let { throw it }
                 settlePending()
                 checkResults()
                 error = results.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { if (it is CancellationException) throw it else it.message ?: "Không tải được" } ?: ""
@@ -141,11 +157,7 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
         val ids = jobs.filter { it.state == "run" }.map { it.videoId }.filter { it.isNotEmpty() }.take(40)
         if (ids.isEmpty()) return
         runCatching { api.get("/api/magnet/progress?ids=" + ids.joinToString(",")) }
-            .onSuccess {
-                val next = it.entries().toMap()
-                // JSONObject không so sánh được: chỉ gán khi nội dung đổi để thẻ không vẽ lại vô ích
-                if (next.toString() != progress.toString()) progress = next
-            }
+            .onSuccess { applyProgress(it.entries().toMap()) }
     }
 
     /** Chạy một thao tác ghi, báo kết quả rồi tải lại. */
@@ -169,3 +181,6 @@ class AppState(val api: Api, private val scope: CoroutineScope, private val onLo
         }
     }
 }
+
+
+fun CoroutineScope.launchProgress(state: AppState, next: Map<String, JSONObject>) { launch { state.applyProgress(next) } }

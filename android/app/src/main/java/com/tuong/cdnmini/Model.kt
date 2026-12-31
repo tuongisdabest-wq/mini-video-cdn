@@ -44,7 +44,7 @@ fun parseFilm(id: String, v: JSONObject): Film {
     val g = v.optJSONObject("group")
     val t = v.optJSONObject("tmdb")
     return Film(
-        id = id, title = v.text("title").ifEmpty { id }, category = v.text("category").ifEmpty { "normal" },
+        id = id, title = pretty(v.text("title").ifEmpty { id }), category = v.text("category").ifEmpty { "normal" },
         duration = v.optDouble("duration", 0.0), renditions = v.optJSONArray("renditions").strings(),
         bytes = v.optLong("bytes"), thumb = v.text("thumb"), master = v.text("master"), site = v.optInt("site"),
         group = g?.let { Group(it.text("id"), it.text("name"), it.text("type")) },
@@ -106,3 +106,6 @@ fun slug(s: String) = Normalizer.normalize(s.lowercase().replace('đ', 'd'), Nor
     .replace(Regex("[\\u0300-\\u036f]"), "").replace(Regex("[^a-z0-9]+"), "-").trim('-').take(55).trimEnd('-')
 
 val episodeOrder: Comparator<Film> = compareBy<Film>({ it.season }, { it.episode }).thenBy { it.title }
+
+/** Link Drive không có tên file thì đừng hiện nguyên "uc?id=…". */
+fun pretty(title: String) = if (title.startsWith("uc?")) "Video Drive chưa đặt tên" else title

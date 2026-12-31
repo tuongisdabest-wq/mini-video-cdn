@@ -1,5 +1,12 @@
 package com.tuong.cdnmini
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.CornerRadius
@@ -118,11 +125,25 @@ fun Field(value: String, onChange: (String) -> Unit, label: String, modifier: Mo
 
 @Composable
 fun Confirm(text: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss, text = { Text(text) },
-        confirmButton = { TextButton({ onDismiss(); onConfirm() }) { Text("Đồng ý") } },
-        dismissButton = { TextButton(onDismiss) { Text("Thôi") } },
-    )
+    // hỏi xác nhận trên đảo: thẻ đen nảy ra từ đỉnh màn hình
+    val grow = remember { Animatable(0.4f) }
+    LaunchedEffect(Unit) { grow.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 380f)) }
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss)) {
+            Column(
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(12.dp).fillMaxWidth()
+                    .graphicsLayer { scaleX = grow.value; scaleY = grow.value; transformOrigin = TransformOrigin(0.5f, 0f) }
+                    .clip(RoundedCornerShape(30.dp)).background(Color.Black)
+                    .clickable(remember { MutableInteractionSource() }, null) {}.padding(18.dp),
+            ) {
+                Text(text, color = Color.White, fontSize = 14.sp, maxLines = 12)
+                Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button({ onDismiss() }, Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF222A3B), contentColor = Color.White)) { Text("Thôi") }
+                    Button({ onDismiss(); onConfirm() }, Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5484D), contentColor = Color.White)) { Text("Đồng ý") }
+                }
+            }
+        }
+    }
 }
 
 @Composable
