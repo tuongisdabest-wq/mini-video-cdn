@@ -11,6 +11,7 @@ import meta
 import pagesdeploy
 import registry
 from fastcut import Unsuitable, check
+import preview
 from hls import AUDIO_KBPS, LIMIT, MUX_AUDIO, SEG_TRY, BadInput, duration_of, main_video, pick_seg, tracks
 from transcode import cap_kbps, pick, probe
 from smartroute import video_mbps
@@ -446,6 +447,7 @@ def pack(video_id, version, work, out):
     meta = json.loads((work / "meta.json").read_text())
     meta.update(id=video_id, version=version)
     (work / "meta.json").write_text(json.dumps(meta))
+    preview.add(video_id, work / "hls")   # chỉ phim 0001; phải trước khi đếm file
     real = [p for p in (work / "hls").rglob("*") if p.is_file()]
     est = work / "estimate.json"
     if est.exists():   # thay ước tính bằng số THẬT (đếm trên cây HLS trước khi đóng gói)

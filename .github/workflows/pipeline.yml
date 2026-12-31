@@ -90,6 +90,7 @@ env:
   ON_REENCODE: ${{ inputs.on_reencode }}
   TITLE: ${{ inputs.source_urls == '' && inputs.title || '' }}
   CATEGORY: ${{ inputs.category }}
+  HLS_SEG: ${{ inputs.category == 'sensitive' && '2' || '' }}   # 0001: mảnh 2 giây để tua nhanh (copy chỉ cắt được ở keyframe sẵn có)
   ALBUM: ${{ inputs.album }}
   SITE_JOB: ${{ inputs.action != 'relabel' && inputs.action != 'backfill' }}
   MODE: ${{ inputs.mode }}

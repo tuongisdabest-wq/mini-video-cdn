@@ -59,6 +59,7 @@ function play() {
   const url = $('url').value.trim();
   if (!url) return;
   if (hls) hls.destroy();
+  blurStop();
   hls = null; m = reset(); $('segs').textContent = ''; log('play', url); show();
   $('quality').hidden = true; $('quality').replaceChildren(); $('now').textContent = '';
   if (window.Hls && Hls.isSupported()) {
@@ -96,6 +97,66 @@ const swBox = document.createElement('div'), swOn = document.createElement('inpu
 swOn.type = 'checkbox'; swOn.checked = true; swLabel.append(swOn, ' Tải xa thêm ');
 for (const n of [1, 3, 5]) swMin.add(new Option(n + ' phút', n * 60, n === 5, n === 5));
 swClear.textContent = 'Xoá cache'; swBox.append(swLabel, swMin, ' ', swClear, ' ', swInfo); video.after(swBox);
+// Bản mờ (chỉ phim 0001): giữ trong RAM, hiện đè lên hình khi đang tua; chừa thanh điều khiển ở đáy
+const frame = document.createElement('div'), blurView = document.createElement('video');
+frame.style.position = 'relative'; video.before(frame); frame.append(video, blurView);
+blurView.muted = true; blurView.playsInline = true; blurView.disableRemotePlayback = true;
+blurView.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;visibility:hidden;object-fit:contain;background:#000;clip-path:inset(0 0 72px 0)';
+let blur = null;
+function blurStop() {
+  if (blur) { blur.stop = true; URL.revokeObjectURL(blurView.src); }
+  blur = null; blurView.removeAttribute('src'); blurView.load(); blurView.style.visibility = 'hidden';
+}
+async function blurStart(master) {
+  const MS = window.ManagedMediaSource || window.MediaSource;
+  if (!MS) return;
+  const me = blur = {stop: false, todo: []}, base = new URL('preview/index.m3u8', master);
+  const get = async name => { const r = await fetch(new URL(name, base)); if (!r.ok) throw new Error('HTTP ' + r.status); return r; };
+  const text = await (await get('index.m3u8')).text();   // phim cũ chưa có bản mờ: 404, bỏ qua
+  const map = text.match(/#EXT-X-MAP:URI="([^"]+)"/)[1], list = [];
+  let t = 0, d = 0;
+  for (const line of text.split('\n').map(l => l.trim())) {
+    if (line.startsWith('#EXTINF:')) d = parseFloat(line.slice(8));
+    else if (line && !line.startsWith('#')) { list.push({name: line, n: list.length, a: t, b: t + d}); t += d; }
+  }
+  const init = new Uint8Array(await (await get(map)).arrayBuffer());
+  let i = 0;
+  while (i < init.length && !(init[i] === 97 && init[i + 1] === 118 && init[i + 2] === 99 && init[i + 3] === 67)) i++;   // hộp avcC
+  const codec = [...init.slice(i + 5, i + 8)].map(x => x.toString(16).padStart(2, '0')).join('');
+  if (me.stop) return;
+  const ms = new MS();
+  blurView.src = URL.createObjectURL(ms);
+  await new Promise(ok => ms.addEventListener('sourceopen', ok, {once: true}));
+  if (me.stop) return;
+  const buf = ms.addSourceBuffer(`video/mp4; codecs="avc1.${codec}"`);
+  ms.duration = t;
+  let chain = Promise.resolve();
+  const put = data => (chain = chain.then(() => new Promise((ok, no) => {
+    if (me.stop) return ok();
+    buf.addEventListener('updateend', ok, {once: true});
+    try { buf.appendBuffer(data); } catch (e) { me.stop = true; no(e); }   // hết bộ nhớ đệm: giữ phần đã có
+  })));
+  await put(init);
+  me.todo = [...list.filter(x => x.n % 8 === 0), ...list.filter(x => x.n % 8)];   // rải thưa khắp phim trước
+  const worker = async () => {
+    let fails = 0;
+    while (!me.stop && me.todo.length && fails < 5) {
+      const x = me.todo.shift();
+      try { await put(await (await get(x.name)).arrayBuffer()); fails = 0; }
+      catch { fails++; me.todo.push(x); await new Promise(ok => setTimeout(ok, 1000)); }
+    }
+  };
+  for (let k = 0; k < 6; k++) worker();
+}
+video.addEventListener('seeking', () => {
+  if (!blur) return;
+  const at = video.currentTime;
+  blur.todo.sort((x, y) => (at < x.a - 8 || at >= x.b + 8) - (at < y.a - 8 || at >= y.b + 8));
+  blurView.style.width = video.offsetWidth + 'px'; blurView.style.height = video.offsetHeight + 'px';
+  blurView.currentTime = at;
+});
+blurView.addEventListener('seeked', () => { if (video.seeking) blurView.style.visibility = 'visible'; });
+video.addEventListener('seeked', () => { blurView.style.visibility = 'hidden'; });
 const send = msg => navigator.serviceWorker?.controller?.postMessage(msg);
 const tune = () => send({on: swOn.checked, secs: swMin.value * Math.max(1, video.playbackRate)});
 if (navigator.serviceWorker) {
@@ -193,6 +254,7 @@ const groupOf = id => groups().find(g => g.items.some(v => v.id === id));
 function start(v) {
   current = v.id; $('title').textContent = v.title || v.id; $('url').value = new URL(v.master, location.href).href;
   play(); draw(); scrollTo({top: 0, behavior: 'smooth'});
+  if (v.category === 'sensitive') blurStart(new URL(v.master, location.href)).catch(() => {});
 }
 function item(v, title, sub, onclick) {
   const row = el('button', 'row'), thumb = el(v.thumb || v.sthumb ? 'img' : 'span', 'th'), text = el('span', 'grow');
@@ -254,7 +316,7 @@ $('back').onclick = () => { open = ''; draw(); };
 for (const b of $('cats').children) b.onclick = async () => {
   const c = b.dataset.c;
   if (c === 'sensitive' && !(await unlock())) return;
-  if (c !== 'sensitive') secret = [];
+  if (c !== 'sensitive') { secret = []; blurStop(); }
   cat = c; open = ''; seg($('cats'), b); draw();
 };
 $('play').onclick = play; $('probe').onclick = probe; $('reload').onclick = async () => { await load(); if (cat === 'sensitive') { try { await loadSecret(); } catch { /* giữ danh sách cũ */ } draw(); } };

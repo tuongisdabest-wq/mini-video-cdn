@@ -8,7 +8,7 @@ from pathlib import Path
 from hls import (AUDIO_KBPS, BadInput, Unsuitable, check, describe, finalize, hls_run, main_video, probe,  # noqa: F401
                  tracks, duration_of, fps_of, SEG_TRY)
 
-SEG = 6  # giây
+SEG = int(os.environ.get("HLS_SEG") or 6)  # giây
 MAX_SIDE = 1080   # trần cố định theo cạnh ngắn; nguồn nhỏ hơn giữ nguyên cỡ gốc, không upscale
 CAP_MBPS = 16.0   # ngưỡng copy: hình nặng hơn mức này mới mã hóa lại
 CRF = 21
