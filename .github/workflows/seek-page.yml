@@ -1,0 +1,36 @@
+name: seek-page
+# Đăng trang thử tua lên một dự án Pages RIÊNG (thu-tua-012c). Không đụng dự án phim.
+on:
+  push:
+    branches: [claude/seek-test]
+    paths: [seektest/web/**, seektest/make.sh, .github/workflows/seek-page.yml]
+permissions:
+  contents: read
+env:
+  TEST_PROJECT: thu-tua-012c
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cài công cụ
+        run: |
+          command -v ffmpeg || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+          npm install --no-save --no-package-lock hls.js@1.6
+      - name: Tạo video giả và trang
+        run: |
+          bash seektest/make.sh "$RUNNER_TEMP/site"
+          cp seektest/web/index.html node_modules/hls.js/dist/hls.min.js "$RUNNER_TEMP/site/"
+      - name: Đăng lên dự án thử
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if ! OUT=$(npx --yes wrangler@4 pages project create "$TEST_PROJECT" --production-branch=main 2>&1); then
+            echo "$OUT"; grep -qi "already exists" <<<"$OUT"
+          fi
+          npx --yes wrangler@4 pages deploy "$RUNNER_TEMP/site" --project-name="$TEST_PROJECT" --branch=main
+          SUB=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$TEST_PROJECT" | jq -r .result.subdomain)
+          echo "::notice title=Trang thu::https://$SUB"

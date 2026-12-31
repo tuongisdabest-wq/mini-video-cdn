@@ -3,6 +3,7 @@ name: seek-test
 on:
   push:
     branches: [claude/seek-test]
+    paths: [seektest/run.mjs, seektest/index.html, .github/workflows/seek-test.yml]
 permissions:
   contents: read
 jobs:
