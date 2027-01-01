@@ -1,0 +1,23 @@
+name: Quet am thanh
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pip install -q "tensorflow-cpu==2.16.*" "tensorflow-hub==0.16.*" "setuptools<70"
+      - name: Quet
+        env:
+          AUDIO_URL: ${{ secrets.AUDIO_URL }}   # link nam trong Secret, khong hien tren trang chay
+        run: python audio-scan/scan.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ket-qua
+          path: out/
+          retention-days: 1
