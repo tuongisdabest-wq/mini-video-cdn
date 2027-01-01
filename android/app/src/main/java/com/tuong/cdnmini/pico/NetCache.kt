@@ -10,6 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -21,12 +24,18 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import java.io.InterruptedIOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.io.File
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -157,11 +166,150 @@ object NetCache {
         @Volatile var frac = 0f
         @Volatile var writer: CacheWriter? = null
         @Volatile var stopped = false
+        val done = CountDownLatch(1)   // mở khi lượt tải đã nhả khoá cache
         var job: Job? = null
         fun stop() {
             stopped = true
             writer?.cancel()
             job?.cancel()
+        }
+    }
+
+    /** Các lượt tải nền đang chạy, để trình phát tiếp quản thay vì tải trùng. */
+    private val inflight = ConcurrentHashMap<String, Dl>()
+    /** Các mảnh trình phát đang tự đọc: tải nền không đụng vào. */
+    private val playerOpen: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Một client cho cả app: sang phim khác vẫn dùng lại kết nối, không bắt tay TLS lại. */
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun upstream(ctx: Context): DataSource.Factory =
+        DefaultDataSource.Factory(ctx.applicationContext, OkHttpDataSource.Factory(client).setUserAgent(VLC_UA))
+
+    /** Nguồn dữ liệu cho trình phát: đọc qua cache, và giành lại mảnh đang được tải nền. */
+    fun playerFactory(ctx: Context, upstream: DataSource.Factory): DataSource.Factory {
+        val cached = factory(ctx, upstream)
+        return DataSource.Factory { Handoff(cached.createDataSource()) }
+    }
+
+    /**
+     * Mảnh đang tải nền mà trình phát cần: gần xong thì chờ nốt, chưa thì dừng lượt nền.
+     * Phần đã tải được ghi vào cache, trình phát đọc từ đĩa rồi tải tiếp phần còn lại.
+     */
+    private fun takeOver(url: String) {
+        val d = inflight[url] ?: return
+        try {
+            if (d.frac >= 0.75f && d.done.await(1_500, TimeUnit.MILLISECONDS)) return
+            d.stop()
+            d.done.await(800, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            throw InterruptedIOException()
+        }
+    }
+
+    private class Handoff(private val inner: DataSource) : DataSource {
+        private var key: String? = null
+        override fun addTransferListener(transferListener: TransferListener) = inner.addTransferListener(transferListener)
+        override fun open(dataSpec: DataSpec): Long {
+            val url = dataSpec.uri.toString()
+            if (!url.substringBefore('?').endsWith(".m3u8")) {
+                key = url
+                playerOpen.add(url)
+                takeOver(url)
+            }
+            return inner.open(dataSpec)
+        }
+        override fun read(buffer: ByteArray, offset: Int, length: Int) = inner.read(buffer, offset, length)
+        override fun getUri() = inner.uri
+        override fun getResponseHeaders() = inner.responseHeaders
+        override fun close() {
+            try {
+                inner.close()
+            } finally {
+                key?.let { playerOpen.remove(it) }
+                key = null
+            }
+        }
+    }
+
+    /** Một lượt ghi vào cache, đăng ký trong [inflight]; tốc độ được tính chung vào bộ đo băng thông. */
+    private fun CoroutineScope.download(ctx: Context, source: CacheDataSource.Factory, d: Dl, onBytes: (Long) -> Unit = {}, onEnd: (Boolean) -> Unit = {}) {
+        val input = source.createDataSource()
+        DefaultBandwidthMeter.getSingletonInstance(ctx).transferListener?.let(input::addTransferListener)
+        val w = CacheWriter(
+            input,
+            DataSpec(Uri.parse(d.url)),
+            null,
+            CacheWriter.ProgressListener { requestLength, bytesCached, newBytes ->
+                onBytes(newBytes)
+                if (requestLength > 0) d.frac = bytesCached.toFloat() / requestLength
+            },
+        )
+        d.writer = w
+        inflight[d.url] = d
+        d.job = launch(Dispatchers.IO) {
+            try {
+                if (!d.stopped) w.cache()
+                onEnd(true)
+            } catch (_: Exception) {
+                if (!d.stopped) onEnd(false)
+            }
+        }.also { job ->
+            job.invokeOnCompletion {
+                inflight.remove(d.url, d)
+                d.done.countDown()
+            }
+        }
+    }
+
+    /**
+     * Làm nóng trước khi bấm Phát: tải sẵn init và 3 mảnh đầu tính từ chỗ đang xem dở.
+     * Rời trang thì dừng; phần đã tải vẫn dùng được.
+     */
+    suspend fun warm(ctx: Context, url: String, upstream: DataSource.Factory, fromMs: Long) {
+        loadOpts(ctx)
+        if (wifiOnly && ctx.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered) return
+        touch(ctx, url)
+        val bps = DefaultBandwidthMeter.getSingletonInstance(ctx).bitrateEstimate.toDouble()
+        val urls = try {
+            withContext(Dispatchers.IO) {
+                val variants = loadVariants(url)
+                val pick = variants.firstOrNull { it.h == manual }
+                    ?: variants.filter { it.bw * 1.3 <= bps }.maxByOrNull { it.h * 1_000_000_000L + it.bw }
+                    ?: variants.minByOrNull { it.bw }
+                    ?: return@withContext emptyList()
+                val segs = loadSegments(pick.url)
+                val init = lines(pick.url).firstOrNull { it.startsWith("#EXT-X-MAP:") }
+                    ?.substringAfter("URI=\"", "")?.substringBefore('"')?.takeIf { it.isNotEmpty() }
+                    ?.let { resolve(pick.url, it) }
+                val from = maxOf(0, segs.indexOfLast { it.at <= fromMs })
+                listOfNotNull(init) + segs.drop(from).take(3).map { it.url }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+        val source = factory(ctx, upstream)
+        val cache = get(ctx)
+        for (u in urls) {
+            if (u in playerOpen || u in inflight || full(cache, u)) continue
+            val d = Dl(-1, u)
+            coroutineScope {
+                download(ctx, source, d)
+                try {
+                    d.job?.join()
+                } finally {
+                    d.stop()
+                }
+            }
         }
     }
 
@@ -225,7 +373,8 @@ object NetCache {
      * Chạy trên luồng chính suốt lúc phát; tự huỷ khi thoát trình phát.
      * - Tải trước 3 phút (5 phút nếu mạng từ 15 Mbps và không tính phí), nhân theo tốc độ phát.
  * - Chế độ Tự động, mạng không tính phí và đủ chỗ: tải cả phim (mọi phim), 3 luồng.
- * - 0001 dưới 20 phút: khi tải cả phim thì 5 luồng, không tạm dừng.
+ * - 0001 dưới 20 phút: khi tải cả phim thì 0/2/5 luồng tuỳ lượng đệm, không tạm dừng.
+     * - Không bao giờ tải trùng mảnh trình phát đang đọc (xem takeOver).
  * - Còn lại tối đa 2 luồng; vừa tua thì chỉ 1 luồng cho đến khi có đệm.
  * - Tua: huỷ ngay các đoạn ngoài cửa sổ mới (trừ đoạn đã tải trên 70%).
      * - Bộ đệm của trình phát dưới 12 giây thì tạm dừng tải nền (và huỷ phần xa), trên 20 giây mới chạy lại.
@@ -252,6 +401,7 @@ object NetCache {
             var lastAt = SystemClock.elapsedRealtime()
             var rate = 0.0
             var complete = false
+            val sizes = HashMap<String, Long>()   // cỡ mảnh đã xong, chỉ hỏi cache một lần
             progress = null
             // 0001 dưới 20 phút: tải cả phim dồn dập hơn
             fun short() = fast && player.duration in 1 until 20 * 60_000L
@@ -264,10 +414,16 @@ object NetCache {
                 ) {
                     if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                         seekAt = SystemClock.elapsedRealtime()
-                        // 0001: dừng tải nền ngay, dồn mạng cho chỗ vừa tua tới (không chờ vòng lặp 0,5 giây)
+                        // 0001: dừng ngay các lượt nằm xa chỗ vừa tua tới; lượt còn dùng được thì giữ (tua ±10 giây không mất công)
                         if (fast) {
-                            active.values.forEach { it.stop() }
-                            active.clear()
+                            val t = newPosition.positionMs
+                            active.values.toList().forEach { d ->
+                                val at = segs.getOrNull(d.idx)?.at ?: -1L
+                                if (at < t - 2_000 || at > t + 12_000) {
+                                    d.stop()
+                                    active.remove(d.url)
+                                }
+                            }
                         }
                     }
                 }
@@ -276,25 +432,10 @@ object NetCache {
 
             fun begin(idx: Int, s: Seg) {
                 val d = Dl(idx, s.url)
-                val w = CacheWriter(
-                    source.createDataSource(),
-                    DataSpec(Uri.parse(s.url)),
-                    null,
-                    CacheWriter.ProgressListener { requestLength, bytesCached, newBytes ->
-                        got.addAndGet(newBytes)
-                        if (requestLength > 0) d.frac = bytesCached.toFloat() / requestLength
-                    },
-                )
-                d.writer = w
-                d.job = launch(Dispatchers.IO) {
-                    try {
-                        w.cache()
-                        done.add(s.url)
-                    } catch (_: Exception) {
-                        if (!d.stopped) failAt[s.url] = SystemClock.elapsedRealtime()
-                    }
-                }
                 active[s.url] = d
+                download(ctx, source, d, onBytes = { got.addAndGet(it) }) { ok ->
+                    if (ok) done.add(s.url) else failAt[s.url] = SystemClock.elapsedRealtime()
+                }
             }
 
             try {
@@ -400,7 +541,9 @@ object NetCache {
                         if (s.url in done) {
                             doneCount++
                             doneDur += s.dur
-                            doneBytes += maxOf(0L, ContentMetadata.getContentLength(cache.getContentMetadata(s.url)))
+                            doneBytes += sizes[s.url]
+                                ?: ContentMetadata.getContentLength(cache.getContentMetadata(s.url))
+                                    .coerceAtLeast(0L).also { if (it > 0) sizes[s.url] = it }
                         }
                     }
                     complete = doneCount == segs.size
@@ -451,8 +594,9 @@ object NetCache {
                     }
 
                     if (allowed && !paused && (all || lastIdx >= firstIdx) && limit >= 100_000_000L) {
+                        // 0001 ngắn: số luồng theo lượng đệm. Sắp cạn thì nhường hết mạng cho mảnh đang phát.
                         val max = if (rush) {
-                            if (now - seekAt < 3_000 && buffered < 4_000) 2 else 5
+                            if (buffered < 2_000 && player.isLoading) 0 else if (buffered < 8_000) 2 else 5
                         } else if (now - seekAt < 6_000 && buffered < 15_000) 1 else if (all) 3 else 2
                         // trước hết từ chỗ đang xem tới cuối; tải cả phim thì sau đó lùi dần về đầu
                         val order = (firstIdx..lastIdx).toList() + if (all) (firstIdx - 1 downTo 0).toList() else emptyList()
@@ -461,7 +605,7 @@ object NetCache {
                             if (left <= 0) break
                             val s = segs[i]
                             val failed = failAt[s.url]?.let { now - it < 5_000 } == true
-                            if (s.url !in done && s.url !in active && !failed) {
+                            if (s.url !in done && s.url !in active && s.url !in playerOpen && !failed) {
                                 if (full(cache, s.url)) {
                                     done.add(s.url)
                                 } else {
@@ -471,7 +615,7 @@ object NetCache {
                             }
                         }
                     }
-                    delay(if (rush) 100 else 500)
+                    delay(if (rush) 150 else 500)
                 }
             } finally {
                 levels = emptyList()

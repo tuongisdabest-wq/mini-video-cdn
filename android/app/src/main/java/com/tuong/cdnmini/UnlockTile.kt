@@ -6,7 +6,7 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
-/** Ô cài đặt nhanh: chỉ mở khoá khi app đang hiện sẵn, không tự mở app. */
+/** Ô cài đặt nhanh "Máy tính": bấm để mở 0001, bấm lần nữa để khoá. Chỉ tác dụng khi app đang hiện, không tự mở app. */
 class UnlockTile : TileService() {
     override fun onStartListening() {
         qsTile?.apply { state = Tile.STATE_INACTIVE; updateTile() }
@@ -15,7 +15,7 @@ class UnlockTile : TileService() {
     @Suppress("DEPRECATION", "StartActivityAndCollapseDeprecated")
     override fun onClick() {
         if (isLocked || !Lock.visible) return
-        if (!Lock.open) Lock.unlocking = true
+        if (Lock.open) Lock.close() else Lock.unlocking = true
         // app đang hiện nên lệnh này chỉ để đóng bảng cài đặt nhanh
         val i = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)

@@ -29,7 +29,7 @@ class Torrent(val key: String, val src: String, val name: String, val files: Lis
     var series by mutableStateOf(false)
     var title by mutableStateOf("")
     var seriesName by mutableStateOf("")
-    var category by mutableStateOf("normal")
+    var category by mutableStateOf(if (Lock.open) "sensitive" else "normal")
 
     init {
         videos.forEach { episodes[it.i] = pathEpisode(it.path) }
@@ -46,7 +46,8 @@ class Torrent(val key: String, val src: String, val name: String, val files: Lis
 class Scan(val req: String, val urls: List<String>) { val got = HashSet<Int>() }
 
 /** Giữ lại khi rời màn Thêm phim; mã lần quét được lưu để mở lại app vẫn lấy được kết quả. */
-class MagnetState(context: Context) {
+class MagnetState(context: Context, private val secret: Boolean = false) {
+    // bản dùng trong 0001 giữ riêng và chỉ nằm trong RAM, không ghi link xuống máy
     private val prefs = context.getSharedPreferences("magnet", Context.MODE_PRIVATE)
     var bitrate by mutableStateOf("")
     var codec by mutableStateOf("h264")
@@ -56,11 +57,13 @@ class MagnetState(context: Context) {
 
     init {
         runCatching {
-            JSONArray(prefs.getString("scans", "[]")).objects().forEach { scans.add(Scan(it.text("req"), it.optJSONArray("urls").strings())) }
+            JSONArray(if (secret) "[]" else prefs.getString("scans", "[]")).objects().forEach { scans.add(Scan(it.text("req"), it.optJSONArray("urls").strings())) }
         }
     }
 
-    fun save() = prefs.edit().putString("scans", arr(scans.map { obj("req" to it.req, "urls" to arr(it.urls)) }).toString()).apply()
+    fun save() {
+        if (!secret) prefs.edit().putString("scans", arr(scans.map { obj("req" to it.req, "urls" to arr(it.urls)) }).toString()).apply()
+    }
     fun add(scan: Scan) { scans.add(scan); save() }
     fun clear() { scans.clear(); torrents.clear(); save() }
 

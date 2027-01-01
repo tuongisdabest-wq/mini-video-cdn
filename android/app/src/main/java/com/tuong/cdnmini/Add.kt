@@ -35,7 +35,7 @@ fun AddScreen(state: AppState, m: MagnetState) {
     var text by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var season by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("normal") }
+    var category by remember { mutableStateOf(if (Lock.open) "sensitive" else "normal") }
     var mode by remember { mutableStateOf("auto") }
     var noSubs by remember { mutableStateOf(false) }
     var pikpak by remember { mutableStateOf("") }

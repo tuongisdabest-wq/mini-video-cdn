@@ -32,7 +32,7 @@ fun episodeName(f: Film) = if (f.group?.type == "series") "S${f.season} · Tập
 @Composable
 fun Library(state: AppState, site: Int = 0) {
     var query by rememberSaveable { mutableStateOf("") }
-    var category by rememberSaveable { mutableStateOf(state.filmFilter.takeIf { it in CATEGORIES } ?: "") }
+    var category by rememberSaveable { mutableStateOf(if (Lock.open) "sensitive" else state.filmFilter.takeIf { it in CATEGORIES } ?: "") }
     var section by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf("new") }
     var group by rememberSaveable { mutableStateOf("") }
@@ -69,7 +69,7 @@ fun Library(state: AppState, site: Int = 0) {
 
     Page(current?.name ?: if (site > 0) state.sites.firstOrNull { it.site == site }?.project ?: "Kho" else "Tất cả phim", onBack = { if (group.isNotEmpty()) group = "" else state.back() }) {
         Field(query, { query = it }, "Tìm theo tên hoặc mã")
-        Chips(LinkedHashMap(mapOf("" to "Tất cả") + categories()), category) {
+        if (!Lock.open) Chips(LinkedHashMap(mapOf("" to "Tất cả") + categories()), category) {
             selected.clear()
             category = it
         }

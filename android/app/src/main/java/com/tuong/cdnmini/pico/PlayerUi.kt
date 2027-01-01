@@ -98,10 +98,6 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -178,7 +174,7 @@ private val ratios = listOf(
 private val resizeNames = listOf("Vừa khung", "Lấp màn hình", "Giãn")
 private val speedList = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
-private const val VLC_UA = "VLC/3.0.21 LibVLC/3.0.21"
+internal const val VLC_UA = "VLC/3.0.21 LibVLC/3.0.21"
 
 /** Toàn màn hình: vuốt mép mới hiện thanh hệ thống. */
 private fun immerse(window: Window) {
@@ -210,17 +206,10 @@ fun PlayerScreen(state: AppState, startId: String) {
     val latestNext by rememberUpdatedState(next)
     var cdnUpstream by remember(url) { mutableStateOf<DataSource.Factory?>(null) }
     val player = remember(url) {
-        val client = OkHttpClient.Builder()
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build()
-        val http = OkHttpDataSource.Factory(client).setUserAgent(VLC_UA)
-        val net = DefaultDataSource.Factory(ctx, http)
+        val net = NetCache.upstream(ctx)
         NetCache.touch(ctx, url)
         cdnUpstream = net
-        newPlayer(ctx, NetCache.factory(ctx, net), local = false, cdn = true, fast = secret)
+        newPlayer(ctx, NetCache.playerFactory(ctx, net), local = false, cdn = true, fast = secret)
             .apply {
                 trackSelectionParameters = trackSelectionParameters.buildUpon()
                     .setPreferredTextLanguages("vi", "vie")

@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 
-/** Mục 0001 ẩn hoàn toàn. Chỉ hiện khi bấm ô cài đặt nhanh "Đồng bộ". */
+/** Mục 0001 ẩn hoàn toàn. Chỉ vào được bằng ô cài đặt nhanh "Máy tính". */
 object Lock {
     var open by mutableStateOf(false)
     var unlocking by mutableStateOf(false)   // đang chạy hoạt ảnh phá khoá

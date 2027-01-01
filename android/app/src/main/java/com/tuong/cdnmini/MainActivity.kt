@@ -179,6 +179,7 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
     val context = LocalContext.current
     val state = remember { AppState(api, scope, onLogout) }
     val magnet = remember { MagnetState(context.applicationContext) }
+    val vaultMagnet = remember { MagnetState(context.applicationContext, secret = true) }
     val lab = remember { LabState() }
     val snackbar = remember { SnackbarHostState() }
     val owner = LocalLifecycleOwner.current
@@ -196,9 +197,7 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
     }
     SecureWindow()
     LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { listenProgress(state) } }
-    LaunchedEffect(Lock.open) {   // mở khóa là vào thẳng mục 0001
-        if (Lock.open) { state.stack.clear(); state.tab = 1; state.filmFilter = "sensitive" }
-    }
+    LaunchedEffect(Lock.open) { if (!Lock.open) state.clearVault() }   // khoá lại là quên sạch chỗ đang xem
     val seen = remember { HashMap<Long, String>() }
     LaunchedEffect(state.jobs) {   // báo xong hoặc lỗi trên đảo
         state.jobs.forEach { job ->
@@ -209,17 +208,19 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
             }
         }
     }
-    BackHandler(state.stack.isNotEmpty() || state.tab != 0) { state.back() }
+    val vault = Lock.open
+    // ở gốc 0001 bấm Quay lại là khoá, về app chính
+    BackHandler(vault || state.stack.isNotEmpty() || state.tab != 0) {
+        if (vault && state.stack.isEmpty() && state.tab == 0) Lock.close() else state.back()
+    }
     val screen = state.stack.lastOrNull()
-    val pager = rememberPagerState(initialPage = state.tab) { 4 }
     val pages = rememberSaveableStateHolder()
-    LaunchedEffect(state.tab) { if (pager.targetPage != state.tab) pager.animateScrollToPage(state.tab) }
-    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.drop(1).collect { state.tab = it } }
-    val running = if (screen == null && Island.msg == null) state.jobs.firstOrNull { it.state == "run" && !state.hidden(it) } else null
+    val running = if (!vault && screen == null && Island.msg == null) state.jobs.firstOrNull { it.state == "run" && !state.hidden(it) } else null
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).padding(top = if (running != null) 34.dp else 0.dp).then(if (screen != null) Modifier.navigationBarsPadding().imePadding() else Modifier)) {
-                AnimatedContent(
+                // key: đổi khu là dựng lại, không để hoạt ảnh chuyển màn kéo nội dung 0001 sang app chính
+                key(vault) { AnimatedContent(
                     screen,
                     transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
                     label = "screen",
@@ -227,7 +228,10 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
                     Box(Modifier.fillMaxSize()) {
                         Locked(state, state.secret(target)) {
                             when (target) {
-                                null -> pages.SaveableStateProvider("tabs") {
+                                null -> if (vault) VaultRoot(state) else pages.SaveableStateProvider("tabs") {
+                                    val pager = rememberPagerState(initialPage = state.tab) { 4 }
+                                    LaunchedEffect(state.tab) { if (pager.targetPage != state.tab) pager.animateScrollToPage(state.tab) }
+                                    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.drop(1).collect { if (!Lock.open) state.tab = it } }
                                     HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 3) { page ->
                                         Box(Modifier.fillMaxSize()) {
                                             when (page) {
@@ -245,7 +249,7 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
                                 Screen.Server -> ServerTab(state)
                                 Screen.Tools -> ToolsScreen(state)
                                 is Screen.Play -> PlayerScreen(state, target.id)
-                                is Screen.Add -> AddScreen(state, magnet)
+                                is Screen.Add -> AddScreen(state, if (vault) vaultMagnet else magnet)
                                 is Screen.JobDetail -> JobScreen(state, target.id)
                                 is Screen.Subs -> SubsScreen(state, target.id)
                                 is Screen.Translate -> TranslateScreen(state, target.id)
@@ -258,9 +262,12 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
                             }
                         }
                     }
-                }
+                } }
             }
-            if (screen == null) BottomBar(state.tab, { state.tab = it }) { state.open(Screen.Add) }
+            if (screen == null) {
+                if (vault) VaultBar(state.tab, { state.tab = it }) { state.open(Screen.Add) }
+                else BottomBar(state.tab, { state.tab = it }) { state.open(Screen.Add) }
+            }
         }
         Column(Modifier.align(Alignment.TopCenter).statusBarsPadding()) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())

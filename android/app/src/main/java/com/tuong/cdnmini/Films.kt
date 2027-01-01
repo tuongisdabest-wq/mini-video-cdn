@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.tuong.cdnmini.pico.NetCache
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -61,7 +62,7 @@ fun Cover(state: AppState, film: Film, name: String, image: String, modifier: Mo
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PosterCard(state: AppState, entry: Entry, width: Dp = 108.dp, checked: Boolean? = null, onHold: (() -> Unit)? = null, onTick: () -> Unit = {}) {
+fun PosterCard(state: AppState, entry: Entry, width: Dp = 108.dp, checked: Boolean? = null, onHold: (() -> Unit)? = null, onTick: () -> Unit = {}) {
     val art = rememberArt(entry.cover)
     Column((if (width == Dp.Unspecified) Modifier.fillMaxWidth() else Modifier.width(width)).combinedClickable(
         onClick = { if (checked == null) state.open(Screen.Detail(entry.cover.id)) else onTick() }, onLongClick = onHold,
@@ -131,15 +132,12 @@ fun FilmsTab(state: AppState) {
     val context = LocalContext.current
     val watch = remember { Watch(context) }
     val filter = state.filmFilter
-    // chỉ lọc và gom lại khi thư viện hoặc bộ lọc đổi
-    val locked = filter == "sensitive" && !Lock.open
-    LaunchedEffect(locked) { if (locked) state.filmFilter = "" }
-    val films = remember(state.films, filter, locked) {
-        if (locked) emptyList() else state.films.filter {
-            when (filter) {
-                "sensitive" -> it.category == "sensitive"
-                "series" -> it.category != "sensitive" && it.group?.type == "series"
-                "" -> it.category != "sensitive"
+    // chỉ lọc và gom lại khi thư viện hoặc bộ lọc đổi; 0001 không bao giờ có ở đây
+    val films = remember(state.films, filter) {
+        state.films.filter {
+            it.category != "sensitive" && when (filter) {
+                "series" -> it.group?.type == "series"
+                "" -> true
                 else -> it.category == filter
             }
         }
@@ -151,7 +149,7 @@ fun FilmsTab(state: AppState) {
     val ticked = remember { mutableStateListOf<String>() }
     var confirm by remember { mutableStateOf(false) }
     // chỉ xóa đúng những gì đang thấy: đổi bộ lọc thì bỏ tick
-    LaunchedEffect(filter, Lock.open) { ticked.clear() }
+    LaunchedEffect(filter) { ticked.clear() }
     val chosen = all.filter { it.key in ticked }
     fun tick(key: String) { if (key in ticked) ticked.remove(key) else ticked.add(key) }
 
@@ -163,11 +161,9 @@ fun FilmsTab(state: AppState) {
         CircleButton(Icons.list, "Quản lý phim") { state.open(Screen.Manage()) }
     }) {
         val tabs = linkedMapOf("" to "Tất cả", "long" to "Phim dài", "series" to "Phim bộ", "normal" to "Thường")
-        if (Lock.open) tabs["sensitive"] = "0001"
         Chips(tabs, filter) { state.filmFilter = it }
-        if (filter == "sensitive" && !locked) OutlinedButton({ state.open(Screen.HiddenHistory) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Lịch sử tải 0001") }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
-            if (all.isEmpty() && !locked) item { Muted(if (state.loaded) "Chưa có phim nào ở mục này." else "Đang tải thư viện…", Modifier.padding(vertical = 20.dp)) }
+            if (all.isEmpty()) item { Muted(if (state.loaded) "Chưa có phim nào ở mục này." else "Đang tải thư viện…", Modifier.padding(vertical = 20.dp)) }
         if (continuing.isNotEmpty()) item {
             H2("Xem tiếp", Modifier.padding(top = 6.dp, bottom = 10.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -264,6 +260,11 @@ fun DetailScreen(state: AppState, id: String) {
     val watch = Watch(context)
     val episodes = film.group?.let { g -> state.films.filter { it.group?.id == g.id }.sortedWith(episodeOrder) } ?: emptyList()
     val target = if (episodes.isEmpty()) film else watch.next(episodes)
+    // 0001: đang đứng ở trang phim thì tải sẵn vài giây đầu, bấm Phát là có hình
+    if (state.secretFilm(target.id) && target.master.isNotEmpty()) LaunchedEffect(target.master) {
+        val from = watch.get(target.id)?.takeIf { it.started }?.position ?: 0L
+        NetCache.warm(context, target.master, NetCache.upstream(context), from)
+    }
     val art = rememberArt(film)
     val name = film.group?.name ?: displayName(film.title)
     var tmdb by remember { mutableStateOf(false) }

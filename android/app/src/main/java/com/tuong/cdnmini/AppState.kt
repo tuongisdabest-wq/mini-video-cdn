@@ -1,6 +1,7 @@
 package com.tuong.cdnmini
 
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,8 +42,16 @@ class AppState(val api: Api, val scope: CoroutineScope, private val onLogout: ()
     var error by mutableStateOf("")
     var message by mutableStateOf("")
     var busy by mutableStateOf(false)
-    var tab by mutableIntStateOf(0)
-    val stack = mutableStateListOf<Screen>()
+    // 0001 là một "app" riêng: ngăn xếp màn và tab của nó tách hẳn, app chính giữ nguyên chỗ đang đứng
+    private var mainTab by mutableIntStateOf(0)
+    private var vaultTab by mutableIntStateOf(0)
+    private val mainStack = mutableStateListOf<Screen>()
+    private val vaultStack = mutableStateListOf<Screen>()
+    var tab: Int
+        get() = if (Lock.open) vaultTab else mainTab
+        set(v) { if (Lock.open) vaultTab = v else mainTab = v }
+    val stack: SnapshotStateList<Screen> get() = if (Lock.open) vaultStack else mainStack
+    fun clearVault() { vaultStack.clear(); vaultTab = 0 }
     var filmFilter by mutableStateOf("")
     val progressAt = mutableStateMapOf<String, Long>()   // lúc nhận số gần nhất của mỗi video
 
