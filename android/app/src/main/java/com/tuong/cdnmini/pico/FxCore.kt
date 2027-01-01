@@ -38,10 +38,10 @@ class FxParams(
     val extreme: Boolean = false,
     /** Mức chỉnh sâu của người dùng, cộng thêm lên cấu hình của mức đang chọn. */
     val tune: FxTune = FxTune(),
-    /** Chế độ Sát tai (profile 1): độ nổi hơi thở, va chạm (0..1) và mức to (dB). */
+    /** Chế độ Sát tai (profile 1): độ nổi hơi thở, va chạm (0..1) và các nút chỉnh sâu. */
     val breath: Double = 0.6,
     val impact: Double = 0.6,
-    val gainDb: Double = 10.0,
+    val close: CloseTune = CloseTune(),
 )
 
 /**
@@ -414,7 +414,7 @@ class FxCore(private val fs: Double, private val channels: Int) {
         if (!p.on) return
         if ((p.profile == 1) != closeOn) { closeOn = p.profile == 1; close.reset() }
         if (closeOn) {
-            close.set(p.breath, p.impact, p.gainDb)
+            close.set(p.breath, p.impact, p.close)
             return
         }
         val plan = FxPlan.build(p)

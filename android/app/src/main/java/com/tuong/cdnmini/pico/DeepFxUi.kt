@@ -292,7 +292,7 @@ private fun DeepFxScreen(onClose: () -> Unit) {
                 ModeCard("Sát tai", I.mic, AudioFx.profile == 1) { touch(); AudioFx.setProfile(1) }
                 ModeCard("Cinema", I.film, AudioFx.profile == 2) { touch(); AudioFx.setProfile(2) }
             }
-            if (AudioFx.profile == 1) CloseSliders()
+            if (AudioFx.profile == 1) CloseDeepSliders { touch() }
             GroupLabel("Mức tăng cường (Natural, Cinema)")
             Seg(
                 listOf("Bình thường", "Cao"), AudioFx.level - 1,

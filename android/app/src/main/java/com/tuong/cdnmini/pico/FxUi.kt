@@ -293,7 +293,7 @@ fun FxIsland(inPlayer: Boolean, inPip: Boolean) {
     }
 }
 
-/** Hai thanh kéo của chế độ Sát tai. */
+/** Hai thanh kéo của chế độ Sát tai (bảng trong trình phát; chỉnh sâu ở [CloseDeepSliders]). */
 @Composable
 internal fun CloseSliders() {
     Column {
@@ -308,5 +308,46 @@ internal fun CloseSliders() {
         }
         line("Thở", AudioFx.breath) { AudioFx.changeBreath(it) }
         line("Va chạm", AudioFx.impact) { AudioFx.changeImpact(it) }
+    }
+}
+
+/** Toàn bộ nút chỉnh sâu của Sát tai, dùng ở màn Audio Enhancement. */
+@Composable
+internal fun CloseDeepSliders(touch: () -> Unit) {
+    val t = AudioFx.close
+    Column {
+        @Composable
+        fun line(name: String, shown: String, value: Double, min: Double, max: Double, change: (Double) -> Unit) {
+            Spacer(Modifier.height(12.dp))
+            Row {
+                T(name, 13, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                T(shown, 12, color = wa(0.55f))
+            }
+            PSlider(
+                frac = ((value - min) / (max - min)).toFloat(), modifier = Modifier.fillMaxWidth(),
+                onChange = { touch(); change(Math.round((min + it * (max - min)) * 2) / 2.0) },
+            )
+        }
+        line("Độ to", "${t.targetDb} dB", t.targetDb, -22.0, -12.0) { AudioFx.changeClose(AudioFx.close.copy(targetDb = it)) }
+        line("Bù tối đa", "${t.maxBoostDb} dB", t.maxBoostDb, 0.0, 15.0) { AudioFx.changeClose(AudioFx.close.copy(maxBoostDb = it)) }
+        CloseSliders()
+        line("Độ ấm", "+${t.warmthDb} dB", t.warmthDb, 0.0, 6.0) { AudioFx.changeClose(AudioFx.close.copy(warmthDb = it)) }
+        line("Độ rõ", "+${t.clarityDb} dB", t.clarityDb, 0.0, 6.0) { AudioFx.changeClose(AudioFx.close.copy(clarityDb = it)) }
+        Spacer(Modifier.height(12.dp))
+        Row {
+            T("Độ sát", 13, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            T("${(t.narrow * 100).toInt()}%", 12, color = wa(0.55f))
+        }
+        PSlider(
+            frac = t.narrow.toFloat(), modifier = Modifier.fillMaxWidth(),
+            onChange = { touch(); AudioFx.changeClose(AudioFx.close.copy(narrow = it.toDouble())) },
+        )
+        Spacer(Modifier.height(12.dp))
+        T("Giảm chói chữ s", 13, FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Seg(listOf("Nhẹ", "Vừa", "Mạnh"), t.deEss, { touch(); AudioFx.changeClose(AudioFx.close.copy(deEss = it)) }, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+        Seg(listOf("Về mặc định"), -1, { touch(); AudioFx.resetClose() }, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
     }
 }

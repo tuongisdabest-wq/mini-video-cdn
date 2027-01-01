@@ -6,15 +6,31 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.tanh
 
 /*
  * Lõi DSP của chế độ "Sát tai": giọng nghe sát tai, to rõ; nổi hơi thở và tiếng va chạm.
  * Kotlin thuần. Đây là EQ + nén + nhấn transient, KHÔNG tách giọng khỏi nhạc nền.
  *
  * Chuỗi: Mid/Side (thu hẹp Side) -> EQ gần tai -> nén đoạn to -> nâng hơi thở -> va chạm (lớp "chát" + lớp "bịch")
- *        -> một tầng âm lượng -> limiter nhìn trước 3 ms.
+ *        -> tự bù độ to (đo thân âm, nhắm mức đích) -> limiter nhìn trước 3 ms.
  * Transient được cộng SAU bộ nén nên không bị ép bẹp.
  */
+/** Các nút chỉnh sâu của Sát tai. */
+data class CloseTune(
+    val targetDb: Double = -15.0,   // mức to đích (RMS dBFS): -22..-12
+    val maxBoostDb: Double = 14.0,  // bù tối đa: 0..15
+    val warmthDb: Double = 3.0,     // độ ấm: 0..6
+    val clarityDb: Double = 3.0,    // độ rõ: 0..6
+    val narrow: Double = 0.5,       // độ sát (thu hẹp hai bên): 0..1
+    val deEss: Int = 1,             // giảm chói chữ s: 0 nhẹ, 1 vừa, 2 mạnh
+) {
+    fun clamped() = CloseTune(
+        targetDb.coerceIn(-22.0, -12.0), maxBoostDb.coerceIn(0.0, 15.0), warmthDb.coerceIn(0.0, 6.0),
+        clarityDb.coerceIn(0.0, 6.0), narrow.coerceIn(0.0, 1.0), deEss.coerceIn(0, 2),
+    )
+}
+
 class CloseEar(private val fs: Double, private val channels: Int) {
     private val midEq = listOf(
         FSpec(FType.HighPass, 40.0, 0.7, 0.0),
@@ -60,6 +76,21 @@ class CloseEar(private val fs: Double, private val channels: Int) {
     private var slapMax = 0.0
     private var thudMax = 0.0
     private var makeup = 1.0
+    private var tune = CloseTune()
+    private var sideGain = 0.55
+    private var essThr = 0.07
+    private var essMin = 0.6
+
+    // tự bù độ to
+    private val gateAtk = c(5.0); private val gateRel = c(80.0)
+    private val refC = c(400.0)
+    private val limAvgC = c(200.0)
+    private val gainDown = c(150.0 / STEP); private val gainUp = c(1200.0 / STEP)
+    private var gateEnv = 0.0
+    private var refPow = 0.0
+    private var limAvg = 1.0
+    private var autoDb = 0.0
+    private var cnt = 0
 
     private val look = max(1, (0.003 * fs).toInt())
     private val dl = DoubleArray(look)
@@ -77,12 +108,18 @@ class CloseEar(private val fs: Double, private val channels: Int) {
     var outR = 0f
         private set
 
-    /** [breath], [impact]: 0..1. [gainDb]: mức to người dùng chọn (Tắt / +6 / +10). */
-    fun set(breath: Double, impact: Double, gainDb: Double) {
+    /** [breath], [impact]: 0..1. [t]: các nút chỉnh sâu. */
+    fun set(breath: Double, impact: Double, t: CloseTune) {
+        tune = t.clamped()
         breathMax = 14.0 * breath.coerceIn(0.0, 1.0)
         slapMax = lin(10.0 * impact.coerceIn(0.0, 1.0)) - 1.0
         thudMax = lin(9.0 * impact.coerceIn(0.0, 1.0)) - 1.0
-        makeup = lin(max(5.0, gainDb))
+        midEq[1].design(FSpec(FType.LowShelf, 190.0, 0.7, tune.warmthDb), fs)
+        midEq[3].design(FSpec(FType.Peak, 1800.0, 1.0, tune.clarityDb * 2.0 / 3.0), fs)
+        midEq[4].design(FSpec(FType.Peak, 3200.0, 1.2, tune.clarityDb), fs)
+        sideGain = 1.0 - 0.9 * tune.narrow
+        essThr = doubleArrayOf(0.10, 0.07, 0.05)[tune.deEss]
+        essMin = doubleArrayOf(0.7, 0.6, 0.5)[tune.deEss]
     }
 
     fun reset() {
@@ -90,14 +127,18 @@ class CloseEar(private val fs: Double, private val channels: Int) {
         listOf(sideHp, breathHp, slapHp, slapLp, thudHp, thudLp, thudLp2, essHp).forEach { it.reset() }
         vEnv = 0.0; bEnv = 0.0; floorEnv = 0.01; breathG = 1.0
         slapFast = 0.0; slapSlow = 0.0; slapG = 1.0; thudFast = 0.0; thudSlow = 0.0; thudG = 1.0
-        essEnv = 0.0; dl.fill(0.0); dr.fill(0.0); pos = 0; limG = 1.0; hold = 0; holdG = 1.0
+        essEnv = 0.0
+        gateEnv = 0.0; limAvg = 1.0; cnt = 0
+        // khởi đầu bù khoảng 8 dB rồi mới bám theo nội dung
+        autoDb = min(8.0, tune.maxBoostDb); makeup = lin(autoDb); refPow = lin(2.0 * (tune.targetDb - 8.0))
+        dl.fill(0.0); dr.fill(0.0); pos = 0; limG = 1.0; hold = 0; holdG = 1.0
     }
 
     fun frame(l: Float, r: Float) {
         var m = if (channels >= 2) (l + r) * 0.5 else l.toDouble()
         var s = if (channels >= 2) (l - r) * 0.5 else 0.0
         // thu hẹp hai bên: giọng vào giữa, nghe gần hơn
-        s = sideHp.process(s) * 0.55
+        s = sideHp.process(s) * sideGain
         for (q in midEq) m = q.process(m)
 
         // nén đoạn to (tiếng hét), ngưỡng -20 dBFS, tỉ lệ 2,5:1
@@ -124,12 +165,21 @@ class CloseEar(private val fs: Double, private val channels: Int) {
         thudSlow = follow(thudSlow, abs(thud), sAtk, sRel)
         thudG = follow(thudG, 1.0 + thudMax * punch(thudFast, thudSlow), c3, sAtk)
 
-        m = m * comp + (breathG - 1.0) * hb + (slapG - 1.0) * slap + (thudG - 1.0) * thud
+        // đo thân âm (chưa cộng hơi thở, va chạm); đoạn gần như im lặng thì giữ nguyên mức bù
+        val body = m * comp
+        gateEnv = follow(gateEnv, abs(body) + abs(s), gateAtk, gateRel)
+        if (db(gateEnv) > -50.0) refPow += (body * body + s * s - refPow) * refC
+        limAvg += (limG - limAvg) * limAvgC
+        if (++cnt >= STEP) { cnt = 0; level() }
+
+        // soft clip lớp "bịch" để tiếng trầm không ăn hết khoảng trống
+        val boom = 0.4 * tanh((thudG - 1.0) * thud / 0.4)
+        m = body + (breathG - 1.0) * hb + (slapG - 1.0) * slap + boom
 
         // chống chói chữ s
         val ess = essHp.process(m)
         essEnv = follow(essEnv, abs(ess), eAtk, eRel)
-        if (essEnv > 0.07) m -= ess * (1.0 - max(0.6, 0.07 / essEnv))
+        if (essEnv > essThr) m -= ess * (1.0 - max(essMin, essThr / essEnv))
 
         val wl = (m + s) * makeup
         val wr = (m - s) * makeup
@@ -151,6 +201,19 @@ class CloseEar(private val fs: Double, private val channels: Int) {
     }
 
     private val c3 = c(4.0)
+
+    /** Mức bù: đưa thân âm về mức đích; limiter đè trung bình quá 4 dB thì rút phần bù thêm (không dưới sàn). */
+    private fun level() {
+        val low = min(10.0, tune.maxBoostDb)  // sàn bằng mức mặc định của 1.24: đoạn to không bị nhỏ đi
+        var want = (tune.targetDb - 10.0 * log10(refPow + 1e-12)).coerceIn(low, tune.maxBoostDb)
+        want = max(low, want - max(0.0, -db(limAvg) - 4.0) * 1.5)
+        autoDb += (want - autoDb) * (if (want < autoDb) gainDown else gainUp)
+        makeup = lin(autoDb)
+    }
+
+    private companion object {
+        const val STEP = 32
+    }
 
     private fun punch(fast: Double, slow: Double): Double {
         val x = ((fast / (slow + 0.004) - 1.25) / 1.0).coerceIn(0.0, 1.0)

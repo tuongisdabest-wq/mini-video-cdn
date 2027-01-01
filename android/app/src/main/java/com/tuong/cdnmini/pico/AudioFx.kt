@@ -174,13 +174,28 @@ object AudioFx {
         private set
 
     /** Sát tai: độ nổi hơi thở và va chạm, 0..1. */
-    var breath by mutableStateOf(0.6f)
+    var breath by mutableStateOf(0.7f)
         private set
-    var impact by mutableStateOf(0.6f)
+    var impact by mutableStateOf(0.7f)
         private set
 
     fun changeBreath(v: Float) { breath = v.coerceIn(0f, 1f); store?.fxBreath = breath; push() }
     fun changeImpact(v: Float) { impact = v.coerceIn(0f, 1f); store?.fxImpact = impact; push() }
+
+    /** Sát tai: các nút chỉnh sâu. */
+    var close by mutableStateOf(CloseTune())
+        private set
+
+    fun changeClose(t: CloseTune) {
+        close = t.clamped()
+        store?.fxClose = close
+        push()
+    }
+
+    /** Đưa riêng phần Sát tai về mặc định. */
+    fun resetClose() {
+        changeBreath(0.7f); changeImpact(0.7f); changeClose(CloseTune())
+    }
 
     /** Mức chỉnh sâu của người dùng (xem [FxTune]). */
     var tune by mutableStateOf(FxTune())
@@ -198,6 +213,7 @@ object AudioFx {
         level = s.fxLevel.coerceIn(1, 2)
         breath = s.fxBreath
         impact = s.fxImpact
+        close = s.fxClose.clamped()
         if (profile == 1) extreme = false
         tune = readTune(s.fxTune)
         push()
@@ -249,6 +265,7 @@ object AudioFx {
             extreme = o.getBoolean("extreme"); store?.fxExtreme = extreme
             profile = o.getInt("profile").coerceIn(0, 2); store?.fxProfile = profile
             level = o.getInt("level").coerceIn(1, 2); store?.fxLevel = level
+            if (profile == 1) { extreme = false; store?.fxExtreme = false } // bản lưu cũ có thể bật cả hai
             setTune(t)
             true
         } catch (_: Exception) {
@@ -264,6 +281,7 @@ object AudioFx {
         extreme = false; store?.fxExtreme = false
         profile = 0; store?.fxProfile = 0
         level = 1; store?.fxLevel = 1
+        resetClose()
         setTune(FxTune())
     }
 
@@ -364,7 +382,7 @@ object AudioFx {
         processor.setParams(
             FxParams(
                 active, dialogue, ambient, spatial, profile, level, extreme, tune,
-                breath.toDouble(), impact.toDouble(), Boost.db.toDouble(),
+                breath.toDouble(), impact.toDouble(), close,
             )
         )
         // Sát tai tự lo âm lượng: tắt tầng Boost để không khuếch đại hai lần

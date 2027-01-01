@@ -58,11 +58,22 @@ class Store(ctx: Context) {
         get() = sp.getInt("fxProfile", 0)
         set(v) { sp.edit().putInt("fxProfile", v).apply() }
     var fxBreath: Float
-        get() = sp.getFloat("fxBreath", 0.6f)
+        get() = sp.getFloat("fxBreath", 0.7f)
         set(v) { sp.edit().putFloat("fxBreath", v).apply() }
     var fxImpact: Float
-        get() = sp.getFloat("fxImpact", 0.6f)
+        get() = sp.getFloat("fxImpact", 0.7f)
         set(v) { sp.edit().putFloat("fxImpact", v).apply() }
+    var fxClose: CloseTune
+        get() = CloseTune(
+            sp.getFloat("closeTarget", -15f).toDouble(), sp.getFloat("closeMax", 14f).toDouble(),
+            sp.getFloat("closeWarm", 3f).toDouble(), sp.getFloat("closeClear", 3f).toDouble(),
+            sp.getFloat("closeNarrow", 0.5f).toDouble(), sp.getInt("closeDeEss", 1),
+        )
+        set(v) {
+            sp.edit().putFloat("closeTarget", v.targetDb.toFloat()).putFloat("closeMax", v.maxBoostDb.toFloat())
+                .putFloat("closeWarm", v.warmthDb.toFloat()).putFloat("closeClear", v.clarityDb.toFloat())
+                .putFloat("closeNarrow", v.narrow.toFloat()).putInt("closeDeEss", v.deEss).apply()
+        }
     var fxLevel: Int
         get() = sp.getInt("fxLevel", 1)
         set(v) { sp.edit().putInt("fxLevel", v).apply() }
