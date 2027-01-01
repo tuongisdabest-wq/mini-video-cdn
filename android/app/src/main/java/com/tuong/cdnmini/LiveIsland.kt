@@ -23,7 +23,7 @@ fun LiveIsland(state: AppState, job: Job, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     val now = rememberNow()
     val l = live(state, job, now)
-    val accent = if (l.stale) Color(0xFFE0A23B) else Color(0xFF4D9BFF)
+    val accent = if (l.stale) Color(0xFFE0A23B) else Orange
     Box(
         modifier.clip(RoundedCornerShape(if (open) 30.dp else 16.dp)).background(Color.Black)
             .clickable { open = !open }

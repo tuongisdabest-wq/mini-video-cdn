@@ -242,7 +242,7 @@ private fun FilmStatus(state: AppState, films: List<Film>) {
 private fun Action(icon: ImageVector, text: String, color: Color = Color.Unspecified, onClick: () -> Unit) {
     val tint = if (color == Color.Unspecified) MaterialTheme.colorScheme.onSurface else color
     Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, Modifier.size(23.dp), tint)
+        KeoIcon(icon, null, Modifier.size(26.dp), tint, if (tint == MaterialTheme.colorScheme.onSurface) MaterialTheme.colorScheme.primary else tint)
         Text(text, Modifier.padding(top = 4.dp), color = tint, fontSize = 11.sp)
     }
 }

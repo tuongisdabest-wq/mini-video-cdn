@@ -34,12 +34,12 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 
-val Good = Color(0xFF4ADE80)
-val Warn = Color(0xFFFBBF24)
-val Bad = Color(0xFFF87171)
+val Good = Color(0xFF16A34A)
+val Warn = Color(0xFFD97706)
+val Bad = Color(0xFFE5484D)
 
 fun stateColor(state: String) = when (state) {
-    "run" -> Color(0xFF2DD4BF); "wait", "ask" -> Warn; "ok" -> Good; "bad" -> Bad; else -> Color(0xFF8EA0B2)
+    "run" -> Orange; "wait", "ask" -> Warn; "ok" -> Good; "bad" -> Bad; else -> Color(0xFF8EA0B2)
 }
 
 @Composable
@@ -56,7 +56,7 @@ fun H2(text: String, modifier: Modifier = Modifier) = Text(text, modifier, fontS
 @Composable
 fun CircleButton(icon: ImageVector, label: String, size: Dp = 40.dp, back: Color = MaterialTheme.colorScheme.surfaceContainerHigh, tint: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
     Box(Modifier.size(size).clip(CircleShape).background(back).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(size * .52f), tint)
+        KeoIcon(icon, label, Modifier.size(size * .52f), tint, if (tint == MaterialTheme.colorScheme.onSurface) MaterialTheme.colorScheme.primary else tint)
     }
 }
 
@@ -65,9 +65,9 @@ fun CircleButton(icon: ImageVector, label: String, size: Dp = 40.dp, back: Color
 fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
     Text(
         text,
-        Modifier.clip(CircleShape).background(if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainerHigh)
+        Modifier.clip(CircleShape).background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick).padding(horizontal = 15.dp, vertical = 8.dp),
-        color = if (on) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface,
+        color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
         fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
     )
 }

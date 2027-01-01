@@ -107,7 +107,7 @@ class MainActivity : FragmentActivity() {
         Cache.init(applicationContext)
         val prefs = getSharedPreferences("ui", Context.MODE_PRIVATE)
         setContent {
-            var theme by remember { mutableStateOf(prefs.getString("theme", "auto") ?: "auto") }
+            var theme by remember { mutableStateOf(prefs.getString("theme2", "light") ?: "light") }
             val dark = theme == "dark" || (theme == "auto" && isSystemInDarkTheme())
             LaunchedEffect(dark) {
                 val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
@@ -117,7 +117,7 @@ class MainActivity : FragmentActivity() {
             AppTheme(dark) {
                 Surface(Modifier.fillMaxSize()) {
                     var loggedIn by remember { mutableStateOf(api.cookie.isNotEmpty()) }
-                    if (loggedIn) Shell(api, theme, { theme = it; prefs.edit().putString("theme", it).apply() }, openJob, { openJob = 0L }) { loggedIn = false }
+                    if (loggedIn) Shell(api, theme, { theme = it; prefs.edit().putString("theme2", it).apply() }, openJob, { openJob = 0L }) { loggedIn = false }
                     else Login(api) { loggedIn = true }
                     // vẽ trên mọi màn, kể cả trình phát
                     FxIsland(inPlayer = false, inPip = inPip)
@@ -248,7 +248,7 @@ private fun Shell(api: Api, theme: String, setTheme: (String) -> Unit, openJob: 
                                 is Screen.Manage -> Library(state, target.site)
                                 Screen.Server -> ServerTab(state)
                                 Screen.Tools -> ToolsScreen(state)
-                                is Screen.Play -> PlayerScreen(state, target.id)
+                                is Screen.Play -> AppTheme(true) { PlayerScreen(state, target.id) }   // trình phát luôn nền tối
                                 is Screen.Add -> AddScreen(state, if (vault) vaultMagnet else magnet)
                                 is Screen.JobDetail -> JobScreen(state, target.id)
                                 is Screen.Subs -> SubsScreen(state, target.id)
@@ -298,7 +298,7 @@ private fun BottomBar(tab: Int, select: (Int) -> Unit, add: () -> Unit) {
                         .animateContentSize(spring(dampingRatio = 0.6f, stiffness = 420f)).padding(horizontal = if (on) 13.dp else 0.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
                 ) {
-                    Icon(icon, name, Modifier.size(23.dp), if (on) colors.onPrimary else colors.onSurfaceVariant)
+                    KeoIcon(icon, name, Modifier.size(25.dp), if (on) colors.onPrimary else colors.onSurface, if (on) colors.onPrimary else colors.primary)
                     if (on) Text(name, Modifier.padding(start = 6.dp), color = colors.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
