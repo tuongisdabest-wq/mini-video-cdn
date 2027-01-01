@@ -239,10 +239,9 @@ object NetCache {
         }
     }
 
-    /** Một lượt ghi vào cache, đăng ký trong [inflight]; tốc độ được tính chung vào bộ đo băng thông. */
+    /** Một lượt ghi vào cache, đăng ký trong [inflight]. */
     private fun CoroutineScope.download(ctx: Context, source: CacheDataSource.Factory, d: Dl, onBytes: (Long) -> Unit = {}, onEnd: (Boolean) -> Unit = {}) {
         val input = source.createDataSource()
-        DefaultBandwidthMeter.getSingletonInstance(ctx).transferListener?.let(input::addTransferListener)
         val w = CacheWriter(
             input,
             DataSpec(Uri.parse(d.url)),
@@ -373,7 +372,7 @@ object NetCache {
      * Chạy trên luồng chính suốt lúc phát; tự huỷ khi thoát trình phát.
      * - Tải trước 3 phút (5 phút nếu mạng từ 15 Mbps và không tính phí), nhân theo tốc độ phát.
  * - Chế độ Tự động, mạng không tính phí và đủ chỗ: tải cả phim (mọi phim), 3 luồng.
- * - 0001 dưới 20 phút: khi tải cả phim thì 0/2/5 luồng tuỳ lượng đệm, không tạm dừng.
+ * - 0001 dưới 20 phút: khi tải cả phim thì 5 luồng, không tạm dừng.
      * - Không bao giờ tải trùng mảnh trình phát đang đọc (xem takeOver).
  * - Còn lại tối đa 2 luồng; vừa tua thì chỉ 1 luồng cho đến khi có đệm.
  * - Tua: huỷ ngay các đoạn ngoài cửa sổ mới (trừ đoạn đã tải trên 70%).
@@ -594,9 +593,8 @@ object NetCache {
                     }
 
                     if (allowed && !paused && (all || lastIdx >= firstIdx) && limit >= 100_000_000L) {
-                        // 0001 ngắn: số luồng theo lượng đệm. Sắp cạn thì nhường hết mạng cho mảnh đang phát.
                         val max = if (rush) {
-                            if (buffered < 2_000 && player.isLoading) 0 else if (buffered < 8_000) 2 else 5
+                            if (now - seekAt < 3_000 && buffered < 4_000) 2 else 5
                         } else if (now - seekAt < 6_000 && buffered < 15_000) 1 else if (all) 3 else 2
                         // trước hết từ chỗ đang xem tới cuối; tải cả phim thì sau đó lùi dần về đầu
                         val order = (firstIdx..lastIdx).toList() + if (all) (firstIdx - 1 downTo 0).toList() else emptyList()
