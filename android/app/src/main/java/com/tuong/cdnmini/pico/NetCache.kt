@@ -300,7 +300,7 @@ object NetCache {
         val source = factory(ctx, upstream)
         val cache = get(ctx)
         for (u in urls) {
-            if (u in playerOpen || u in inflight || full(cache, u)) continue
+            if (u in playerOpen || inflight.containsKey(u) || full(cache, u)) continue
             val d = Dl(-1, u)
             coroutineScope {
                 download(ctx, source, d)
