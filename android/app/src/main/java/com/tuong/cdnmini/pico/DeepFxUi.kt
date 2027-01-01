@@ -282,18 +282,20 @@ private fun DeepFxScreen(onClose: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             Group {
                 SRow("Bật hiệu ứng", I.hp) { Toggle(AudioFx.master) { AudioFx.setMaster(it) } }
-                Div(56.dp)
-                SRow("Extreme", I.bolt) { Toggle(AudioFx.extreme) { touch(); AudioFx.setExtreme(it) } }
             }
 
             GroupLabel("Chế độ âm thanh")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ModeCard("Natural", I.wave, AudioFx.profile == 0) { touch(); AudioFx.setProfile(0) }
-                ModeCard("Sát tai", I.mic, AudioFx.profile == 1) { touch(); AudioFx.setProfile(1) }
+                ModeCard("Natural", I.wave, AudioFx.modeSlot == 0) { touch(); AudioFx.setProfile(0) }
+                ModeCard("Extreme", I.bolt, AudioFx.modeSlot == 1) { touch(); AudioFx.setExtreme(true) }
                 ModeCard("Cinema", I.film, AudioFx.profile == 2) { touch(); AudioFx.setProfile(2) }
             }
+            Spacer(Modifier.height(8.dp))
+            Row {
+                ModeCard("Sát tai", I.mic, AudioFx.profile == 1) { touch(); AudioFx.setProfile(1) }
+            }
             if (AudioFx.profile == 1) CloseDeepSliders { touch() }
-            GroupLabel("Mức tăng cường (Natural, Cinema)")
+            GroupLabel("Mức tăng cường (Natural, Extreme, Cinema)")
             Seg(
                 listOf("Bình thường", "Cao"), AudioFx.level - 1,
                 { touch(); AudioFx.setLevel(it + 1) }, Modifier.fillMaxWidth(),

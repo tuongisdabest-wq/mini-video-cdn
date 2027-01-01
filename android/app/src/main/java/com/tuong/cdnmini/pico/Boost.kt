@@ -14,6 +14,7 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.tanh
 
 /** Tăng âm lượng khi phát (mặc định +10 dB), chạy cả loa ngoài lẫn tai nghe, mọi số kênh. */
 object Boost {
@@ -22,6 +23,10 @@ object Boost {
         private set
 
     internal val processor = BoostProcessor()
+
+    /** Chế độ Extreme: to thêm khoảng 2 dB sau limiter. */
+    var extra = false
+        set(v) { field = v; processor.extra = v }
 
     /** true khi chế độ Sát tai đang tự lo âm lượng. */
     var bypassed = false
@@ -48,6 +53,8 @@ object Boost {
 @UnstableApi
 class BoostProcessor : BaseAudioProcessor() {
     @Volatile var gain = 1f
+    /** Thêm +2 dB sau limiter, bo mềm đỉnh để không vượt trần (tăng trước limiter thì bị ép lại hết). */
+    @Volatile var extra = false
     private var current = -1f
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat =
@@ -62,9 +69,10 @@ class BoostProcessor : BaseAudioProcessor() {
         if (n == 0) return
         val out = replaceOutputBuffer(n)
         val g = gain
+        val hot = extra
         val ch = inputAudioFormat.channelCount
         val frames = n / (2 * ch)
-        if (g <= 1f || frames == 0) {
+        if ((g <= 1f && !hot) || frames == 0) {
             current = -1f
             out.put(inputBuffer)
             out.flip()
@@ -93,7 +101,8 @@ class BoostProcessor : BaseAudioProcessor() {
                 val k = from + (to - from) * (f + 1) / count
                 for (c in 0 until ch) {
                     val x = inputBuffer.getShort(start + ((first + f) * ch + c) * 2)
-                    out.putShort((x * k).toInt().coerceIn(-32768, 32767).toShort())
+                    val y = if (hot) lift(x * k) else x * k
+                    out.putShort(y.toInt().coerceIn(-32768, 32767).toShort())
                 }
             }
             from = to
@@ -104,7 +113,17 @@ class BoostProcessor : BaseAudioProcessor() {
         out.flip()
     }
 
+    private fun lift(x: Float): Float {
+        val y = x * EXTRA_GAIN
+        val a = abs(y)
+        if (a <= KNEE) return y
+        val z = KNEE + (CEIL - KNEE) * tanh((a - KNEE) / (CEIL - KNEE))
+        return if (y < 0f) -z else z
+    }
+
     private companion object {
         const val CEIL = 31800f // khoảng -0,26 dBFS
+        const val EXTRA_GAIN = 1.2589f // +2 dB
+        const val KNEE = 22900f // bắt đầu bo mềm ở khoảng 0,7 biên độ tối đa
     }
 }

@@ -215,6 +215,7 @@ object AudioFx {
         impact = s.fxImpact
         close = s.fxClose.clamped()
         if (profile == 1) extreme = false
+        if (extreme) profile = 0 // bản cũ có thể bật Extreme chồng lên Cinema
         tune = readTune(s.fxTune)
         push()
     }
@@ -266,6 +267,7 @@ object AudioFx {
             profile = o.getInt("profile").coerceIn(0, 2); store?.fxProfile = profile
             level = o.getInt("level").coerceIn(1, 2); store?.fxLevel = level
             if (profile == 1) { extreme = false; store?.fxExtreme = false } // bản lưu cũ có thể bật cả hai
+            if (extreme) { profile = 0; store?.fxProfile = 0 }
             setTune(t)
             true
         } catch (_: Exception) {
@@ -310,15 +312,19 @@ object AudioFx {
     @JvmName("applyExtreme")
     fun setExtreme(v: Boolean) {
         extreme = v; store?.fxExtreme = v
-        if (v && profile == 1) { profile = 0; store?.fxProfile = 0 } // Sát tai không chồng Extreme
+        if (v) { profile = 0; store?.fxProfile = 0 } // Extreme là một chế độ riêng, không chồng chế độ khác
         push()
     }
     @JvmName("applyProfile")
     fun setProfile(i: Int) {
         profile = i.coerceIn(0, 2); store?.fxProfile = profile
-        if (profile == 1) { extreme = false; store?.fxExtreme = false }
+        extreme = false; store?.fxExtreme = false
         push()
     }
+    /** Ô đang chọn trong hàng Natural / Extreme / Cinema; -1 khi đang ở Sát tai. */
+    val modeSlot: Int get() = if (extreme) 1 else when (profile) { 0 -> 0; 2 -> 2; else -> -1 }
+    fun chooseSlot(i: Int) = when (i) { 1 -> setExtreme(true); 2 -> setProfile(2); else -> setProfile(0) }
+
     @JvmName("applyLevel")
     fun setLevel(i: Int) { level = i.coerceIn(1, 2); store?.fxLevel = level; push() }
 
@@ -387,6 +393,7 @@ object AudioFx {
         )
         // Sát tai tự lo âm lượng: tắt tầng Boost để không khuếch đại hai lần
         Boost.bypassed = active && profile == 1
+        Boost.extra = active && extreme
         PicoOpt.push() // tai nghe cắm/rút cũng cập nhật Pico Options
     }
 

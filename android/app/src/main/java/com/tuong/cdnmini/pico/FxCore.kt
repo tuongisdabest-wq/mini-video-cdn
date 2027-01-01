@@ -256,7 +256,8 @@ internal object FxPlan {
         side += FSpec(FType.LowShelf, cfg.bassHz, 0.7, cfg.bassSideDb)
         mid += FSpec(FType.Peak, 300.0, 1.0, cfg.mudDb)
         side += FSpec(FType.Peak, 300.0, 1.0, cfg.mudDb)
-        when (p.profile) {
+        // Chế độ Extreme chạy trên nền Voice (chép từ Pico); Sát tai (profile 1) dùng CloseEar, không qua đây.
+        when (if (p.extreme) 1 else p.profile) {
             1 -> { // Voice + ASMR: lời thoại rõ, giọng gần tai, tiếng va chạm / hơi thở / môi trường nổi chi tiết
                 mid += FSpec(FType.LowShelf, 150.0, 0.7, -1.0)   // bớt bass lấn giọng, nhưng vẫn ấm
                 side += FSpec(FType.LowShelf, 150.0, 0.7, -1.0)
@@ -278,7 +279,7 @@ internal object FxPlan {
                 wide = 1.25
             }
         }
-        // Extreme dùng lại transient shaper + de-esser sẵn có (không thêm bộ thứ hai). Voice+Extreme: lấy max, không cộng dồn.
+        // Extreme dùng lại transient shaper + de-esser sẵn có (không thêm bộ thứ hai). Lấy max với mức của Voice, không cộng dồn.
         if (p.extreme) transient = max(transient, 12.0)
         if (p.dialogue) {
             mid += FSpec(FType.Peak, 1600.0, 1.0, cfg.dlgMid1Db * dlg)

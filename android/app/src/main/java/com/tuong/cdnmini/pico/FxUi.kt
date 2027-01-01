@@ -264,7 +264,9 @@ fun FxIsland(inPlayer: Boolean, inPip: Boolean) {
                             Spacer(Modifier.height(14.dp))
                             T("CHẾ ĐỘ ÂM THANH", 11, FontWeight.SemiBold, wa(0.45f))
                             Spacer(Modifier.height(6.dp))
-                            Seg(listOf("Natural", "Sát tai", "Cinema"), AudioFx.profile, { AudioFx.setProfile(it) }, Modifier.fillMaxWidth())
+                            Seg(listOf("Natural", "Extreme", "Cinema"), AudioFx.modeSlot, { AudioFx.chooseSlot(it) }, Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            Seg(listOf("Sát tai"), if (AudioFx.profile == 1) 0 else -1, { AudioFx.setProfile(1) }, Modifier.fillMaxWidth())
                             if (AudioFx.profile == 1) CloseSliders() else {
                                 Spacer(Modifier.height(12.dp))
                                 T("MỨC TĂNG CƯỜNG", 11, FontWeight.SemiBold, wa(0.45f))
@@ -275,7 +277,6 @@ fun FxIsland(inPlayer: Boolean, inPip: Boolean) {
                                     FxChip("Lời thoại", AudioFx.dialogue) { AudioFx.setDialogue(!AudioFx.dialogue) }
                                     FxChip("Chi tiết", AudioFx.ambient) { AudioFx.setAmbient(!AudioFx.ambient) }
                                     FxChip("Không gian", AudioFx.spatial) { AudioFx.setSpatial(!AudioFx.spatial) }
-                                    FxChip("Extreme", AudioFx.extreme) { AudioFx.setExtreme(!AudioFx.extreme) }
                                 }
                             }
                             Spacer(Modifier.height(12.dp))
