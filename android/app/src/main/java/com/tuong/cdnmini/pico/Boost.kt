@@ -23,16 +23,21 @@ object Boost {
 
     internal val processor = BoostProcessor()
 
+    /** true khi chế độ Sát tai đang tự lo âm lượng. */
+    var bypassed = false
+        set(v) { field = v; processor.gain = if (v) 1f else 10f.pow(db / 20f) }
+
     private fun sp(ctx: Context) = ctx.getSharedPreferences("audio", Context.MODE_PRIVATE)
 
     fun load(ctx: Context) {
         db = sp(ctx).getInt("boostDb", 10)
-        processor.gain = 10f.pow(db / 20f)
+        processor.gain = if (bypassed) 1f else 10f.pow(db / 20f)
     }
 
     fun set(ctx: Context, value: Int) {
         sp(ctx).edit().putInt("boostDb", value).apply()
         load(ctx)
+        AudioFx.push()
     }
 }
 

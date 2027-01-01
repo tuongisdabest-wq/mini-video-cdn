@@ -108,14 +108,14 @@ object Island {
         scope.launch { flash(m, ms) }
     }
 
-    private val names = listOf("Natural", "Voice", "Cinema", "Extreme")
+    private val names = listOf("Natural", "Sát tai", "Cinema", "Extreme")
     private val icons = listOf(I.wave, I.mic, I.film, I.bolt)
 
     fun modeIndex(): Int = if (AudioFx.extreme) 3 else AudioFx.profile.coerceIn(0, 2)
 
     fun modeMsg(compact: Boolean = false, mode: Int = modeIndex()): IslandMsg {
         val x = mode == 3
-        val lvl = if (x || AudioFx.level >= 2) "Cao" else "Bình thường"
+        val lvl = if (mode == 1) "Gần" else if (x || AudioFx.level >= 2) "Cao" else "Bình thường"
         return IslandMsg(
             icon = icons[mode], title = "Audio Enhancement", sub = names[mode] + " · " + lvl,
             inverted = x, right = 2, mode = mode, compact = compact, xt = x,
@@ -478,7 +478,7 @@ fun AppIsland(inPip: Boolean) {
 
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.SwitchLine(from: Int, to: Int) {
-    val names = listOf("Natural", "Voice", "Cinema", "Extreme")
+    val names = listOf("Natural", "Sát tai", "Cinema", "Extreme")
     val icons = listOf(I.wave, I.mic, I.film, I.bolt)
     Row(
         Modifier.weight(1f),

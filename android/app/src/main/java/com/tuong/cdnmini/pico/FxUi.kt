@@ -264,17 +264,19 @@ fun FxIsland(inPlayer: Boolean, inPip: Boolean) {
                             Spacer(Modifier.height(14.dp))
                             T("CHẾ ĐỘ ÂM THANH", 11, FontWeight.SemiBold, wa(0.45f))
                             Spacer(Modifier.height(6.dp))
-                            Seg(listOf("Natural", "Voice", "Cinema"), AudioFx.profile, { AudioFx.setProfile(it) }, Modifier.fillMaxWidth())
-                            Spacer(Modifier.height(12.dp))
-                            T("MỨC TĂNG CƯỜNG", 11, FontWeight.SemiBold, wa(0.45f))
-                            Spacer(Modifier.height(6.dp))
-                            Seg(listOf("Bình thường", "Cao"), AudioFx.level - 1, { AudioFx.setLevel(it + 1) }, Modifier.fillMaxWidth())
-                            Spacer(Modifier.height(12.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                FxChip("Lời thoại", AudioFx.dialogue) { AudioFx.setDialogue(!AudioFx.dialogue) }
-                                FxChip("Chi tiết", AudioFx.ambient) { AudioFx.setAmbient(!AudioFx.ambient) }
-                                FxChip("Không gian", AudioFx.spatial) { AudioFx.setSpatial(!AudioFx.spatial) }
-                                FxChip("Extreme", AudioFx.extreme) { AudioFx.setExtreme(!AudioFx.extreme) }
+                            Seg(listOf("Natural", "Sát tai", "Cinema"), AudioFx.profile, { AudioFx.setProfile(it) }, Modifier.fillMaxWidth())
+                            if (AudioFx.profile == 1) CloseSliders() else {
+                                Spacer(Modifier.height(12.dp))
+                                T("MỨC TĂNG CƯỜNG", 11, FontWeight.SemiBold, wa(0.45f))
+                                Spacer(Modifier.height(6.dp))
+                                Seg(listOf("Bình thường", "Cao"), AudioFx.level - 1, { AudioFx.setLevel(it + 1) }, Modifier.fillMaxWidth())
+                                Spacer(Modifier.height(12.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    FxChip("Lời thoại", AudioFx.dialogue) { AudioFx.setDialogue(!AudioFx.dialogue) }
+                                    FxChip("Chi tiết", AudioFx.ambient) { AudioFx.setAmbient(!AudioFx.ambient) }
+                                    FxChip("Không gian", AudioFx.spatial) { AudioFx.setSpatial(!AudioFx.spatial) }
+                                    FxChip("Extreme", AudioFx.extreme) { AudioFx.setExtreme(!AudioFx.extreme) }
+                                }
                             }
                             Spacer(Modifier.height(12.dp))
                             Seg(
@@ -288,5 +290,23 @@ fun FxIsland(inPlayer: Boolean, inPip: Boolean) {
                 }
             }
         }
+    }
+}
+
+/** Hai thanh kéo của chế độ Sát tai. */
+@Composable
+internal fun CloseSliders() {
+    Column {
+        @Composable
+        fun line(name: String, value: Float, change: (Float) -> Unit) {
+            Spacer(Modifier.height(12.dp))
+            Row {
+                T(name, 13, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                T("${(value * 100).toInt()}%", 12, color = wa(0.55f))
+            }
+            PSlider(frac = value, modifier = Modifier.fillMaxWidth(), onChange = change)
+        }
+        line("Thở", AudioFx.breath) { AudioFx.changeBreath(it) }
+        line("Va chạm", AudioFx.impact) { AudioFx.changeImpact(it) }
     }
 }

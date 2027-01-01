@@ -38,6 +38,10 @@ class FxParams(
     val extreme: Boolean = false,
     /** Mức chỉnh sâu của người dùng, cộng thêm lên cấu hình của mức đang chọn. */
     val tune: FxTune = FxTune(),
+    /** Chế độ Sát tai (profile 1): độ nổi hơi thở, va chạm (0..1) và mức to (dB). */
+    val breath: Double = 0.6,
+    val impact: Double = 0.6,
+    val gainDb: Double = 10.0,
 )
 
 /**
@@ -73,7 +77,7 @@ class FxTune(
     }
 }
 
-internal enum class FType { Peak, LowShelf, HighShelf, HighPass }
+internal enum class FType { Peak, LowShelf, HighShelf, HighPass, LowPass }
 
 internal class FSpec(val type: FType, val f: Double, val q: Double, val gDb: Double)
 
@@ -140,6 +144,11 @@ internal class Biquad {
                 FType.HighPass -> {
                     val al = sw / (2.0 * s.q)
                     b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = (1 + cw) / 2
+                    a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al
+                }
+                FType.LowPass -> {
+                    val al = sw / (2.0 * s.q)
+                    b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = (1 - cw) / 2
                     a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al
                 }
             }
@@ -325,6 +334,8 @@ class FxCore(private val fs: Double, private val channels: Int) {
     private var sideF = emptyArray<Biquad>()
     private val sideHp = Biquad()
     private val xs = FxExtreme(fs)
+    private val close = CloseEar(fs, channels)
+    private var closeOn = false
     private var width = 1.0
     private var widthCur = 1.0
     private var trim = 1.0
@@ -384,6 +395,7 @@ class FxCore(private val fs: Double, private val channels: Int) {
         sideHp.reset()
         deHp.reset()
         xs.reset()
+        close.reset()
         tsFast = 0.0; tsSlow = 0.0; tsG = 1.0; deEnv = 0.0
         dl.fill(0f)
         dlPos = 0
@@ -400,6 +412,11 @@ class FxCore(private val fs: Double, private val channels: Int) {
         applied = p
         target = if (p.on) 1.0 else 0.0
         if (!p.on) return
+        if ((p.profile == 1) != closeOn) { closeOn = p.profile == 1; close.reset() }
+        if (closeOn) {
+            close.set(p.breath, p.impact, p.gainDb)
+            return
+        }
         val plan = FxPlan.build(p)
         // Cùng cấu trúc (vd NORMAL <-> HIGH): chỉ đổi hệ số, giữ trạng thái bộ lọc -> chuyển mức không bị click.
         midF = rebuild(midF, plan.mid)
@@ -435,6 +452,13 @@ class FxCore(private val fs: Double, private val channels: Int) {
         if (target == 0.0 && mix == 0.0) { outL = l; outR = r; return }
         if (mix < target) mix = min(target, mix + mixStep)
         else if (mix > target) mix = max(target, mix - mixStep)
+
+        if (closeOn) {
+            close.frame(l, r)
+            outL = (l + (close.outL - l) * mix).toFloat()
+            outR = (r + (close.outR - r) * mix).toFloat()
+            return
+        }
 
         var m: Double
         var s: Double

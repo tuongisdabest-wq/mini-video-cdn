@@ -1,6 +1,8 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#8A4F14" android:pathData="M37,33h34a10,10 0,0 1,10 10v30a10,10 0,0 1,-10 10h-34a10,10 0,0 1,-10 -10v-30a10,10 0,0 1,10 -10z" />
-    <path android:fillColor="#B8722A" android:pathData="M34,33h40a7,7 0,0 1,7 7v1a7,7 0,0 1,-7 7h-40a7,7 0,0 1,-7 -7v-1a7,7 0,0 1,7 -7z" />
-    <path android:fillColor="#FFF0D6" android:pathData="M47,33h14v15h-14z" />
-    <path android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="3.5" android:strokeLineJoin="round" android:pathData="M47,55v21l19,-10.5z" />
+    <!-- giọt sữa phía sau -->
+    <path android:fillColor="#FFF6F1" android:pathData="M54,27c17,0 28,10 28,27s-11,27 -28,27s-28,-10 -28,-27s11,-27 28,-27z" />
+    <!-- nút phát kiểu Kẹo: nền hồng nhạt, viền tím than, vạch nhấn -->
+    <path android:fillColor="#FFC9C9" android:strokeColor="#2B1C2C" android:strokeWidth="4" android:strokeLineJoin="round" android:strokeLineCap="round"
+        android:pathData="M42,42.5c0,-4.5 4.5,-7 8.3,-4.8l18.5,11.8c3.4,2.2 3.4,6.8 0,9l-18.5,11.8c-3.8,2.2 -8.3,-0.3 -8.3,-4.8z" />
+    <path android:strokeColor="#FF6B6B" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M49,50v8" />
 </vector>

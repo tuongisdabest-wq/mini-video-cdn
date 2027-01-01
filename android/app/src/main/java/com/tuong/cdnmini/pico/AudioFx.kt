@@ -173,6 +173,15 @@ object AudioFx {
     var level by mutableIntStateOf(1)
         private set
 
+    /** Sát tai: độ nổi hơi thở và va chạm, 0..1. */
+    var breath by mutableStateOf(0.6f)
+        private set
+    var impact by mutableStateOf(0.6f)
+        private set
+
+    fun changeBreath(v: Float) { breath = v.coerceIn(0f, 1f); store?.fxBreath = breath; push() }
+    fun changeImpact(v: Float) { impact = v.coerceIn(0f, 1f); store?.fxImpact = impact; push() }
+
     /** Mức chỉnh sâu của người dùng (xem [FxTune]). */
     var tune by mutableStateOf(FxTune())
         private set
@@ -187,6 +196,9 @@ object AudioFx {
         extreme = s.fxExtreme
         profile = s.fxProfile.coerceIn(0, 2)
         level = s.fxLevel.coerceIn(1, 2)
+        breath = s.fxBreath
+        impact = s.fxImpact
+        if (profile == 1) extreme = false
         tune = readTune(s.fxTune)
         push()
     }
@@ -278,9 +290,17 @@ object AudioFx {
     @JvmName("applySpatial")
     fun setSpatial(v: Boolean) { spatial = v; store?.fxSpatial = v; push() }
     @JvmName("applyExtreme")
-    fun setExtreme(v: Boolean) { extreme = v; store?.fxExtreme = v; push() }
+    fun setExtreme(v: Boolean) {
+        extreme = v; store?.fxExtreme = v
+        if (v && profile == 1) { profile = 0; store?.fxProfile = 0 } // Sát tai không chồng Extreme
+        push()
+    }
     @JvmName("applyProfile")
-    fun setProfile(i: Int) { profile = i.coerceIn(0, 2); store?.fxProfile = profile; push() }
+    fun setProfile(i: Int) {
+        profile = i.coerceIn(0, 2); store?.fxProfile = profile
+        if (profile == 1) { extreme = false; store?.fxExtreme = false }
+        push()
+    }
     @JvmName("applyLevel")
     fun setLevel(i: Int) { level = i.coerceIn(1, 2); store?.fxLevel = level; push() }
 
@@ -342,8 +362,13 @@ object AudioFx {
     /** Gọi lại mỗi khi cấu hình hoặc trạng thái đổi. */
     fun push() {
         processor.setParams(
-            FxParams(active, dialogue, ambient, spatial, profile, level, extreme, tune)
+            FxParams(
+                active, dialogue, ambient, spatial, profile, level, extreme, tune,
+                breath.toDouble(), impact.toDouble(), Boost.db.toDouble(),
+            )
         )
+        // Sát tai tự lo âm lượng: tắt tầng Boost để không khuếch đại hai lần
+        Boost.bypassed = active && profile == 1
         PicoOpt.push() // tai nghe cắm/rút cũng cập nhật Pico Options
     }
 

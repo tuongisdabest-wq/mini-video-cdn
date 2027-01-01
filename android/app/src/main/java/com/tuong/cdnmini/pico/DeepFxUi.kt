@@ -289,10 +289,11 @@ private fun DeepFxScreen(onClose: () -> Unit) {
             GroupLabel("Chế độ âm thanh")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ModeCard("Natural", I.wave, AudioFx.profile == 0) { touch(); AudioFx.setProfile(0) }
-                ModeCard("Voice", I.mic, AudioFx.profile == 1) { touch(); AudioFx.setProfile(1) }
+                ModeCard("Sát tai", I.mic, AudioFx.profile == 1) { touch(); AudioFx.setProfile(1) }
                 ModeCard("Cinema", I.film, AudioFx.profile == 2) { touch(); AudioFx.setProfile(2) }
             }
-            GroupLabel("Mức tăng cường")
+            if (AudioFx.profile == 1) CloseSliders()
+            GroupLabel("Mức tăng cường (Natural, Cinema)")
             Seg(
                 listOf("Bình thường", "Cao"), AudioFx.level - 1,
                 { touch(); AudioFx.setLevel(it + 1) }, Modifier.fillMaxWidth(),

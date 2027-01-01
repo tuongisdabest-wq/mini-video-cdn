@@ -57,6 +57,12 @@ class Store(ctx: Context) {
     var fxProfile: Int
         get() = sp.getInt("fxProfile", 0)
         set(v) { sp.edit().putInt("fxProfile", v).apply() }
+    var fxBreath: Float
+        get() = sp.getFloat("fxBreath", 0.6f)
+        set(v) { sp.edit().putFloat("fxBreath", v).apply() }
+    var fxImpact: Float
+        get() = sp.getFloat("fxImpact", 0.6f)
+        set(v) { sp.edit().putFloat("fxImpact", v).apply() }
     var fxLevel: Int
         get() = sp.getInt("fxLevel", 1)
         set(v) { sp.edit().putInt("fxLevel", v).apply() }

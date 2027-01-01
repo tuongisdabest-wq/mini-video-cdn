@@ -1,5 +1,5 @@
 <resources>
-    <color name="ic_bg">#FFB45C</color>
+    <color name="ic_bg">#FF6B6B</color>
     <style name="App" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#FFF6F1</item>
     </style>
