@@ -61,6 +61,7 @@ class Upload(val id: String, val uri: Uri, val size: Long, val request: JSONObje
     var speed by mutableLongStateOf(0L)    // byte mỗi giây
     val title: String get() = request.optString("title")
     val parts get() = ((size + PART - 1) / PART).toInt()
+    val secret get() = request.optString("category") == "sensitive"
 }
 
 object Uploads {
@@ -93,7 +94,9 @@ object Uploads {
         load(context)
         files.forEachIndexed { i, f ->
             val base = slug(options.optString("name").ifBlank { titles[i] }).ifEmpty { "video" }
-            val id = "$base-${UUID.randomUUID().toString().take(6)}"
+            // 0001: mã ngẫu nhiên hoàn toàn "x" + 20 hex, app dựa vào dạng này để không nhắc tới phim ở ngoài
+            val id = if (options.optString("category") == "sensitive") "x" + UUID.randomUUID().toString().replace("-", "").take(20)
+                else "$base-${UUID.randomUUID().toString().take(6)}"
             val request = JSONObject(options.toString()).put("title", titles[i]).put("id", id)
             items.add(Upload(id, f.uri, f.size, request))
         }
@@ -244,7 +247,7 @@ class UploadService : Service() {
                             item.speed = counted * 1000 / (now - shown)
                             item.sent = before + length - left
                             getSystemService(NotificationManager::class.java)
-                                .notify(NOTE, note(item.title, (item.sent * 100 / item.size).toInt()))
+                                .notify(NOTE, note(if (item.secret) "Đang tải file lên" else item.title, (item.sent * 100 / item.size).toInt()))
                             shown = now
                             counted = 0
                         }

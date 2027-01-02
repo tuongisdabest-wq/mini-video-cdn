@@ -74,7 +74,7 @@ private fun JobList(state: AppState, secret: Boolean, root: Boolean = false) {
     fun filmOf(job: Job) = index[job.videoId] ?: index[job.title]
     Page(if (secret) "Lịch sử 0001" else "Tải", if (secret && !root) state::back else null) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-            if (!secret) items(Uploads.items, key = { it.id }, contentType = { "upload" }) { UploadCard(it) }
+            items(Uploads.items.filter { it.secret == secret }, key = { it.id }, contentType = { "upload" }) { UploadCard(it) }
             items(active, key = { it.id }, contentType = { "job" }) { job -> JobCard(state, job, filmOf(job)) }
             item {
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(4.dp)) {

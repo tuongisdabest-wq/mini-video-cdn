@@ -75,8 +75,7 @@ fun AddScreen(state: AppState, m: MagnetState) {
     // phim bộ từ magnet phải chọn file trước; phim lẻ thì gửi thẳng, server lấy video lớn nhất
     val mustChoose = kind == "series" && magnets.isNotEmpty()
     val picking = m.torrents.isNotEmpty() || m.pending > 0
-    // 0001 không tải file từ máy: file gốc trong repo công khai ai cũng tải được
-    val canPick = !Lock.open && !picking
+    val canPick = !picking
     val fromPhone = canPick && files.isNotEmpty()
     // phim bộ giữ nguyên tên file để còn đọc được số tập (S01E02...)
     fun titleOf(f: LocalVideo) = fileTitles[f.uri.toString()]?.trim()?.takeIf { it.isNotEmpty() }
@@ -253,7 +252,7 @@ fun AddScreen(state: AppState, m: MagnetState) {
             },
             Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp).height(52.dp),
             shape = RoundedCornerShape(16.dp),
-            enabled = !state.busy && if (fromPhone) links.isEmpty() && files.size <= 30 && category != "sensitive" && (!grouped || slug(name).isNotEmpty())
+            enabled = !state.busy && if (fromPhone) links.isEmpty() && files.size <= 30 && (!grouped || slug(name).isNotEmpty())
                 else (mustChoose || good.isNotEmpty() && links.size <= 30 && (!grouped || slug(name).isNotEmpty())),
         ) { Text(if (fromPhone) "Tải lên ${files.size} phim" else if (mustChoose) "Lấy danh sách file" else if (good.isEmpty()) "Thêm phim" else "Thêm ${good.size} phim") }
     }
