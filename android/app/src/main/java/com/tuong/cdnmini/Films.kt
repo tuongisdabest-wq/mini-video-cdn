@@ -239,9 +239,9 @@ private fun FilmStatus(state: AppState, films: List<Film>) {
 }
 
 @Composable
-private fun Action(icon: ImageVector, text: String, color: Color = Color.Unspecified, onClick: () -> Unit) {
+private fun Action(icon: ImageVector, text: String, color: Color = Color.Unspecified, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val tint = if (color == Color.Unspecified) MaterialTheme.colorScheme.onSurface else color
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 2.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         KeoIcon(icon, null, Modifier.size(26.dp), tint, if (tint == MaterialTheme.colorScheme.onSurface) MaterialTheme.colorScheme.primary else tint)
         Text(text, Modifier.padding(top = 4.dp), color = tint, fontSize = 11.sp)
     }
@@ -308,14 +308,33 @@ fun DetailScreen(state: AppState, id: String) {
                     val which = if (film.group?.type == "series") " tập ${target.episode}" else ""
                     Text(if (seen?.started == true) "Xem tiếp$which · còn ${duration((seen.length - seen.position) / 1000.0)}" else "Xem$which", fontWeight = FontWeight.Bold)
                 }
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceAround) {
-                    Action(Icons.sub, "Phụ đề") { state.open(Screen.Subs(target.id)) }
+                // các nút chia đều bề ngang để đủ chỗ trên máy hẹp
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                    val cell = Modifier.weight(1f)
+                    Action(Icons.sub, "Phụ đề", modifier = cell) { state.open(Screen.Subs(target.id)) }
                     if (film.category != "sensitive") {
-                        Action(Icons.tv, "Lên Server") { state.serverFocus = film.group?.id ?: film.id; state.open(Screen.Server) }
-                        Action(Icons.tag, "TMDB") { tmdb = true }
+                        Action(Icons.tv, "Lên Server", modifier = cell) { state.serverFocus = film.group?.id ?: film.id; state.open(Screen.Server) }
+                        Action(Icons.tag, "TMDB", modifier = cell) { tmdb = true }
                     }
-                    Action(Icons.link, "Chép link") { copyText(context, target.master); state.message = "Đã chép link" }
-                    Action(Icons.trash, "Xóa", Bad) { if (episodes.isEmpty()) confirm = true else { ticking = !ticking; ticked.clear() } }
+                    Box(cell) {
+                        var menu by remember { mutableStateOf(false) }
+                        Action(Icons.list, "Đổi loại", modifier = Modifier.fillMaxWidth()) { menu = true }
+                        DropdownMenu(menu, { menu = false }) {
+                            // phim bộ, album: đổi cả bộ một lượt
+                            val all = if (episodes.isEmpty()) listOf(film) else episodes
+                            categories().filterKeys { key -> all.any { it.category != key } }.forEach { (key, label) ->
+                                DropdownMenuItem({ Text(if (all.size > 1) "$label (cả ${all.size} video)" else label) }, {
+                                    menu = false
+                                    val ids = all.filter { it.category != key }.map { it.id }
+                                    state.act("Đã gửi lệnh đổi loại. Vài phút nữa sẽ cập nhật.") {
+                                        ids.forEach { state.api.post("/api/relabel", obj("id" to it, "category" to key)) }
+                                    }
+                                })
+                            }
+                        }
+                    }
+                    Action(Icons.link, "Chép link", modifier = cell) { copyText(context, target.master); state.message = "Đã chép link" }
+                    Action(Icons.trash, "Xóa", Bad, cell) { if (episodes.isEmpty()) confirm = true else { ticking = !ticking; ticked.clear() } }
                 }
                 FilmStatus(state, if (episodes.isEmpty()) listOf(film) else episodes)
                 if (art != null && art.overview.isNotEmpty()) {
