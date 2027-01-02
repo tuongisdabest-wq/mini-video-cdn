@@ -17,4 +17,17 @@ path = fetch.cookie_file()
 text = open(path).read()
 os.unlink(path)
 assert "example.com\tFALSE\t/\tTRUE\t2147483647\tsid\tabcdef123" in text
+
+# Header app gửi: đúng tên miền, chỉ https, và không bao giờ đi qua yt-dlp
+os.environ.pop("SOURCE_HEADERS", None)
+fetch.HEADER_JAR.update({"example.com": {"authorization": "Bearer abcdef123"}})
+assert fetch.auth_headers("https://www.example.com/a")["authorization"] == "Bearer abcdef123"
+assert fetch.auth_headers("http://example.com/a") == {}
+assert fetch.auth_headers("https://cdn.other.net/a") == {}
+calls = []
+fetch.fetch_hls = lambda url, meter: calls.append("own")
+fetch.run_ytdlp = lambda *a: calls.append("ytdlp") or True
+fetch._has_side_tracks = lambda url: False
+fetch.fetch_m3u8("https://example.com/v.m3u8", None, None)
+assert calls == ["own"]
 print("OK")

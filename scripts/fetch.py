@@ -17,6 +17,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like
 THREADS = max(1, min(32, int(os.environ.get("HLS_THREADS") or 16)))
 BASE_HEADERS = {}     # Referer/Origin kiểu trình duyệt, gửi cho MỌI tên miền (kể cả CDN của mảnh)
 COOKIE_JAR = {}       # tên máy chủ -> cookie do app gửi; chỉ gửi đúng tên máy chủ đó, chỉ qua https
+HEADER_JAR = {}       # tên máy chủ -> header đăng nhập do app gửi; cùng quy tắc như cookie
 STAGE = "playlist"    # bước đang chạy, để báo lỗi 403 rõ ràng
 MAX_BYTES = int(os.environ.get("MAX_SOURCE_BYTES") or 30_000_000_000)
 RESERVE = 5_000_000_000
@@ -53,12 +54,14 @@ def check_url(url):
 
 
 def auth_headers(url):
-    """Secret SOURCE_HEADERS = {"ten.mien.com": {"Authorization": "..."}}; chỉ gửi đúng tên miền đó."""
+    """Header của đúng tên miền này: secret SOURCE_HEADERS = {"ten.mien.com": {"Authorization": "..."}},
+    cộng header app gửi kèm job (chỉ qua https, ưu tiên hơn secret)."""
+    sent = HEADER_JAR.get(bare(host(url)), {}) if urlsplit(url).scheme == "https" else {}
     raw = os.environ.get("SOURCE_HEADERS")
     if not raw:
-        return {}
+        return dict(sent)
     try:
-        return dict(json.loads(raw).get(host(url), {}))
+        return {**dict(json.loads(raw).get(host(url), {})), **sent}
     except (ValueError, AttributeError):
         raise Fail("Secret SOURCE_HEADERS không phải JSON đúng dạng")
 
@@ -99,15 +102,20 @@ def load_cookies(key):
         print(f"Không lấy được cookie ({type(e).__name__}), tải không kèm cookie", flush=True)
         return
     for e in data.get("jar") or []:
-        value = e["cookie"]
-        print(f"::add-mask::{value}")
-        for part in value.split(";"):
-            v = part.partition("=")[2].strip()
+        value = e.get("cookie") or ""
+        headers = e.get("headers") or {}
+        secrets = [value] + [part.partition("=")[2].strip() for part in value.split(";")]
+        for v in headers.values():
+            secrets += [v, v.partition(" ")[2].strip()]   # "Bearer xxx": che cả phần token
+        for v in secrets:
             if len(v) >= 6:
                 print(f"::add-mask::{v}")
-        COOKIE_JAR[bare(e["host"])] = value
+        if value:
+            COOKIE_JAR[bare(e["host"])] = value
+        if headers:
+            HEADER_JAR[bare(e["host"])] = dict(headers)
     UA = data.get("ua") or UA
-    print(f"Dùng cookie từ app cho {len(COOKIE_JAR)} tên miền", flush=True)
+    print(f"Từ app: cookie cho {len(COOKIE_JAR)} tên miền, header cho {len(HEADER_JAR)} tên miền", flush=True)
 
 
 def cookie_file():
@@ -517,7 +525,12 @@ def _has_side_tracks(url):
 
 def fetch_m3u8(url, referer, meter):
     """Master có nhiều tiếng/phụ đề -> bộ tải tự viết (giữ đủ track) trước, yt-dlp dự phòng.
-    Còn lại -> yt-dlp trước, bộ tải tự viết dự phòng."""
+    Còn lại -> yt-dlp trước, bộ tải tự viết dự phòng.
+    Có header đăng nhập -> chỉ bộ tải tự viết: yt-dlp gửi header thêm cho MỌI tên miền."""
+    if HEADER_JAR or auth_headers(url):
+        print("Nguồn cần header riêng: dùng bộ tải chỉ gửi header đúng tên miền", flush=True)
+        fetch_hls(url, meter)
+        return
     if _has_side_tracks(url):
         print("Master có tiếng/phụ đề tách riêng: dùng bộ tải giữ đủ track", flush=True)
         try:
@@ -1003,7 +1016,7 @@ def main():
 
     if not OUT.exists() or not OUT.stat().st_size:
         raise Fail("File tải về rỗng")
-    if key and COOKIE_JAR:
+    if key and (COOKIE_JAR or HEADER_JAR):
         try:
             cookie_call(key, done=True)
         except Exception:  # noqa: BLE001

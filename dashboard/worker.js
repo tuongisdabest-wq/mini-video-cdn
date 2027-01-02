@@ -25,6 +25,14 @@ let jobsCache = { at: 0, data: null };   // nhớ tạm danh sách job: mỗi l�
 const PK_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const PK_MAX = 20;
 const pkMask = (t) => (t.length > 12 ? `${t.slice(0, 4)}…${t.slice(-4)}` : "••••");
+// Chỉ nhận header đăng nhập: Authorization và X-..., tối đa 10, không xuống dòng.
+function authHeaders(raw) {
+  const ok = Object.entries(raw && typeof raw === "object" ? raw : {})
+    .filter(([k, v]) => /^(authorization|x-[a-z0-9-]{1,60})$/i.test(k) && typeof v === "string" && v && v.length <= 4000 && !/[\r\n]/.test(v))
+    .slice(0, 10);
+  return ok.length ? Object.fromEntries(ok) : undefined;
+}
+
 async function pkLoad(env) {   // tất cả tài khoản nằm trong một khóa KV: mỗi lần làm mới dashboard chỉ tốn một lượt đọc
   if (!env.PIKPAK) throw new Error("Chưa gắn KV PIKPAK. Thêm quyền Workers KV Storage: Edit cho API token Cloudflare rồi chạy lại workflow Deploy dashboard");
   try { return JSON.parse((await env.PIKPAK.get("accounts")) || "{}"); } catch { return {}; }
@@ -889,9 +897,9 @@ async function api(req, env, path) {
   if (path === "/api/srccookie" && method === "POST") {   // app gửi cookie tạm cho MỘT job; lệnh chạy chỉ mang mã
     if (!env.PIKPAK) return json({ error: "Chưa gắn KV PIKPAK" }, 503);
     const jar = (Array.isArray(body.jar) ? body.jar : []).slice(0, 6)
-      .map((e) => ({ host: String(e?.host || "").toLowerCase(), cookie: String(e?.cookie || "") }))
-      .filter((e) => /^[a-z0-9.-]{1,253}$/.test(e.host) && e.cookie && e.cookie.length <= 8000 && !/[\r\n]/.test(e.cookie));
-    if (!jar.length) return json({ error: "Không có cookie hợp lệ" }, 400);
+      .map((e) => ({ host: String(e?.host || "").toLowerCase(), cookie: String(e?.cookie || ""), headers: authHeaders(e?.headers) }))
+      .filter((e) => /^[a-z0-9.-]{1,253}$/.test(e.host) && (e.cookie || e.headers) && e.cookie.length <= 8000 && !/[\r\n]/.test(e.cookie));
+    if (!jar.length) return json({ error: "Không có cookie hay header hợp lệ" }, 400);
     const ua = String(body.ua || "").replace(/[^\x20-\x7e]/g, "").slice(0, 400);
     const key = crypto.randomUUID().replace(/-/g, "");
     await env.PIKPAK.put("cookie:" + key, JSON.stringify({ jar, ua }), { expirationTtl: COOKIE_TTL });

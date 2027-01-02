@@ -36,4 +36,7 @@ const bearer = { headers: { authorization: `Bearer ${env.ADMIN_PASSWORD}` } };
 assert.equal((await (await call(`/api/runner/cookie?key=${key}`, bearer)).json()).jar[0].cookie, "sid=SECRET123");
 await call(`/api/runner/cookie?key=${key}&done=1`, bearer);
 assert.equal((await call(`/api/runner/cookie?key=${key}`, bearer)).status, 404);
+const h = await (await call("/api/srccookie", auth({ jar: [{ host: "x.com", cookie: "", headers: { Authorization: "Bearer T0KEN", Host: "evil", "x-a": "1\r\n2" } }] }))).json();
+const got = (await (await call(`/api/runner/cookie?key=${h.key}`, bearer)).json()).jar[0];
+assert.deepEqual(got.headers, { Authorization: "Bearer T0KEN" });
 console.log("OK");
