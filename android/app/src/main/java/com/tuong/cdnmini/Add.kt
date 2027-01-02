@@ -53,6 +53,17 @@ fun AddScreen(state: AppState, m: MagnetState) {
         }
     }
 
+    val files = remember { mutableStateListOf<LocalVideo>() }
+    val fileTitles = remember { mutableStateMapOf<String, String>() }
+    val pickVideos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        Lock.pickDone()
+        uris.forEach { uri ->
+            runCatching { localVideo(context, uri) }
+                .onSuccess { v -> if (files.none { it.uri == v.uri }) files.add(v) }
+                .onFailure { state.message = it.message ?: "Không đọc được file" }
+        }
+    }
+
     val links = parseLinks(text).list
     val good = links.filter(::validLink)
     val grouped = kind == "series" || kind == "album"
@@ -62,6 +73,12 @@ fun AddScreen(state: AppState, m: MagnetState) {
     // phim bộ từ magnet phải chọn file trước; phim lẻ thì gửi thẳng, server lấy video lớn nhất
     val mustChoose = kind == "series" && magnets.isNotEmpty()
     val picking = m.torrents.isNotEmpty() || m.pending > 0
+    // 0001 không tải file từ máy: file gốc trong repo công khai ai cũng tải được
+    val canPick = !Lock.open && !picking
+    val fromPhone = canPick && files.isNotEmpty()
+    // phim bộ giữ nguyên tên file để còn đọc được số tập (S01E02...)
+    fun titleOf(f: LocalVideo) = fileTitles[f.uri.toString()]?.trim()?.takeIf { it.isNotEmpty() }
+        ?: f.name.substringBeforeLast('.').let { raw -> if (grouped) raw else cleanName(f.name).name.ifBlank { raw } }
     val onlyFiles = picking && links.isEmpty()
     val openTorrent = rememberTorrentPicker(state, m)
     fun choose() = scanMagnets(state, m, magnets.take(40)) { text = links.filter { it !in magnets }.joinToString("\n") }
@@ -100,6 +117,36 @@ fun AddScreen(state: AppState, m: MagnetState) {
                     }
                 },
             )
+            if (canPick) OutlinedButton(
+                { Lock.pickStart(); pickVideos.launch(arrayOf("video/*")) },
+                Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(24.dp),
+            ) {
+                Icon(Icons.upload, null, Modifier.size(24.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Chọn video từ máy", fontWeight = FontWeight.Bold)
+            }
+            if (fromPhone) {
+                Text("${files.size} file · ${size(files.sumOf { it.size })}", fontWeight = FontWeight.Bold)
+                files.forEachIndexed { i, f ->
+                    val k = f.uri.toString()
+                    Panel(Modifier.fillMaxWidth(), { open = if (open == k) "" else k }, 11.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                                Text("${i + 1}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
+                            }
+                            Spacer(Modifier.width(11.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(titleOf(f), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Muted("Từ máy · ${size(f.size)}")
+                            }
+                            TextButton({ files.remove(f) }) { Text("✕", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                        if (open == k) Field(fileTitles[k] ?: "", { fileTitles[k] = it.take(150) }, "Tên (để trống: theo file)")
+                    }
+                }
+                Muted("Không mã hóa: file gốc có thể bị người khác tải trong lúc chờ xử lý.")
+                if (links.isNotEmpty()) Text("Gửi link và file riêng: hãy xóa một bên.", color = Bad, fontSize = 13.sp)
+            }
             if (links.isNotEmpty()) Row {
                 Text("${links.size} link", Modifier.weight(1f), fontWeight = FontWeight.Bold)
                 if (removed > 0) Muted("Đã bỏ $removed link trùng")
@@ -156,7 +203,7 @@ fun AddScreen(state: AppState, m: MagnetState) {
             }
             if (more) {
                 Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(noSubs, { noSubs = it }); Text("Bỏ sub có sẵn trong file") }
-                if (oneMovie) Block("Sub mới (tùy chọn)") {
+                if (oneMovie && !fromPhone) Block("Sub mới (tùy chọn)") {
                     OutlinedButton({ Lock.pickStart(); pick.launch(arrayOf("*/*")) }) { Text(sub?.name ?: "Chọn file sub") }
                     if (sub != null) { SubForm(options); TextButton({ sub = null }) { Text("Bỏ file") } }
                 }
@@ -168,6 +215,17 @@ fun AddScreen(state: AppState, m: MagnetState) {
         }
         if (!onlyFiles) Button(
             {
+                if (fromPhone) {
+                    val options = obj(
+                        "type" to kind, "name" to if (grouped) name.trim() else "", "season" to season, "category" to category, "mode" to mode,
+                        "keep_bitrate" to m.bitrate.isNotEmpty(), "codec" to m.codec,
+                        "on_reencode" to if (effective == "skip") "skip" else "auto", "no_subs" to noSubs,
+                    )
+                    Uploads.add(context.applicationContext, files.toList(), files.map(::titleOf), options)
+                    state.back()
+                    state.tab = 2
+                    return@Button
+                }
                 if (mustChoose) { choose(); return@Button }
                 val body = obj(
                     "type" to kind, "name" to name.trim(), "season" to season, "category" to category, "mode" to mode,
@@ -191,8 +249,9 @@ fun AddScreen(state: AppState, m: MagnetState) {
             },
             Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp).height(52.dp),
             shape = RoundedCornerShape(16.dp),
-            enabled = !state.busy && (mustChoose || good.isNotEmpty() && links.size <= 30 && (!grouped || slug(name).isNotEmpty())),
-        ) { Text(if (mustChoose) "Lấy danh sách file" else if (good.isEmpty()) "Thêm phim" else "Thêm ${good.size} phim") }
+            enabled = !state.busy && if (fromPhone) links.isEmpty() && files.size <= 30 && category != "sensitive" && (!grouped || slug(name).isNotEmpty())
+                else (mustChoose || good.isNotEmpty() && links.size <= 30 && (!grouped || slug(name).isNotEmpty())),
+        ) { Text(if (fromPhone) "Tải lên ${files.size} phim" else if (mustChoose) "Lấy danh sách file" else if (good.isEmpty()) "Thêm phim" else "Thêm ${good.size} phim") }
     }
 }
 

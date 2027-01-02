@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     paths: ["android/**", ".github/workflows/android.yml"]
-    branches: ["claude/android-app", "claude/android-1.8", "claude/android-1.11", "claude/android-1.12", "claude/android-1.13", "claude/android-1.14", "claude/android-1.15", "claude/android-1.16", "claude/android-1.17", "claude/android-1.18", "claude/android-1.19", "claude/android-1.20", "claude/android-1.21", "claude/android-1.22", "claude/android-1.23", "claude/android-1.24", "claude/android-1.25", "claude/android-1.26"]
+    branches: ["claude/android-app", "claude/android-1.8", "claude/android-1.11", "claude/android-1.12", "claude/android-1.13", "claude/android-1.14", "claude/android-1.15", "claude/android-1.16", "claude/android-1.17", "claude/android-1.18", "claude/android-1.19", "claude/android-1.20", "claude/android-1.21", "claude/android-1.22", "claude/android-1.23", "claude/android-1.24", "claude/android-1.25", "claude/android-1.26", "claude/android-1.27"]
 permissions:
   contents: write
 jobs:
@@ -34,28 +34,28 @@ jobs:
             grep -E "^e: |^ERROR|error:|What went wrong" -A2 build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           }
-          cp android/app/build/outputs/apk/release/app-release.apk minicdn-1.26.apk
+          cp android/app/build/outputs/apk/release/app-release.apk minicdn-1.27.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: minicdn-1.26
-          path: minicdn-1.26.apk
+          name: minicdn-1.27
+          path: minicdn-1.27.apk
       - name: Chưa có khóa ký, đăng bản tạm để ký ở ngoài
         if: env.HAS_KEY != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp minicdn-1.26.apk minicdn-1.26-tam.apk
-          gh release view android-v1.26-tam >/dev/null 2>&1 \
-            && gh release upload android-v1.26-tam minicdn-1.26-tam.apk --clobber \
-            || gh release create android-v1.26-tam minicdn-1.26-tam.apk --target "$GITHUB_SHA" --prerelease --title "minicdn 1.26 (ban tam)" --notes "Ban ky khoa tam, khong dung de cai."
+          cp minicdn-1.27.apk minicdn-1.27-tam.apk
+          gh release view android-v1.27-tam >/dev/null 2>&1 \
+            && gh release upload android-v1.27-tam minicdn-1.27-tam.apk --clobber \
+            || gh release create android-v1.27-tam minicdn-1.27-tam.apk --target "$GITHUB_SHA" --prerelease --title "minicdn 1.27 (ban tam)" --notes "Ban ky khoa tam, khong dung de cai."
       - name: Đăng bản release
         if: env.HAS_KEY == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view android-v1.26 >/dev/null 2>&1; then
-            gh release upload android-v1.26 minicdn-1.26.apk --clobber
+          if gh release view android-v1.27 >/dev/null 2>&1; then
+            gh release upload android-v1.27 minicdn-1.27.apk --clobber
           else
-            gh release create android-v1.26 minicdn-1.26.apk --target "$GITHUB_SHA" --prerelease --title "minicdn Android 1.26 (thu)" \
-              --notes "Extreme thanh che do rieng tren nen Voice, to hon; Sat tai tach rieng."
+            gh release create android-v1.27 minicdn-1.27.apk --target "$GITHUB_SHA" --prerelease --title "minicdn Android 1.27 (thu)" \
+              --notes "Tai video tu dien thoai len CDN, tam dung va tai tiep."
           fi
