@@ -65,6 +65,8 @@ fun HiddenHistory(state: AppState, root: Boolean = false) = JobList(state, true,
 private fun JobList(state: AppState, secret: Boolean, root: Boolean = false) {
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { while (true) { state.refreshProgress(); delay(3000) } }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { Uploads.wake(context.applicationContext) }
     val jobs = state.jobs.filter { state.hidden(it) == secret }
     val active = jobs.filter { it.state == "run" || it.state == "ask" || it.state == "wait" }.sortedBy { listOf("run", "ask", "wait").indexOf(it.state) }
     val good = jobs.filter { it.state == "ok" }

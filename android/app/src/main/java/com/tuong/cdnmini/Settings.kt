@@ -27,6 +27,19 @@ fun SettingsScreen(state: AppState, theme: String, setTheme: (String) -> Unit) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Block("Giao diện") { Chips(linkedMapOf("auto" to "Tự động", "light" to "Sáng", "dark" to "Tối"), theme, setTheme) }
             PicoSettings()
+            Block("Tải file từ máy") {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                var wifi by remember { mutableStateOf(Uploads.wifiOnly(context)) }
+                var limit by remember { mutableStateOf(Uploads.limit(context).toString()) }
+                Choice("Mạng", linkedMapOf("" to "Mọi mạng", "1" to "Chỉ Wi-Fi"), if (wifi) "1" else "") {
+                    wifi = it == "1"
+                    Uploads.setWifiOnly(context, wifi)
+                }
+                Choice("Tốc độ gửi", linkedMapOf("0" to "Tối đa", "1000000" to "1 MB/s", "300000" to "300 KB/s"), limit) {
+                    limit = it
+                    Uploads.setLimit(context, it.toLong())
+                }
+            }
             Block("Tài khoản PikPak") {
                 if (state.accounts.isEmpty()) Muted("Chưa có tài khoản.")
                 state.accounts.forEach { a ->

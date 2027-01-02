@@ -11,7 +11,7 @@ import java.net.URL
 class Unauthorized(message: String) : Exception(message)
 
 /** Lỗi từ máy chủ; `sent` là số job đã gửi được trước khi lỗi. */
-class ApiError(message: String, val sent: Int = 0) : Exception(message)
+class ApiError(message: String, val sent: Int = 0, val code: Int = 0) : Exception(message)
 
 fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)
 fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
@@ -75,7 +75,7 @@ class Api(context: Context) {
                 val error = runCatching { JSONObject(text) }.getOrNull()
                 val message = error?.optString("error")?.ifEmpty { null } ?: "Lỗi $code"
                 if (code == 401 && path != "/api/login") throw Unauthorized(message)
-                throw ApiError(message, error?.optInt("sent") ?: 0)
+                throw ApiError(message, error?.optInt("sent") ?: 0, code)
             }
             c.headerFields.entries.firstOrNull { it.key.equals("set-cookie", ignoreCase = true) }
                 ?.value?.firstOrNull()?.let { cookie = it.substringBefore(';') }

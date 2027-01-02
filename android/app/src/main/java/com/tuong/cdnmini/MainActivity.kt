@@ -105,7 +105,7 @@ class MainActivity : FragmentActivity() {
         addOnPictureInPictureModeChangedListener { info: PictureInPictureModeChangedInfo -> inPip = info.isInPictureInPictureMode; Lock.visible = !info.isInPictureInPictureMode }
         val api = Api(applicationContext)
         Cache.init(applicationContext)
-        Uploads.load(applicationContext)
+        Uploads.wake(applicationContext)
         val prefs = getSharedPreferences("ui", Context.MODE_PRIVATE)
         setContent {
             var theme by remember { mutableStateOf(prefs.getString("theme2", "light") ?: "light") }
