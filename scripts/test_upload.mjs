@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -58,4 +59,23 @@ const sid = "x0123456789abcdef0123";
 await call(`/api/upload/part?id=${sid}&n=1`, { raw: new Uint8Array(4) });
 assert.equal((await call("/api/upload/done", { body: { ...done, id: sid, parts: 1, size: 4, category: "sensitive" } })).status, 200);
 assert.equal(runs[1].inputs.video_id, sid);
+// có D1: gửi lại "done" không tạo job thứ hai, kể cả khi các phần đã bị job dọn
+const db = new DatabaseSync(":memory:");
+env.DB = { prepare: (sql) => { let args = []; const s = {
+  bind: (...a) => ((args = a), s),
+  run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+  first: async () => db.prepare(sql).get(...args) ?? null,
+}; return s; } };
+const id2 = "phim-moi-0f0f0f", done2 = { ...done, id: id2, parts: 1, size: 4 };
+await call(`/api/upload/part?id=${id2}&n=1`, { raw: new Uint8Array(4) });
+const before = runs.length;
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => String(url).endsWith("/dispatches") ? reply({ message: "hong" }, 500) : realFetch(url, init);
+assert.equal((await call("/api/upload/done", { body: done2 })).status, 502, "GitHub lỗi khi tạo job");
+globalThis.fetch = realFetch;
+assert.equal((await call("/api/upload/done", { body: done2 })).status, 200, "lỗi rồi thì gửi lại được");
+assets.length = 0;
+assert.equal((await call("/api/upload/done", { body: done2 })).status, 200);
+assert.equal(runs.length, before + 1, "không tạo job trùng");
+assert.equal((await call(`/api/upload/status?id=${id2}`)).done, true);
 console.log("test_upload: OK");

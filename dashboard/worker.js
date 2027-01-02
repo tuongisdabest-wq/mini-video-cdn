@@ -526,6 +526,8 @@ async function ghApi(env, method, url, extra = {}) {
     method, ...extra,
     headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "vcdn-dash", ...extra.headers },
   });
+  if (r.status === 429 || (r.status === 403 && (r.headers.get("retry-after") || r.headers.get("x-ratelimit-remaining") === "0")))
+    throw new Error("GitHub đang giới hạn tốc độ, đợi ít phút");
   if (r.status === 403) throw new Error("GitHub từ chối: token của dashboard cần quyền Contents: Read and write");
   return r;
 }
@@ -551,6 +553,26 @@ async function partsOf(env, release, id) {
 }
 const dropAsset = (env, asset) => ghApi(env, "DELETE", `releases/assets/${asset}`);
 
+// Sổ các file đã tạo job (D1): app mất câu trả lời rồi gửi lại thì không tạo job thứ hai, không phải up lại.
+// sent = 0: đang gửi lệnh; quá 2 phút mà vẫn 0 thì coi như lần đó chết giữa chừng, cho gửi lại.
+const UP_CLAIM_MS = 120_000;
+async function upLedger(env) {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS uploads (id TEXT PRIMARY KEY, sent INTEGER, at INTEGER)").run();
+}
+async function upSent(env, id) {
+  if (!env.DB) return false;
+  await upLedger(env);
+  return (await env.DB.prepare("SELECT sent FROM uploads WHERE id = ?").bind(id).first())?.sent === 1;
+}
+// true: được quyền gửi lệnh tạo job
+async function upClaim(env, id) {
+  if (!env.DB) return true;
+  const now = Date.now();
+  const r = await env.DB.prepare("INSERT INTO uploads (id, sent, at) VALUES (?, 0, ?) ON CONFLICT(id) DO UPDATE SET at = excluded.at WHERE sent = 0 AND at < ?")
+    .bind(id, now, now - UP_CLAIM_MS).run();
+  return !!r.meta?.changes;
+}
+
 async function uploadApi(req, env, path) {
   const q = new URL(req.url).searchParams;
   const body = path === "/api/upload/part" || req.method !== "POST" ? {} : await req.json().catch(() => ({}));
@@ -558,6 +580,7 @@ async function uploadApi(req, env, path) {
   if (!UP_ID.test(id)) return json({ error: "Mã tải lên không hợp lệ" }, 400);
 
   if (path === "/api/upload/status" && req.method === "GET") {
+    if (await upSent(env, id)) return json({ done: true, parts: [] });
     const parts = await partsOf(env, await sourceRelease(env), id);
     return json({ parts: parts.filter((p) => p.ok).map((p) => ({ n: p.n, size: p.size })) });
   }
@@ -586,6 +609,8 @@ async function uploadApi(req, env, path) {
     // 0001 phải dùng mã ngẫu nhiên "x...", không chứa tên phim
     if ((body.category === "sensitive") !== /^x[0-9a-f]{20}$/.test(id)) return json({ error: "Mã phim không khớp loại" }, 400);
     if (!["auto", "b", "slice"].includes(body.mode)) return json({ error: "Thiếu chế độ" }, 400);
+    // kiểm tra trước các phần: job chạy xong đã dọn các phần thì vẫn phải trả "đã nhận"
+    if (await upSent(env, id)) return json({ ok: true, id });
     const count = Math.trunc(+body.parts), size = +body.size;
     const parts = (await partsOf(env, await sourceRelease(env), id)).filter((p) => p.ok);
     const have = new Set(parts.map((p) => p.n));
@@ -593,8 +618,15 @@ async function uploadApi(req, env, path) {
       || parts.reduce((t, p) => t + p.size, 0) !== size) return json({ error: "Chưa đủ phần, hãy tải tiếp" }, 409);
     const album = type === "single" ? "" : !["series", "album"].includes(type) ? JSON.stringify({ type }) : JSON.stringify({ type, name, ...(type === "series" && season ? { season } : {}) });
     const on_reencode = body.on_reencode === "skip" ? "skip" : "auto";
-    await run(env, { action: "add", source_file: `${id}.part001`, video_id: id, title, category: body.category, mode: body.mode, on_reencode, album,
-      ...(body.keep_bitrate === true ? { cap_mbps: "source" } : {}), ...(body.codec === "h265" ? { codec: "h265" } : {}), ...(body.no_subs === true ? { no_subs: "true" } : {}) });
+    if (!(await upClaim(env, id))) return json({ error: "Đang tạo job cho file này, đợi một chút" }, 409);
+    try {
+      await run(env, { action: "add", source_file: `${id}.part001`, video_id: id, title, category: body.category, mode: body.mode, on_reencode, album,
+        ...(body.keep_bitrate === true ? { cap_mbps: "source" } : {}), ...(body.codec === "h265" ? { codec: "h265" } : {}), ...(body.no_subs === true ? { no_subs: "true" } : {}) });
+    } catch (e) {
+      if (env.DB) await env.DB.prepare("DELETE FROM uploads WHERE id = ?").bind(id).run();
+      throw e;
+    }
+    if (env.DB) await env.DB.prepare("UPDATE uploads SET sent = 1 WHERE id = ?").bind(id).run();
     return json({ ok: true, id });
   }
   return json({ error: "Không tìm thấy" }, 404);
