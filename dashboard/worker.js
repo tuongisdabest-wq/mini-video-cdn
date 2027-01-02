@@ -515,6 +515,89 @@ async function srvPublic(env) {
   return json({ items: Object.fromEntries(Object.entries(items).filter(([k]) => keys.has(k))) });
 }
 
+// ---------------- Tải file từ điện thoại ----------------
+// App chia video thành phần < 100 MB (giới hạn một lần gửi của Cloudflare Free); mỗi phần thành một asset
+// <mã>.partNNN trong release 'source', pipeline ghép lại (scripts/stash.py). GH_TOKEN cần Contents: Read and write.
+const UP_ID = /^(?=.{8,64}$)[a-z0-9][a-z0-9-]*-[0-9a-f]{6}$/;
+const UP_PART_MAX = 95_000_000;
+
+async function ghApi(env, method, url, extra = {}) {
+  const r = await fetch(url.startsWith("http") ? url : `${env.GH_API || "https://api.github.com"}/repos/${env.GH_REPO}/${url}`, {
+    method, ...extra,
+    headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "vcdn-dash", ...extra.headers },
+  });
+  if (r.status === 403) throw new Error("GitHub từ chối: token của dashboard cần quyền Contents: Read and write");
+  return r;
+}
+async function sourceRelease(env) {
+  let r = await ghApi(env, "GET", "releases/tags/source");
+  if (r.status === 404) r = await ghApi(env, "POST", "releases", { body: JSON.stringify({ tag_name: "source", name: "source", prerelease: true }) });
+  if (!r.ok) throw new Error(`Không mở được release 'source': GitHub ${r.status}`);
+  return r.json();
+}
+async function partsOf(env, release, id) {
+  const out = [];
+  for (let page = 1; page <= 20; page++) {
+    const r = await ghApi(env, "GET", `releases/${release.id}/assets?per_page=100&page=${page}`);
+    if (!r.ok) throw new Error(`Không đọc được release 'source': GitHub ${r.status}`);
+    const list = await r.json();
+    for (const a of list) {
+      const m = /^(.+)\.part(\d{3})$/.exec(a.name);
+      if (m && m[1] === id) out.push({ asset: a.id, n: +m[2], size: a.size, ok: a.state === "uploaded" });
+    }
+    if (list.length < 100) break;
+  }
+  return out;
+}
+const dropAsset = (env, asset) => ghApi(env, "DELETE", `releases/assets/${asset}`);
+
+async function uploadApi(req, env, path) {
+  const q = new URL(req.url).searchParams;
+  const body = path === "/api/upload/part" || req.method !== "POST" ? {} : await req.json().catch(() => ({}));
+  const id = String((path === "/api/upload/part" || req.method === "GET" ? q.get("id") : body.id) || "");
+  if (!UP_ID.test(id)) return json({ error: "Mã tải lên không hợp lệ" }, 400);
+
+  if (path === "/api/upload/status" && req.method === "GET") {
+    const parts = await partsOf(env, await sourceRelease(env), id);
+    return json({ parts: parts.filter((p) => p.ok).map((p) => ({ n: p.n, size: p.size })) });
+  }
+  if (path === "/api/upload/part" && req.method === "POST") {
+    const n = +q.get("n"), size = +req.headers.get("content-length");
+    if (!Number.isInteger(n) || n < 1 || n > 999 || !(size > 0) || size > UP_PART_MAX || !req.body) return json({ error: "Phần tải lên không hợp lệ" }, 400);
+    const release = await sourceRelease(env);
+    // gửi lại một phần đã có (hoặc dở dang): xóa bản cũ trước
+    for (const p of await partsOf(env, release, id)) if (p.n === n) await dropAsset(env, p.asset);
+    const url = `${env.GH_UPLOAD || "https://uploads.github.com"}/repos/${env.GH_REPO}/releases/${release.id}/assets?name=${id}.part${String(n).padStart(3, "0")}`;
+    const r = await ghApi(env, "POST", url, { body: req.body, duplex: "half", headers: { "content-type": "application/octet-stream", "content-length": String(size) } });
+    if (!r.ok) return json({ error: `GitHub không nhận phần ${n}: HTTP ${r.status}` }, 502);
+    return json({ ok: true });
+  }
+  if (path === "/api/upload/cancel" && req.method === "POST") {
+    for (const p of await partsOf(env, await sourceRelease(env), id)) await dropAsset(env, p.asset);
+    return json({ ok: true });
+  }
+  if (path === "/api/upload/done" && req.method === "POST") {
+    const type = body.type || "single", name = String(body.name || "").trim().slice(0, 100), season = num(body.season);
+    const title = String(body.title || "").replace(/[\r\n]+/g, " ").trim().slice(0, 150);
+    if (!["single", "series", "album", "movie", "video"].includes(type)) return json({ error: "Kiểu không hợp lệ" }, 400);
+    if (["series", "album"].includes(type) && !slug(name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
+    // 0001 không nhận file từ máy: file gốc trong repo công khai ai cũng tải được
+    if (!["long", "normal"].includes(body.category)) return json({ error: "Loại phim không nhận file từ máy" }, 400);
+    if (!["auto", "b", "slice"].includes(body.mode)) return json({ error: "Thiếu chế độ" }, 400);
+    const count = Math.trunc(+body.parts), size = +body.size;
+    const parts = (await partsOf(env, await sourceRelease(env), id)).filter((p) => p.ok);
+    const have = new Set(parts.map((p) => p.n));
+    if (!(count >= 1 && count <= 999) || parts.length !== count || [...Array(count).keys()].some((i) => !have.has(i + 1))
+      || parts.reduce((t, p) => t + p.size, 0) !== size) return json({ error: "Chưa đủ phần, hãy tải tiếp" }, 409);
+    const album = type === "single" ? "" : !["series", "album"].includes(type) ? JSON.stringify({ type }) : JSON.stringify({ type, name, ...(type === "series" && season ? { season } : {}) });
+    const on_reencode = body.on_reencode === "skip" ? "skip" : "auto";
+    await run(env, { action: "add", source_file: `${id}.part001`, video_id: id, title, category: body.category, mode: body.mode, on_reencode, album,
+      ...(body.keep_bitrate === true ? { cap_mbps: "source" } : {}), ...(body.codec === "h265" ? { codec: "h265" } : {}), ...(body.no_subs === true ? { no_subs: "true" } : {}) });
+    return json({ ok: true, id });
+  }
+  return json({ error: "Không tìm thấy" }, 404);
+}
+
 async function api(req, env, path) {
   const method = req.method;
   if (path.startsWith("/api/s/")) return sensPublic(req, env, path);
@@ -551,6 +634,12 @@ async function api(req, env, path) {
     if (!env.PIKPAK || !ID.test(rth[1]) || !buf.byteLength || buf.byteLength > THUMB_MAX || u8[0] !== 0xff || u8[1] !== 0xd8) return json({ error: "Ảnh không hợp lệ (cần JPEG dưới 2 MB)" }, 400);
     await env.PIKPAK.put("sth:" + rth[1], buf);
     return json({ ok: true });
+  }
+  if (path.startsWith("/api/upload/")) {   // thân yêu cầu là dữ liệu file: xử lý trước khi đọc JSON
+    if (method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) return json({ error: "Sai nguồn gửi" }, 403);
+    if (!(await authed(req, env))) return json({ error: "Cần đăng nhập" }, 401);
+    if (method !== "GET") jobsCache.at = 0;
+    try { return await uploadApi(req, env, path); } catch (e) { return json({ error: e.message }, 502); }
   }
   if (method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) return json({ error: "Sai nguồn gửi" }, 403);
   const body = method === "POST" ? await req.json().catch(() => ({})) : {};

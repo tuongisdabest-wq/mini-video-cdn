@@ -20,7 +20,7 @@ Không dùng workflow Unzip cũ: nó bỏ qua thư mục .github.
 ## 3. GitHub token cho dashboard
 
 github.com → Settings → Developer settings → Fine-grained tokens → Generate:
-chỉ chọn repo này, quyền **Actions: Read and write**. Đặt hạn dùng.
+chỉ chọn repo này, quyền **Actions: Read and write** và **Contents: Read and write** (để nhận file tải từ điện thoại). Đặt hạn dùng.
 
 ## 4. Đặt 2 secret (gõ khi được hỏi, không dán vào chat)
 
