@@ -55,7 +55,7 @@ fun AddScreen(state: AppState, m: MagnetState) {
 
     val files = remember { mutableStateListOf<LocalVideo>() }
     val fileTitles = remember { mutableStateMapOf<String, String>() }
-    val pickVideos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    fun addVideos(uris: List<android.net.Uri>) {
         Lock.pickDone()
         uris.forEach { uri ->
             runCatching { localVideo(context, uri) }
@@ -63,6 +63,8 @@ fun AddScreen(state: AppState, m: MagnetState) {
                 .onFailure { state.message = it.message ?: "Không đọc được file" }
         }
     }
+    val pickAlbum = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { addVideos(it) }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { addVideos(it) }
 
     val links = parseLinks(text).list
     val good = links.filter(::validLink)
@@ -117,13 +119,15 @@ fun AddScreen(state: AppState, m: MagnetState) {
                     }
                 },
             )
-            if (canPick) OutlinedButton(
-                { Lock.pickStart(); pickVideos.launch(arrayOf("video/*")) },
-                Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(24.dp),
-            ) {
-                Icon(Icons.upload, null, Modifier.size(24.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("Chọn video từ máy", fontWeight = FontWeight.Bold)
+            if (canPick) {
+                Muted("Chọn video từ máy")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PickButton(Icons.film, "Album", Modifier.weight(1f)) {
+                        Lock.pickStart()
+                        pickAlbum.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    }
+                    PickButton(Icons.folder, "File", Modifier.weight(1f)) { Lock.pickStart(); pickFiles.launch(arrayOf("video/*")) }
+                }
             }
             if (fromPhone) {
                 Text("${files.size} file · ${size(files.sumOf { it.size })}", fontWeight = FontWeight.Bold)
@@ -274,6 +278,15 @@ private fun Segments(options: Map<String, String>, selected: String, onSelect: (
                 contentAlignment = Alignment.Center,
             ) { Text(name, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 13.5.sp) }
         }
+    }
+}
+
+@Composable
+private fun PickButton(icon: ImageVector, name: String, modifier: Modifier, onClick: () -> Unit) {
+    OutlinedButton(onClick, modifier.height(60.dp), shape = RoundedCornerShape(24.dp)) {
+        Icon(icon, null, Modifier.size(24.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(name, fontWeight = FontWeight.Bold)
     }
 }
 
