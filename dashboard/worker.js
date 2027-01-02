@@ -518,7 +518,7 @@ async function srvPublic(env) {
 // ---------------- Tải file từ điện thoại ----------------
 // App chia video thành phần < 100 MB (giới hạn một lần gửi của Cloudflare Free); mỗi phần thành một asset
 // <mã>.partNNN trong release 'source', pipeline ghép lại (scripts/stash.py). GH_TOKEN cần Contents: Read and write.
-const UP_ID = /^(?=.{8,64}$)[a-z0-9][a-z0-9-]*-[0-9a-f]{6}$/;
+const UP_ID = /^(?=.{8,64}$)(?:[a-z0-9][a-z0-9-]*-[0-9a-f]{6}|x[0-9a-f]{20})$/;
 const UP_PART_MAX = 95_000_000;
 
 async function ghApi(env, method, url, extra = {}) {
@@ -581,8 +581,10 @@ async function uploadApi(req, env, path) {
     const title = String(body.title || "").replace(/[\r\n]+/g, " ").trim().slice(0, 150);
     if (!["single", "series", "album", "movie", "video"].includes(type)) return json({ error: "Kiểu không hợp lệ" }, 400);
     if (["series", "album"].includes(type) && !slug(name)) return json({ error: "Cần tên bộ hoặc album" }, 400);
-    // 0001 không nhận file từ máy: file gốc trong repo công khai ai cũng tải được
-    if (!["long", "normal"].includes(body.category)) return json({ error: "Loại phim không nhận file từ máy" }, 400);
+    // không mã hóa: file gốc nằm trong release công khai cho tới khi xử lý xong (chủ repo đã chấp nhận)
+    if (!CATS.includes(body.category)) return json({ error: "Thiếu loại phim" }, 400);
+    // 0001 phải dùng mã ngẫu nhiên "x...", không chứa tên phim
+    if ((body.category === "sensitive") !== /^x[0-9a-f]{20}$/.test(id)) return json({ error: "Mã phim không khớp loại" }, 400);
     if (!["auto", "b", "slice"].includes(body.mode)) return json({ error: "Thiếu chế độ" }, 400);
     const count = Math.trunc(+body.parts), size = +body.size;
     const parts = (await partsOf(env, await sourceRelease(env), id)).filter((p) => p.ok);

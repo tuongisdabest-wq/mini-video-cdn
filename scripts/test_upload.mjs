@@ -48,10 +48,14 @@ assert.equal((await call("/api/upload/done", { body: done })).status, 409, "thi�
 await call(part(2), { raw: new Uint8Array(3) });
 await call(part(2), { raw: new Uint8Array(3) });   // gửi lại không tạo bản trùng
 assert.deepEqual((await call(`/api/upload/status?id=${id}`)).parts, [{ n: 1, size: 5 }, { n: 2, size: 3 }]);
-assert.equal((await call("/api/upload/done", { body: { ...done, category: "sensitive" } })).status, 400);
+assert.equal((await call("/api/upload/done", { body: { ...done, category: "sensitive" } })).status, 400, "0001 phải dùng mã x...");
 assert.equal((await call("/api/upload/done", { body: done })).status, 200);
 assert.equal(runs[0].inputs.source_file, `${id}.part001`);
 assert.equal(runs[0].inputs.video_id, id);
 await call("/api/upload/cancel", { body: { id } });
 assert.equal(assets.length, 0);
+const sid = "x0123456789abcdef0123";
+await call(`/api/upload/part?id=${sid}&n=1`, { raw: new Uint8Array(4) });
+assert.equal((await call("/api/upload/done", { body: { ...done, id: sid, parts: 1, size: 4, category: "sensitive" } })).status, 200);
+assert.equal(runs[1].inputs.video_id, sid);
 console.log("test_upload: OK");

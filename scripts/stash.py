@@ -17,7 +17,7 @@ PART = min(int(os.environ.get("STASH_PART_BYTES") or 1_900_000_000), 2_000_000_0
 RESERVE = int(os.environ.get("RESERVE_BYTES") or 2_000_000_000)
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 # quy ước tên dùng cho dọn tự động: mã video (đuôi 6 ký tự hex do dashboard thêm) + .mp4 hoặc .partNNN
-SWEEP = re.compile(r"^[a-z0-9][a-z0-9-]*-[0-9a-f]{6}\.(?:mp4|part\d{3})$")
+SWEEP = re.compile(r"^(?:[a-z0-9][a-z0-9-]*-[0-9a-f]{6}|x[0-9a-f]{20})\.(?:mp4|part\d{3})$")
 TITLE = "Cần quyết định"
 MARK = "VCDN_DECISION"   # tiền tố dòng log chứa quyết định (worker.js tìm đúng chuỗi này)
 ENCODE_X = 4.4
